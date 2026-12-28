@@ -144,6 +144,7 @@ struct Finding {
 
 @derive(std.Json)
 struct Report {
+    receipt: Option<Receipt>,
     objective: str,
     request: str,
     owner: str,
@@ -243,6 +244,7 @@ fn assess(input: Input, now: Snapshot) -> Report {
         else { status = if d.choice == "accept" { "close" } else { "rejected" } }
     }
     Report {
+        receipt: .None,
         objective: a.objective.clone(), request: a.request.clone(), owner: a.owner.clone(),
         packet: move key, snapshot: now.clone(), findings: move findings, excluded: move excluded,
         status: status.clone(), next_step: advice(status, a.owner),
@@ -260,6 +262,7 @@ fn explain(r: Report) -> str {
         out.push("\n")
     }
     for note in r.excluded { out.push("Excluded: $note\n") }
+    if r.receipt is .Some(d) { out.push("Decision: ${d.actor} ${d.choice} — ${std.json.encode(d.reason)}\n") }
     out.push("Next: ${r.next_step}\nPacket: ${r.packet}")
     out
 }
@@ -270,35 +273,130 @@ fn invalid(reason: str, json: bool) -> u8 needs { std.sys.Stdio } fails { std.sy
     2
 }
 
+// The operator chooses a private directory, never a path from the packet.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Receipt {
+    actor: str,
+    packet: str,
+    choice: str,
+    reason: str,
+}
+
+fn choice_ok(choice: str, reason: str) -> bool {
+    (choice == "accept" || choice == "reject") && !reason.trim().is_empty() && reason.len() <= 1024
+}
+
+fn publish(store: str, path: str, receipt: Receipt) needs { std.sys.Fs } fails { std.sys.IoError } {
+    // Under the directory lock, discard only our reserved staging name.
+    // Never truncate it: after a crash it may still alias a committed record.
+    let stage = "$store/.satori-decision.tmp"
+    if std.sys.Fs.exists(stage)? { std.sys.Fs.remove(stage)? }
+    let fd = std.sys.Fs.open(stage, .CreateNew)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.json.encode(receipt))?
+    std.sys.Fs.sync(fd, .Stable)?
+    std.sys.Fs.link_os(std.path.OsPath.from_str(stage), std.path.OsPath.from_str(path))?
+    std.sys.Fs.remove(stage)?
+}
+
+fn resolve(mut r: Report, store: str, args: Vec<str>) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let writing = args[0] == "decide"
+    let name = std.sys.Fs.read_regular_bounded_nofollow("$store/owner", 128)?
+    let owner = name.to_str() ?? ""
+    if owner.trim() != r.owner { return "store owner does not match the agreement" }
+    if writing {
+        if args[3] != r.packet { return "stale packet: review again" }
+        if r.status != "review" { return "packet is not ready for review" }
+        if !choice_ok(args[4], args[5]) { return "expected accept or reject and a nonempty reason (max 1024 bytes)" }
+    }
+    let path = "$store/${r.packet}.json"
+    if std.sys.Fs.exists(path)? {
+        let data = std.sys.Fs.read_regular_bounded_nofollow(path, 8192)?
+        let result = try std.json.decode_bytes<Receipt>(data.view_of())
+        let .Ok(saved) = result else { return "invalid stored decision" }
+        if saved.actor != r.owner || saved.packet != r.packet || !choice_ok(saved.choice, saved.reason) || r.status != "review" {
+            return "inconsistent stored decision"
+        }
+        if writing && (args[4] != saved.choice || args[5] != saved.reason) {
+            return "conflicting decision: original preserved"
+        }
+        r.receipt = .Some(saved.clone())
+    } else if writing {
+        let receipt = Receipt {
+            actor: r.owner.clone(), packet: r.packet.clone(),
+            choice: args[4].clone(), reason: args[5].clone(),
+        }
+        publish(store, path, receipt)?
+        r.receipt = .Some(move receipt)
+    }
+    if r.receipt is .Some(d) {
+        r.status = if d.choice == "accept" { "close" } else { "rejected" }
+        r.next_step = if d.choice == "accept" { "Accepted locally. No further action authorized." }
+            else { "Rejected locally. Revisit the work." }
+    }
+    ""
+}
+
+fn run(args: Vec<str>, store: str, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let disk = std.sys.Fs.read_regular_bounded_nofollow("packet.json", 262144) ?? std.bytes.Bytes.new()
+    if disk.is_empty() { return invalid("cannot read packet.json or empty file", json)? }
+    let decoded = try std.json.decode_bytes<Input>(disk.view_of())
+    let .Ok(input) = decoded else { return invalid("malformed packet.json or schema mismatch", json)? }
+    let issue = validate(input)
+    if issue != "" { return invalid(issue, json)? }
+
+    let p = input.packet
+    let base = fingerprint(p.manifest.baseline) ?? ""
+    let candidate = fingerprint(p.manifest.candidate) ?? ""
+    let fixture = fingerprint(p.manifest.fixture) ?? ""
+    if base == "" { return invalid("cannot read baseline", json)? }
+    if candidate == "" { return invalid("cannot read candidate", json)? }
+    if fixture == "" { return invalid("cannot read fixture", json)? }
+    let now = Snapshot {
+        agreement: hash(std.bytes.of_str(std.json.encode(p.agreement))),
+        files: Files { baseline: move base, candidate: move candidate, fixture: move fixture },
+    }
+    let report = assess(input, now)
+    if store != "" {
+        if input.decision is .Some(embedded) { return invalid("remove embedded decision before using a store", json)? }
+        let issue = resolve(mut report, store, args) ?? "store I/O error: inspect before retrying"
+        if issue != "" { return invalid(issue, json)? }
+        if args[0] == "decide" {
+            // Also sync an exact replay after a lost acknowledgment.
+            std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(store))?
+        }
+    }
+    let text = if json { std.json.encode(report) } else { explain(report) }
+    std.sys.Stdio.write_out("$text\n")?
+    0
+}
+
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
         let args = std.os.args()
-        let json = args.len() == 2 && args[1] == "--json"
-        if args.is_empty() || args[0] != "assess" || args.len() != 1 && !json {
-            std.sys.Stdio.write_out("Usage (inside a packet directory): satori assess [--json]\n")?
+        let n = args.len()
+        let json = (n == 2 || n == 4 || n == 7) && args[n - 1] == "--json"
+        let assess_cmd = n > 0 && args[0] == "assess"
+        if assess_cmd && (n == 1 || n == 2 && json) { return run(args, "", json)? }
+        let writing = n > 0 && args[0] == "decide"
+        if n < 3 || args[1] != "--store" || !(assess_cmd && (n == 3 || n == 4 && json) || writing && (n == 6 || n == 7 && json)) {
+            std.sys.Stdio.write_out("Usage: satori assess [--store DIR] [--json]\n       satori decide --store DIR PACKET accept|reject REASON [--json]\n")?
             return 2
         }
-        let disk = std.sys.Fs.read_regular_bounded_nofollow("packet.json", 262144) ?? std.bytes.Bytes.new()
-        if disk.is_empty() { return invalid("cannot read packet.json or empty file", json)? }
-        let decoded = try std.json.decode_bytes<Input>(disk.view_of())
-        let .Ok(input) = decoded else { return invalid("malformed packet.json or schema mismatch", json)? }
-        let issue = validate(input)
-        if issue != "" { return invalid(issue, json)? }
-
-        let p = input.packet
-        let base = fingerprint(p.manifest.baseline) ?? ""
-        let candidate = fingerprint(p.manifest.candidate) ?? ""
-        let fixture = fingerprint(p.manifest.fixture) ?? ""
-        if base == "" { return invalid("cannot read baseline", json)? }
-        if candidate == "" { return invalid("cannot read candidate", json)? }
-        if fixture == "" { return invalid("cannot read fixture", json)? }
-        let now = Snapshot {
-            agreement: hash(std.bytes.of_str(std.json.encode(p.agreement))),
-            files: Files { baseline: move base, candidate: move candidate, fixture: move fixture },
+        let store = args[2]
+        if !store.starts_with("/") || store.ends_with("/") { return invalid("use an absolute store path without trailing slash", json)? }
+        let info = try std.sys.Fs.lstat(store)
+        let .Ok(meta) = info else { return invalid("cannot inspect store", json)? }
+        let here = std.sys.Fs.stat(".")?
+        if !(meta.kind is .Dir) || meta.mode % 64 != 0 || meta.dev == here.dev && meta.inode == here.inode {
+            return invalid("use a separate private store directory (mode 0700)", json)?
         }
-        let report = assess(input, now)
-        let text = if json { std.json.encode(report) } else { explain(report) }
-        std.sys.Stdio.write_out("$text\n")?
-        0
+        if !writing { return run(args, store, json)? }
+        // Serialize before rereading the packet, not just around publication.
+        let fd = std.sys.Fs.open(store, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.lock(fd, .Exclusive)?
+        run(args, store, json)?
     }
 }

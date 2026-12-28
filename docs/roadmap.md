@@ -17,7 +17,11 @@ Input: versioned agreement, candidate manifest, inspectable fixture files, evide
 
 Output: per-criterion verdicts, excluded observations with reasons, outstanding authority and a recommended next decision. Keep machine output deterministic. No worker, network, dynamic code or new model call.
 
-The earlier [acceptance exercise](../experiments/acceptance/README.md) returns just one label. It supplies behavioral examples, not a trusted packet reader. The reader adds [black-box tests](../tests/assess.py) for malformed input, modified content, duplicate IDs and path boundaries. Step 2 still needs a trusted decision writer.
+The earlier [acceptance exercise](../experiments/acceptance/README.md) returns just one label. It supplies behavioral examples, not a trusted packet reader. The reader adds [black-box tests](../tests/assess.py) for malformed input, modified content, duplicate IDs and path boundaries.
+
+## Step 2: [local owner decisions](decide.md)
+
+The single-operator writer rechecks the reviewed packet and stores one receipt per ID. The operator must keep the private store separate from workers. The next milestone is deterministic recovery, not autonomous inference.
 
 ## Reuse boundaries
 

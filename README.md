@@ -4,7 +4,7 @@
 
 Satori is a local-first framework in development for coordinating AI-assisted work across people, tools and machines. The first milestone is a trustworthy handoff: a short account of what changed, what the evidence establishes and which decision still needs you.
 
-> **Status: read-only Blood CLI and executable experiments.** There is no installed service or autonomous scheduler yet. The examples use synthetic data. They need no model, API key or network access.
+> **Status: Blood CLI for local assessments and decisions and executable experiments.** There is no installed service or autonomous scheduler yet. The examples use synthetic data. They need no model, API key or network access.
 
 ## What should happen overnight?
 
@@ -33,6 +33,13 @@ boundaries](docs/assess.md) · [Blood source](src/satori.blood)
 
 To run the optional black-box tests after building, use
 `python3 tests/assess.py -v` from the repository root.
+
+## Record an owner decision
+
+With a separate private store, `satori decide` records acceptance or rejection
+of a reviewed packet with a reason. It checks the files again and refuses
+stale submissions. [Set up the local store and review a packet](docs/decide.md).
+The example above is deliberately not ready for approval.
 
 ## Run the experiments
 

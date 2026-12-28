@@ -41,7 +41,7 @@ Review needs the designated owner. A matching decision changes review to
 `close` or `rejected`. To inspect an existing decision, supply an object like
 `{"actor":"maintainer","packet":"<64 lowercase hex digits>","choice":"accept"}`
 instead of null. Use the packet ID returned at review; the other choice is
-`reject`. This command neither creates nor persists decisions.
+`reject`. Plain assess neither creates nor persists decisions. Use [store mode](decide.md) for local owner decisions; it refuses embedded votes.
 
 The snapshot contains SHA-256 digests of the three files' raw bytes and of the
 typed agreement encoded by Blood's std.json.encode. The packet ID hashes the
