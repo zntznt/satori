@@ -1,0 +1,166 @@
+namespace satori
+
+// An analyst proposes only predictions. The experiment owns rules and prices.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Prediction {
+    rule: str,
+    columns: Vec<str>,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Suggestion {
+    probe: str,
+    predictions: Vec<Prediction>,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Observation {
+    packet: str,
+    probe: str,
+    columns: Vec<str>,
+}
+
+@derive(std.Json)
+struct ProbeScore {
+    id: str,
+    cost: u64,
+    columns: Vec<str>,
+    distinct: u64,
+}
+
+@derive(std.Json)
+struct Investigation {
+    packet: str,
+    selected: str,
+    menu: Vec<ProbeScore>,
+    unpriced: Vec<Vec<str>>,
+    observed: bool,
+    consistent_with: Vec<str>,
+    assessment: str,
+}
+
+fn rules() -> Vec<str> {
+    ["reverse", "descending", "name-first", "rotate", "swap"]
+}
+
+// Only applied to the fixed experiment's distinct, comma-free labels.
+fn predict(rule: str, fields: Vec<str>) -> Vec<str> {
+    let out = fields.clone()
+    if rule == "descending" { out.sort() }
+    if rule == "reverse" || rule == "descending" { out.reverse() }
+    if rule == "swap" && out.len() >= 2 { out.swap(0, 1) }
+    if rule == "rotate" {
+        for i in 1..out.len() { out.swap(i - 1, i) }
+    }
+    if rule == "name-first" {
+        for i in 0..out.len() {
+            if out[i] == "name" {
+                for j in 0..i { out.swap(i - j, i - j - 1) }
+                break
+            }
+        }
+    }
+    out
+}
+
+fn distinct_outputs(fields: Vec<str>) -> u64 {
+    let groups: Vec<str> = []
+    for rule in rules() {
+        let signature = std.json.encode(predict(rule, fields))
+        if !groups.contains(signature) { groups.push(move signature) }
+    }
+    groups.len()
+}
+
+fn price(id: str, cost: u64, columns: Vec<str>) -> ProbeScore {
+    ProbeScore { id: id.clone(), cost: cost, columns: columns.clone(), distinct: distinct_outputs(columns) }
+}
+
+fn menu() -> Vec<ProbeScore> {
+    [
+        price("repeat", 1, ["id", "name"]),
+        price("flipped", 1, ["name", "id"]),
+        price("append", 2, ["id", "name", "age"]),
+        price("insert", 3, ["id", "age", "name"]),
+        price("four", 5, ["id", "age", "name", "zip"]),
+        price("mirror", 9, ["id", "age", "name", "zip"]),
+    ]
+}
+
+// Report additional discriminating probes, never add them to the priced menu.
+fn alternatives() -> Vec<Vec<str>> {
+    let labels = ["id", "name", "age"]
+    let found: Vec<Vec<str>> = []
+    for a in labels {
+        for b in labels {
+            for c in labels {
+                if a == b || a == c || b == c { continue }
+                let order: Vec<str> = [a.clone(), b.clone(), c.clone()]
+                if distinct_outputs(order) == rules().len() { found.push(move order) }
+            }
+        }
+    }
+    found
+}
+
+fn investigate(brief: Brief, observe_now: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if brief.packet != "a3b164d7bddfd853be79b1189532eda8087b15c33669fe05c749689b81e96647" {
+        return invalid("experiment requires the original synthetic packet", true)?
+    }
+    let raw = std.sys.Stdio.read_all_bytes(8192)?
+    let parsed = try std.json.decode_bytes<Suggestion>(raw.view_of())
+    let .Ok(s) = parsed else { return invalid("invalid analyst suggestion", true)? }
+    let candidates = menu()
+    let best = std.u64.MAX
+    let selected = ""
+    for entry in candidates {
+        if entry.distinct == rules().len() && entry.cost < best {
+            best = entry.cost
+            selected = entry.id.clone()
+        }
+    }
+    if selected.is_empty() || s.probe != selected {
+        return invalid("not the least-cost fully separating listed probe", true)?
+    }
+    let fields: Vec<str> = []
+    for entry in candidates {
+        if entry.id == selected { fields = entry.columns.clone() }
+    }
+    let seen: Vec<str> = []
+    for row in s.predictions {
+        if !rules().contains(row.rule) || seen.contains(row.rule) {
+            return invalid("duplicate or unknown rule", true)?
+        }
+        if predict(row.rule, brief.baseline) != brief.candidate || predict(row.rule, fields) != row.columns {
+            return invalid("prediction does not follow from the rule", true)?
+        }
+        seen.push(row.rule.clone())
+    }
+    if seen.len() != rules().len() { return invalid("missing prediction", true)? }
+
+    let matches: Vec<str> = []
+    if observe_now {
+        let disk = std.sys.Fs.read_regular_bounded_nofollow("probe-observation.json", 4096) ?? std.bytes.Bytes.new()
+        let result = try std.json.decode_bytes<Observation>(disk.view_of())
+        let .Ok(o) = result else { return invalid("missing or invalid operator observation", true)? }
+        if o.packet != brief.packet || o.probe != selected || o.columns.len() != fields.len() {
+            return invalid("observation does not match this packet and probe", true)?
+        }
+        for name in fields {
+            if !o.columns.contains(name) { return invalid("observation is not a permutation", true)? }
+        }
+        for rule in rules() {
+            if predict(rule, fields) == o.columns { matches.push(rule.clone()) }
+        }
+    }
+    let report = Investigation {
+        packet: brief.packet.clone(), selected: move selected, menu: move candidates,
+        unpriced: alternatives(), observed: observe_now, consistent_with: move matches,
+        assessment: "incomplete",
+    }
+    send(std.json.encode(report))?
+    0
+}

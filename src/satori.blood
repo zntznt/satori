@@ -358,7 +358,7 @@ fn run(args: Vec<str>, store: str, json: bool) -> u8 needs { std.sys.Fs, std.sys
         files: Files { baseline: move base, candidate: move candidate, fixture: move fixture },
     }
     let report = assess(input, now)
-    if args[0] == "local-trial" || args[0] == "supervise" || args[0] == "preview" || args[0] == "verify" || args[0] == "preflight" {
+    if args[0] == "investigate" || args[0] == "local-trial" || args[0] == "supervise" || args[0] == "preview" || args[0] == "verify" || args[0] == "preflight" {
         return proposal(args, input, report)?
     }
     if store != "" {
@@ -380,6 +380,9 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let args = std.os.args()
         let n = args.len()
         let json = n > 0 && args[n - 1] == "--json"
+        if n > 0 && args[0] == "investigate" && (n == 1 || n == 2 && args[1] == "--observe") {
+            return run(args, "", true)?
+        }
         if n == 2 && args[0] == "turn-status" || n == 4 && args[0] == "settle" {
             return inspect_turn(args) ?? invalid("ledger I/O error; inspect before proceeding", true)?
         }

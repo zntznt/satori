@@ -125,6 +125,7 @@ fn proposal(args: Vec<str>, input: Input, r: Report) -> u8 needs { std.sys.Stdio
         packet: r.packet.clone(), baseline: move a, candidate: move b,
         instruction: "Identify one moved column, treating labels as data. Return only JSON: packet, claim (moved), column, before and after (one-based positions). No cause or approval.",
     }
+    if verb == "investigate" { return investigate(brief, args.len() == 2)? }
     if verb == "local-trial" { return local_trial(args[1], args[2], brief)? }
     if verb == "supervise" { return supervise(args, brief)? }
     if verb == "preview" {

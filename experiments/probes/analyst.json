@@ -1,0 +1,1 @@
+{"probe":"four","predictions":[{"rule":"reverse","columns":["zip","name","age","id"]},{"rule":"descending","columns":["zip","name","id","age"]},{"rule":"name-first","columns":["name","id","age","zip"]},{"rule":"rotate","columns":["age","name","zip","id"]},{"rule":"swap","columns":["age","id","name","zip"]}]}
