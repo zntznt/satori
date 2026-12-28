@@ -1,0 +1,78 @@
+namespace satori
+
+// Disposable experiment: the trusted operator provides a verified local runtime.
+// Neither paths nor executable arguments come from the packet or the model.
+@derive(std.Json)
+struct LocalResult {
+    elapsed_ms: u64,
+    supported: bool,
+    verdict: str,
+    answer: str,
+    assessment: str,
+}
+
+fn local_trial(runtime: str, dir: str, brief: Brief) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    if brief.packet != "a3b164d7bddfd853be79b1189532eda8087b15c33669fe05c749689b81e96647" {
+        return invalid("only the pinned synthetic export is eligible", true)?
+    }
+    if !runtime.starts_with("/") || !dir.starts_with("/") || dir.ends_with("/") {
+        return invalid("use absolute paths", true)?
+    }
+    let meta = std.sys.Fs.lstat(dir)?
+    if !(meta.kind is .Dir) || meta.mode % 64 != 0 { return invalid("need a private trial directory", true)? }
+    let lock = std.sys.Fs.open(dir, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    if !std.sys.Fs.list(dir)?.is_empty() { return invalid("trial directory must be empty; no retry", true)? }
+    let model = "$runtime/model.gguf"
+    let runner = "$runtime/bin/llama-completion"
+    if !std.sys.Fs.exists(runner)? || !std.sys.Fs.exists(model)? {
+        return invalid("missing local runtime or weights", true)?
+    }
+
+    let body = std.json.encode(brief)
+    let prompt = "<|im_start|>system\nYou compare two ordered lists. Output one JSON object and nothing else.<|im_end|>\n<|im_start|>user\n$body<|im_end|>\n<|im_start|>assistant\n"
+    // Constrain syntax and the opaque packet reference, not the answer.
+    let prefix = std.json.encode("{\"packet\":\"${brief.packet}\",\"claim\":\"moved\",\"column\":\"")
+    let middle = std.json.encode("\",\"before\":")
+    let last = std.json.encode(",\"after\":")
+    let grammar = "root ::= $prefix [A-Za-z0-9_-]+ $middle [1-9] [0-9]* $last [1-9] [0-9]* \"}\""
+    let cmd = std.sys.Command {
+        program: "/usr/bin/enosys",
+        args: ["-s", "socket", "-s", "connect", "-s", "io_uring_setup", "--",
+            move runner, "--offline", "--device", "none", "-m", move model,
+            "-t", "1", "-tb", "1", "-c", "1024", "-n", "128", "--temp", "0",
+            "--seed", "1", "--no-warmup", "--no-display-prompt", "--simple-io",
+            "--no-conversation", "--no-escape", "--grammar", move grammar, "-p", move prompt],
+        env: .Some(["PATH=/usr/bin:/bin", "OMP_NUM_THREADS=1"]),
+        cwd: runtime.clone(), stdout: .Capture, stderr: .Capture, timeout_ns: 60000000000,
+    }
+    save_event(dir, "local-claim", body)?
+    let out = std.sys.Process.run_status(cmd)?
+    let good = match out.status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+    if out.timed_out || !good || out.stdout.len() > 4096 {
+        return invalid("local inference failed; claim remains spent", true)?
+    }
+    let answer = out.stdout.trim()
+    // llama-completion b13758 prints one transport marker after the JSON.
+    // Keep raw output for review; do not repair or search inside model prose.
+    let marker = " [end of text]"
+    let payload = if answer.ends_with(marker) { answer[0..answer.len() - marker.len()].clone() } else { answer.clone() }
+    let decoded = try std.json.decode<Proposal>(payload)
+    let ok = false
+    let verdict = "invalid response"
+    if decoded is .Ok(p) {
+        ok = supported(p, brief)
+        verdict = if ok { "corroborated" } else { "unsupported claim" }
+    }
+    let result = LocalResult {
+        elapsed_ms: out.elapsed_ms, supported: ok, verdict: move verdict, answer: answer.clone(), assessment: "incomplete",
+    }
+    let report = std.json.encode(result)
+    save_event(dir, "local-result", report)?
+    send(report)?
+    if ok { 0 } else { 3 }
+}

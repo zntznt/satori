@@ -53,6 +53,8 @@ header check can use the final attempt, but a late fixture cannot grant a third.
 The offline checks do not start inference. A separate [supervised Codex pilot](docs/supervisor.md)
 can consume subscription usage and requires explicit operator checks.
 
+[Local CPU trial](experiments/local-trial/README.md): a model reversed the column move. The verifier rejected it. Keep this comparison deterministic.
+
 ## Run the experiments
 
 From the repository root, with Node.js 22 and Python 3:
