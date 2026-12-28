@@ -1,0 +1,26 @@
+# Pilot roadmap
+
+**Demonstration:** an interrupted overnight investigation returns one trustworthy decision without unauthorized work. Use a synthetic export regression and a single local operator first.
+
+| Step | Build | Exit test |
+| --- | --- | --- |
+| 0 · Foundations | Shared cases, language evaluation and an inventory of reusable execution components. | Reproduce results from a clean checkout; record missing evidence before selecting the implementation language. |
+| 1 · Assess | A read-only local command that explains one decision packet in text and JSON. | Identify the wrong revision, reject stale evidence and show the owner the missing comparison. No inference required. |
+| 2 · Decide | Durable owner acceptance and rejection, with reasons and immutable packet references. | Change a file between review and approval: reject the stale decision. Replay a duplicate submission after restart: record it once. |
+| 3 · Recover | A deterministic worker, reservation of attempts, fallback eligibility and reconciliation. | Restart after attempt one. A permitted fallback consumes attempt two. A late fixture must not trigger attempt three. Concurrent claimants cannot both take the final slot. |
+| 4 · Add inference | One supervised read-only harness, subject to verified admission and billing controls. | An unsupported claim fails review. The harness cannot approve its own report. Unknown quota or billing route holds the run. |
+| 5 · Extend | A second work type, then a second host if warranted. | Evaluate an illustration and its collection separately. Preserve decisions, evidence and limits across a handoff. |
+
+## First implementation issue: explain a decision packet
+
+Input: versioned agreement, candidate manifest, inspectable fixture files, evidence records and optional owner decision. Validate IDs, required fields and local paths. Bind the decision to the exact content reviewed, including the baseline, candidate and fixture where relevant. A digest identifies content, not the person who submitted it.
+
+Output: per-criterion verdicts, excluded observations with reasons, outstanding authority and a recommended next decision. Keep machine output deterministic. No worker, network, dynamic code or new model call.
+
+The current [acceptance exercise](../experiments/acceptance/README.md) returns just one label. It supplies behavioral examples, not a trusted packet reader. Add malformed input, modified content, duplicate ID and path-boundary fixtures before connecting to real projects.
+
+## Reuse boundaries
+
+Reuse tested quota rules, worker routing, local capacity controls and snapshot handling only after they pass equivalent fixtures. Keep machine inventories, credentials and provider-specific settings outside this repository. Shell command detection alone cannot enforce admission for an SDK or an already-running harness. Recheck on each launch, retry and continuation.
+
+Defer a dashboard, remote publishing, permanent supervisor, general workflow language and multi-provider orchestration. The pilot succeeds when a person can determine the result, missing evidence and safe next choice without reading the original conversation.

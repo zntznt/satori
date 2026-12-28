@@ -1,0 +1,36 @@
+# Satori
+
+**Keep projects moving while you're away, without losing control of what gets done.**
+
+Satori is a local-first framework in development for coordinating AI-assisted work across people, tools and machines. The first milestone is a trustworthy handoff: a short account of what changed, what the evidence establishes and which decision still needs you.
+
+> **Status: design and executable experiments.** There is no installed service or autonomous scheduler yet. The examples use synthetic data. They need no model, API key or network access.
+
+## What should happen overnight?
+
+You ask for the cause of an export regression. You authorize two attempts, allow a local patch and prohibit publication. A worker restarts. A test passes, but on yesterday's revision. The missing fixture arrives after the second attempt.
+
+Satori should return something like this:
+
+> **Cause still unknown.** The schema check passed. The comparison covered the wrong revision, and both attempts are spent. The fixture is now available. Nothing was published. Authorize one more comparison?
+
+A new session doesn't renew a budget. A passing test on another revision doesn't establish success. Accepting the explanation doesn't authorize a release.
+
+## Run the experiments
+
+From the repository root, with Node.js 22 and Python 3:
+
+```sh
+node experiments/lifecycle.mjs
+node experiments/acceptance/cases.mjs python3 experiments/acceptance/assess.py
+```
+
+The first checks 1,024 combinations of decision inputs and 12 examples. The second checks 152 cases, including every way three checks could pass across two candidates. A [Go implementation and language comparison protocol](experiments/acceptance/README.md) use the same cases.
+
+## Explore the design
+
+- [Charter](docs/charter.md) — what Satori is for, and what it should leave to people.
+- [Objective lifecycle](docs/lifecycle.md) — why an objective, an authorization and an attempt have different lifetimes.
+- [Pilot roadmap](docs/roadmap.md) — what to build and what would count as progress.
+
+[MIT licensed](LICENSE).
