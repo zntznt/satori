@@ -1,0 +1,79 @@
+namespace satori
+
+// A current assessment and historical work have different lifetimes.
+// Never promote a worker's finding to evidence or an owner decision.
+@derive(std.Json)
+struct Handoff {
+    history: History,
+    assessment: Option<Report>,
+    fixture: str,
+    allowance: str,
+    next_step: str,
+}
+
+fn handoff(dir: str, plan: Plan, h: History) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("packet.json", 262144) ?? std.bytes.Bytes.new()
+    if hash(raw.view_of()) != plan.packet_sha256 {
+        return emit(h, "hold", "Packet absent or changed. Review the original delegation.")?
+    }
+    let decoded = try std.json.decode_bytes<Input>(raw.view_of())
+    let .Ok(input) = decoded else { return invalid("invalid packet", true)? }
+    let p = input.packet
+    if validate(input) != "" || p.agreement.objective != plan.objective || p.agreement.terms != plan.terms {
+        return invalid("packet outside delegation", true)?
+    }
+    if input.decision is .Some(d) { return invalid("use the owner store for decisions", true)? }
+    let m = p.manifest
+    let base = fingerprint(m.baseline) ?? ""
+    let candidate = fingerprint(m.candidate) ?? ""
+    if base != plan.inputs.baseline || candidate != plan.inputs.candidate {
+        return emit(h, "hold", "Baseline or candidate unavailable or changed. Recheck before review.")?
+    }
+
+    let fixture = "missing"
+    let assessment: Option<Report> = .None
+    let next_step = "Await the pinned fixture. No current assessment."
+    let needs_comparison = false
+    if std.sys.Fs.exists(m.fixture)? {
+        let actual = fingerprint(m.fixture) ?? ""
+        if actual != plan.inputs.fixture {
+            return emit(h, "hold", "Fixture unavailable or changed. Do not use it for this delegation.")?
+        }
+        fixture = "verified"
+        let snapshot = Snapshot {
+            agreement: hash(std.bytes.of_str(std.json.encode(p.agreement))), files: plan.inputs.clone(),
+        }
+        let report = assess(input, snapshot)
+        next_step = report.next_step.clone()
+        for f in report.findings {
+            if report.status == "incomplete" && f.criterion == "comparison" &&
+                f.source == "csv-diff" && f.verdict == "missing" { needs_comparison = true }
+        }
+        assessment = .Some(move report)
+    }
+    let allowance = "unspent"
+    if h.remaining == 0 { allowance = "exhausted" }
+    else if expired(plan) { allowance = "expired" }
+    else if std.sys.Fs.exists("$dir/paused")? { allowance = "paused" }
+    else if !h.results.is_empty() && h.results[0].finding != "missing fixture" { allowance = "stopped" }
+
+    if p.pending {
+        next_step = "Reconcile the pending effect before considering another attempt."
+    } else if needs_comparison {
+        if allowance == "exhausted" || allowance == "expired" {
+            next_step = "Cause unknown. Ask ${p.agreement.owner} whether to authorize a new comparison on the verified inputs."
+        } else if allowance == "paused" {
+            next_step = "Wait for the operator. The comparison is still missing."
+        } else if allowance == "stopped" {
+            next_step = "Inspect the recorded finding. It is not a verified explanation."
+        } else {
+            next_step = "A comparison is missing. Recheck eligibility at dispatch."
+        }
+    }
+    let result = Handoff {
+        history: h.clone(), assessment: move assessment, fixture: move fixture,
+        allowance: move allowance, next_step: move next_step,
+    }
+    send(std.json.encode(result))?
+    0
+}

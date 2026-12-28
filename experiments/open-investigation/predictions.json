@@ -1,0 +1,11 @@
+{
+  "inputs": [
+    [["id","1"],["name","Alpha"],["code","X"]],
+    [["name","Alpha"],["code","X"],["id","1"]]
+  ],
+  "predictions": {
+    "reverse": ["code,name,id\nX,Alpha,1", "id,code,name\n1,X,Alpha"],
+    "descending": ["name,id,code\nAlpha,1,X", "name,id,code\nAlpha,1,X"],
+    "fixed": ["name,id\nAlpha,1", "name,id\nAlpha,1"]
+  }
+}

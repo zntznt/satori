@@ -29,6 +29,7 @@ sed "s/\"expires_unix\": 0/\"expires_unix\": $(($(date +%s) + 600))/" \
   "$bin" step --run "$run" second
   cp "$demo/late.json" fixture.json
   "$bin" step --run "$run" third
+  "$bin" handoff --run "$run"
 )
 ```
 
@@ -43,6 +44,25 @@ If the pinned fixture arrives before the second step, comparison takes
 priority. Set `allow_header_check` false **before the first step** for a strict
 run: the missing fixture then leaves the second attempt unspent. To reproduce
 the complete test matrix, run `python3 tests/recovery.py -v` after the build.
+
+## Read the handoff after a restart
+
+From the packet directory, `satori handoff --run DIR` reads the existing
+delegation and current evidence under the run lock. It does not spend an
+attempt or write an owner decision. In the walkthrough above the JSON says:
+
+- The first comparison lacked a fixture; the fallback found different headers.
+- The fixture is now verified, but the previous comparison used the wrong
+  revision. The schema check passed; the cause is still unknown.
+- Both attempts were consumed. Ask the owner whether to authorize a new
+  comparison on the verified inputs.
+
+An unresolved reservation returns reconcile before assessing files. Input
+drift returns hold with history, not a verdict based on stale evidence.
+When the fixture is missing, assessment is null. Unspent capacity is not
+permission to launch: dispatch still checks eligibility. This handoff does
+not read the private owner store; use the separate owner review command for
+that. Worker observations never become passing evidence automatically.
 
 ## What the probes establish
 

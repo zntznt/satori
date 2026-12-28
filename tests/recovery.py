@@ -12,6 +12,51 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Recovery(unittest.TestCase):
+    def test_joined_handoff_never_spends_or_accepts(self):
+        self.call("step", "first")
+        missing = self.call("handoff")
+        self.assertEqual(missing["fixture"], "missing")
+        self.assertIsNone(missing["assessment"])
+        self.call("step", "fallback")
+        self.late.rename(self.fixture)
+
+        def snapshot():
+            return {p: p.read_bytes() for d in (self.store, self.work) for p in d.iterdir()}
+
+        before = snapshot()
+        brief = self.call("handoff")
+        self.assertEqual(self.call("handoff"), brief)
+        self.assertEqual(snapshot(), before)
+        self.assertEqual(brief["allowance"], "exhausted")
+        self.assertEqual(brief["fixture"], "verified")
+        self.assertIn("authorize a new comparison", brief["next_step"])
+        self.assertEqual([r["finding"] for r in brief["history"]["results"]],
+                         ["missing fixture", "headers differ"])
+        r = brief["assessment"]
+        self.assertEqual(r["status"], "incomplete")
+        self.assertIsNone(r["receipt"])
+        self.assertIn("previous-run: wrong candidate revision", r["excluded"])
+        self.assertEqual([f["verdict"] for f in r["findings"]], ["pass", "missing"])
+
+    def test_handoff_holds_on_drift(self):
+        self.call("step", "first")
+        self.late.rename(self.fixture)
+        for name in ["fixture.json", "baseline.csv", "candidate.csv", "packet.json"]:
+            path = self.work / name
+            original = path.read_bytes()
+            path.write_bytes(original + b" ")
+            brief = self.call("handoff")
+            self.assertEqual(brief["status"], "hold")
+            self.assertEqual(brief["history"]["remaining"], 1)
+            self.assertNotIn("assessment", brief)
+            path.write_bytes(original)
+
+    def test_handoff_reconciles_before_suggesting_work(self):
+        target = self.work / "candidate.csv"
+        target.rename(self.work / "other")
+        self.call("step", "lost", code=2)
+        self.assertEqual(self.call("handoff")["status"], "reconcile")
+
     def test_no_fallback_advice_without_budget(self):
         self.save(attempts=1)
         r = self.call("step", "only")

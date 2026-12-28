@@ -175,9 +175,9 @@ fn dispatch(dir: str, plan: Plan, key: str, request: str, mut h: History) -> u8 
 
 fn worker(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     let verb = args[0]
-    let count = if verb == "status" { 3 } else { 4 }
+    let count = if verb == "status" || verb == "handoff" { 3 } else { 4 }
     if args.len() != count || args[1] != "--run" || count == 4 && !identifier(args[3]) {
-        return invalid("expected status --run DIR or step|reconcile --run DIR REQUEST", true)?
+        return invalid("expected status|handoff --run DIR or step|reconcile --run DIR REQUEST", true)?
     }
     let dir = args[2]
     if !dir.starts_with("/") || dir.ends_with("/") { return invalid("expected absolute run directory", true)? }
@@ -216,6 +216,7 @@ fn worker(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock
         return emit(h, "stopped", "Interrupted attempt consumed. No retry.")?
     }
     if verb == "reconcile" { return invalid("no unresolved attempt", true)? }
+    if verb == "handoff" { return handoff(dir, plan, h)? }
     if verb == "status" {
         if h.remaining == 0 { return emit(h, "exhausted", "No attempts remain.")? }
         if n > 0 && h.results[0].finding != "missing fixture" { return emit(h, "stopped", "Inspect the recorded finding.")? }

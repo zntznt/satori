@@ -57,6 +57,8 @@ can consume subscription usage and requires explicit operator checks.
 
 [Choosing the next export test](experiments/probes/README.md): a blinded Codex proposal, five competing explanations and a smaller unpriced alternative verified in Blood.
 
+[Open investigation](experiments/open-investigation/README.md): a reviewer without a hypothesis menu identified possible field loss and an upstream explanation. Use the [handoff](docs/recovery.md#read-the-handoff-after-a-restart) to separate observations from permission to proceed.
+
 ## Run the experiments
 
 From the repository root, with Node.js 22 and Python 3:

@@ -11,6 +11,22 @@
 | 4 · Add inference | One supervised read-only harness, subject to verified admission and billing controls. | An unsupported claim fails review. The harness cannot approve its own report. Unknown quota or billing route holds the run. |
 | 5 · Extend | A second work type, then a second host if warranted. | Evaluate an illustration and its collection separately. Preserve decisions, evidence and limits across a handoff. |
 
+## Pilot checkpoint
+
+Steps 1–3 have executable local exit tests, including a [joined handoff](recovery.md#read-the-handoff-after-a-restart)
+after the fixture arrives too late. This is one synthetic workflow, not a
+scheduler or a production exporter.
+
+Step 4 is partial. A local model trial caught an unsupported answer, and
+a [blind interactive review](../experiments/open-investigation/README.md)
+identified field loss and an upstream cause outside the original menu.
+Neither exercised the complete hosted dispatch and settlement path. Separate
+review of the core pilot from optional experiments before integration.
+Next, demonstrate a single supervised turn from reservation to independently
+reviewed usage and an owner-readable handoff. Do not add another work type
+or host until the operator can identify the outcome, uncertainty and next
+decision without a transcript.
+
 ## Step 1: [read-only packet reader](assess.md)
 
 Input: versioned agreement, candidate manifest, inspectable fixture files, evidence records and optional owner decision. Validate IDs, required fields and local paths. Bind the decision to the exact content reviewed, including the baseline, candidate and fixture where relevant. A digest identifies content, not the person who submitted it.
