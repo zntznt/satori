@@ -4,12 +4,18 @@ A small, language-neutral comparison for Satori. This is a correctness exercise 
 
 ## Run
 
-From this directory, use Node.js 22 and Python 3 or Go. No third-party packages.
+From this directory, use Node.js 22 for the case runner and the toolchain for each candidate you want to try. Python and Go use their standard libraries. Rust uses serde_json with a committed lockfile. Blood needs the 0.0.25 compiler and its native toolchain.
 
 ```sh
 node cases.mjs python3 assess.py
 go build -o assess-go assess.go
 node cases.mjs ./assess-go
+
+cargo build --locked --manifest-path rust/Cargo.toml
+node cases.mjs rust/target/debug/assess
+
+(cd blood && blood build --dev -o ../assess-blood)
+node cases.mjs ./assess-blood
 ```
 
 On Windows, name the Go executable `assess-go.exe`. The harness runs the supplied executable locally; use only trusted commands. It expects the compiled program (build time is not part of the 30-second test timeout). Without arguments, `node cases.mjs` writes the synthetic input stream alone.
@@ -31,6 +37,23 @@ There are 64 ways to distribute three independent pass flags over two candidates
 
 ## Comparison protocol
 
-Python and Go are initial baselines. Rust and Blood remain candidates. Do not declare a winner on these small cases. Pin toolchain versions and preserve the same fixtures, machine limits and time budget. Keep build cost, cold startup, steady-state throughput and peak memory separate. Record failures and human intervention. For an agent study, keep prompts, model settings and permitted context fixed; record actual usage rather than guessing from elapsed time.
+Python, Go, Rust and Blood implement the same single-packet decision. The fixture stream fits in 1 MiB, with individual lines below 64 KiB. These limits are for the experiment; do not use these readers for arbitrary input. Do not declare a winner on these small cases. Pin toolchain versions and preserve the same fixtures, machine limits and time budget. Keep build cost, cold startup, steady-state throughput and peak memory separate. Record failures and human intervention. For an agent study, keep prompts, model settings and permitted context fixed; record actual usage rather than guessing from elapsed time.
 
 Then measure a change: require two independent evidence origins for one criterion. Assess the edits, correction attempts, new tests and regressions. A language that runs the original exercise quickly but makes this change unreliable may be a poor fit. No performance or agent-efficiency claims have been established.
+
+### Optional smoke measurement
+
+Run `python3 sample.py python3 assess.py` or substitute a compiled executable, e.g. `python3 sample.py ./assess-go`. After one correctness check the script times seven new processes on the same 152 cases and reports median elapsed time. This includes process startup and pipe I/O, not compilation. The OS page cache may already be warm. The sample builds above prioritize quick correctness checks, not matched optimization levels.
+
+## First correctness run
+
+Linux x86-64, Node.js 22.14.0. Each implementation ran the same 152 cases:
+
+| Candidate | Toolchain | Passed |
+| --- | --- | ---: |
+| Python | 3.15.3 | 152 |
+| Go | 1.27.5 | 152 |
+| Rust | 1.101.0 | 152 |
+| Blood | 0.0.25 | 152 |
+
+Blood requires a package entry point and an escaped field name (`r#requires`) for the JSON key `requires`. The tests check the actual decoded verdicts. They do not test malformed data, prove the implementations equivalent on all inputs, or establish a preferred production language.

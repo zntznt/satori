@@ -25,7 +25,7 @@ node experiments/lifecycle.mjs
 node experiments/acceptance/cases.mjs python3 experiments/acceptance/assess.py
 ```
 
-The first checks 1,024 combinations of decision inputs and 12 examples. The second checks 152 cases, including every way three checks could pass across two candidates. A [Go implementation and language comparison protocol](experiments/acceptance/README.md) use the same cases.
+The first checks 1,024 combinations of decision inputs and 12 examples. The second checks 152 cases, including every way three checks could pass across two candidates. The [Go, Rust and Blood candidates](experiments/acceptance/README.md) use the same cases.
 
 ## Explore the design
 

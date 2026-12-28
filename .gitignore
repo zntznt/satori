@@ -1,3 +1,6 @@
 __pycache__/
 /experiments/acceptance/assess-go
 /experiments/acceptance/assess-go.exe
+/experiments/acceptance/assess-blood
+/experiments/acceptance/assess-blood.exe
+/experiments/acceptance/rust/target/

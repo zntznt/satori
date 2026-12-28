@@ -1,0 +1,86 @@
+namespace assess
+
+@derive(std.Json)
+struct Agreement {
+    objective: str,
+    terms: str,
+    subject: str,
+    packet: str,
+    owner: str,
+    r#requires: Map<str, str>,
+}
+
+@derive(std.Json)
+struct Observation {
+    objective: str,
+    terms: str,
+    subject: str,
+    criterion: str,
+    source: str,
+    current: bool,
+    verdict: str,
+}
+
+@derive(std.Json)
+struct Vote {
+    objective: str,
+    terms: str,
+    subject: str,
+    packet: str,
+    actor: str,
+    choice: str,
+}
+
+@derive(std.Json)
+struct Case {
+    agreement: Agreement,
+    evidence: Vec<Observation>,
+    decision: Option<Vote>,
+    pending: bool,
+}
+
+fn evaluate(c: Case) -> str {
+    if c.agreement.r#requires.len() == 0 { return "invalid" }
+    if c.pending { return "reconcile" }
+    let failed = false
+    let incomplete = false
+    for key in c.agreement.r#requires.keys_view() {
+        let source = c.agreement.r#requires.get(key) ?? ""
+        let passed = false
+        let negative = false
+        for r in c.evidence {
+            if !r.current || r.criterion != key || r.source != source { continue }
+            if r.objective != c.agreement.objective || r.terms != c.agreement.terms || r.subject != c.agreement.subject { continue }
+            if r.verdict == "pass" {
+                passed = true
+            } else if r.verdict == "fail" {
+                negative = true
+            } else {
+                incomplete = true
+            }
+        }
+        if passed && negative { return "conflict" }
+        failed = failed || negative
+        incomplete = incomplete || !passed
+    }
+    if failed { return "failed" }
+    if incomplete { return "incomplete" }
+    if c.decision is .Some(v) {
+        if v.actor != c.agreement.owner || v.packet != c.agreement.packet { return "review" }
+        if v.objective != c.agreement.objective || v.terms != c.agreement.terms || v.subject != c.agreement.subject { return "review" }
+        if v.choice == "accept" { return "close" }
+        if v.choice == "reject" { return "rejected" }
+    }
+    "review"
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    provide { std.sys.Host } {
+        let text = std.sys.Stdio.read_all_bytes(1048576)?.to_str()?
+        for line in text.lines() {
+            if line.is_empty() { continue }
+            let item = std.json.decode<Case>(line)?
+            std.sys.Stdio.write_out("${evaluate(item)}\n")?
+        }
+    }
+}

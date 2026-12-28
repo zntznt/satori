@@ -1,0 +1,13 @@
+[package]
+name = "assess"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[[bin]]
+name = "assess"
+path = "main.rs"
+
+[dependencies]
+serde_json = "1"
