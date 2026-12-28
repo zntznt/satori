@@ -4,7 +4,7 @@
 
 Satori is a local-first framework in development for coordinating AI-assisted work across people, tools and machines. The first milestone is a trustworthy handoff: a short account of what changed, what the evidence establishes and which decision still needs you.
 
-> **Status: design and executable experiments.** There is no installed service or autonomous scheduler yet. The examples use synthetic data. They need no model, API key or network access.
+> **Status: read-only Blood CLI and executable experiments.** There is no installed service or autonomous scheduler yet. The examples use synthetic data. They need no model, API key or network access.
 
 ## What should happen overnight?
 
@@ -15,6 +15,24 @@ Satori should return something like this:
 > **Cause still unknown.** The schema check passed. The comparison covered the wrong revision, and both attempts are spent. The fixture is now available. Nothing was published. Authorize one more comparison?
 
 A new session doesn't renew a budget. A passing test on another revision doesn't establish success. Accepting the explanation doesn't authorize a release.
+
+## Try the read-only handoff
+
+Build with Blood 0.0.25 (tested on Linux). No Python runtime is needed.
+
+```sh
+blood build --release -o satori
+cd examples/export
+../../satori assess
+../../satori assess --json
+```
+
+The example reports a passing schema check and a missing comparison. The
+comparison did pass, but on the wrong revision. [Packet format and trust
+boundaries](docs/assess.md) · [Blood source](src/satori.blood)
+
+To run the optional black-box tests after building, use
+`python3 tests/assess.py -v` from the repository root.
 
 ## Run the experiments
 

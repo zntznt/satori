@@ -9,3 +9,5 @@ __pycache__/
 /experiments/recovery/ledger-go
 /experiments/recovery/ledger-rust
 /experiments/recovery/ledger-blood
+/satori
+/satori.exe

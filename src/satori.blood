@@ -1,0 +1,304 @@
+namespace satori
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Criterion {
+    id: str,
+    source: str,
+    independent: bool,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Agreement {
+    objective: str,
+    terms: str,
+    owner: str,
+    request: str,
+    criteria: Vec<Criterion>,
+}
+
+// Used twice: the manifest contains filenames; the snapshot contains digests.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Files {
+    baseline: str,
+    candidate: str,
+    fixture: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Snapshot {
+    agreement: str,
+    files: Files,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Evidence {
+    id: str,
+    criterion: str,
+    source: str,
+    verdict: str,
+    current: bool,
+    origins: Vec<str>,
+    snapshot: Snapshot,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Packet {
+    version: str,
+    agreement: Agreement,
+    manifest: Files,
+    pending: bool,
+    evidence: Vec<Evidence>,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Decision {
+    actor: str,
+    packet: str,
+    choice: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Input {
+    packet: Packet,
+    decision: Option<Decision>,
+}
+
+fn identifier(s: str) -> bool {
+    if s.is_empty() || s.len() > 96 || s.starts_with(".") { return false }
+    for c in s.chars() {
+        if c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 { continue }
+        if c != 45 && c != 46 && c != 95 { return false }
+    }
+    true
+}
+
+fn digest(s: str) -> bool {
+    s.len() == 64 && std.enc.is_lower_hex(s)
+}
+
+fn validate(input: Input) -> str {
+    let p = input.packet
+    let a = p.agreement
+    if p.version != "1" { return "unsupported packet version" }
+    if !identifier(a.objective) || !identifier(a.terms) || !identifier(a.owner) { return "invalid agreement ID" }
+    if a.request.trim().is_empty() || a.request.len() > 1024 { return "invalid request" }
+    if a.criteria.is_empty() || a.criteria.len() > 32 || p.evidence.len() > 128 { return "invalid criteria or evidence count" }
+    let m = p.manifest
+    let names: Vec<str> = []
+    for path in [m.baseline.clone(), m.candidate.clone(), m.fixture.clone()] {
+        if !identifier(path) || path == "packet.json" || names.contains(path) { return "invalid or repeated input filename" }
+        names.push(path.clone())
+    }
+    let keys: Vec<str> = []
+    for k in a.criteria {
+        if !identifier(k.id) || !identifier(k.source) || keys.contains(k.id) { return "invalid or repeated criterion" }
+        keys.push(k.id.clone())
+    }
+    let ids: Vec<str> = []
+    for e in p.evidence {
+        if !identifier(e.id) || ids.contains(e.id) { return "invalid or repeated evidence ID" }
+        ids.push(e.id.clone())
+        if !identifier(e.source) || !identifier(e.criterion) { return "invalid evidence reference" }
+        if e.verdict != "pass" && e.verdict != "fail" { return "invalid verdict" }
+        if e.origins.len() > 16 { return "too many origins" }
+        for root in e.origins {
+            if !identifier(root) { return "invalid origin" }
+        }
+        let f = e.snapshot.files
+        if !digest(e.snapshot.agreement) || !digest(f.baseline) || !digest(f.candidate) || !digest(f.fixture) {
+            return "invalid evidence digest"
+        }
+    }
+    if input.decision is .Some(d) {
+        if !identifier(d.actor) || !digest(d.packet) || d.choice != "accept" && d.choice != "reject" {
+            return "invalid decision"
+        }
+    }
+    ""
+}
+
+fn hash(data: [u8]) -> str {
+    std.enc.hex_32(std.crypto.sha256(data))
+}
+
+fn fingerprint(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path, 8388608)?
+    hash(data.view_of())
+}
+
+@derive(std.Json)
+struct Finding {
+    criterion: str,
+    source: str,
+    verdict: str,
+    counted: Vec<str>,
+}
+
+@derive(std.Json)
+struct Report {
+    objective: str,
+    request: str,
+    owner: str,
+    packet: str,
+    snapshot: Snapshot,
+    findings: Vec<Finding>,
+    excluded: Vec<str>,
+    status: str,
+    next_step: str,
+}
+
+fn exclusion(e: Evidence, a: Agreement, now: Snapshot) -> str {
+    if !e.current { return "stale observation" }
+    if e.snapshot.agreement != now.agreement { return "different agreement" }
+    if e.snapshot.files.candidate != now.files.candidate { return "wrong candidate revision" }
+    if e.snapshot.files.baseline != now.files.baseline { return "different baseline" }
+    if e.snapshot.files.fixture != now.files.fixture { return "different fixture" }
+    for k in a.criteria {
+        if k.id == e.criterion {
+            if k.source != e.source { return "wrong source" }
+            return ""
+        }
+    }
+    "unknown criterion"
+}
+
+fn independent(roots: Vec<Vec<str>>) -> bool {
+    for i in 0..roots.len() {
+        for j in 0..i {
+            let separate = true
+            for r in roots[i] {
+                if roots[j].contains(r) { separate = false }
+            }
+            if separate { return true }
+        }
+    }
+    false
+}
+
+fn advice(status: str, owner: str) -> str {
+    if status == "reconcile" { return "Verify the pending effect before any retry." }
+    if status == "conflict" { return "Resolve conflicting observations before review." }
+    if status == "failed" { return "Investigate failed checks before review." }
+    if status == "incomplete" { return "Ask $owner for the missing evidence listed above or permission to collect it." }
+    if status == "review" { return "Ask $owner to accept or reject this exact packet." }
+    if status == "rejected" { return "Owner rejection reported in input. Revisit the work." }
+    "Owner acceptance reported in input. No further action authorized."
+}
+
+fn assess(input: Input, now: Snapshot) -> Report {
+    let p = input.packet
+    let a = p.agreement
+    let body = std.json.encode(p)
+    let binding = std.json.encode(now)
+    let key = hash(std.bytes.of_str("$body\n$binding"))
+    let excluded: Vec<str> = []
+    let eligible: Vec<str> = []
+    for e in p.evidence {
+        let reason = exclusion(e, a, now)
+        if reason == "" { eligible.push(e.id.clone()) }
+        else { excluded.push("${e.id}: $reason") }
+    }
+
+    let findings: Vec<Finding> = []
+    let status = "review"
+    for k in a.criteria {
+        let counted: Vec<str> = []
+        let roots: Vec<Vec<str>> = []
+        let pass = false
+        let fail_seen = false
+        for e in p.evidence {
+            if e.criterion != k.id || !eligible.contains(e.id) { continue }
+            counted.push(e.id.clone())
+            if e.verdict == "pass" {
+                pass = true
+                if !e.origins.is_empty() { roots.push(e.origins.clone()) }
+            } else { fail_seen = true }
+        }
+        let verdict = "pass"
+        if pass && fail_seen {
+            verdict = "conflict"
+            status = "conflict"
+        } else if fail_seen {
+            verdict = "fail"
+            if status != "conflict" { status = "failed" }
+        } else if !pass || k.independent && !independent(roots) {
+            verdict = if pass { "missing independent support" } else { "missing" }
+            if status == "review" { status = "incomplete" }
+        }
+        findings.push(Finding { criterion: k.id.clone(), source: k.source.clone(), verdict: verdict.clone(), counted: move counted })
+    }
+    if p.pending { status = "reconcile" }
+    if input.decision is .Some(d) {
+        if d.actor != a.owner { excluded.push("decision: wrong owner") }
+        else if d.packet != key { excluded.push("decision: stale packet") }
+        else if status != "review" { excluded.push("decision: not ready for review") }
+        else { status = if d.choice == "accept" { "close" } else { "rejected" } }
+    }
+    Report {
+        objective: a.objective.clone(), request: a.request.clone(), owner: a.owner.clone(),
+        packet: move key, snapshot: now.clone(), findings: move findings, excluded: move excluded,
+        status: status.clone(), next_step: advice(status, a.owner),
+    }
+}
+
+fn explain(r: Report) -> str {
+    let out = "${r.objective} | ${r.status}\nRequested: ${std.json.encode(r.request)}\n"
+    for f in r.findings {
+        out.push("  ${f.criterion} (${f.source}): ${f.verdict}")
+        if !f.counted.is_empty() {
+            let ids = std.text.join(f.counted, ", ")
+            out.push(" [$ids]")
+        }
+        out.push("\n")
+    }
+    for note in r.excluded { out.push("Excluded: $note\n") }
+    out.push("Next: ${r.next_step}\nPacket: ${r.packet}")
+    out
+}
+
+fn invalid(reason: str, json: bool) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let message = if json { "{\"error\":${std.json.encode(reason)}}" } else { "Invalid: $reason" }
+    std.sys.Stdio.write_out("$message\n")?
+    2
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let json = args.len() == 2 && args[1] == "--json"
+        if args.is_empty() || args[0] != "assess" || args.len() != 1 && !json {
+            std.sys.Stdio.write_out("Usage (inside a packet directory): satori assess [--json]\n")?
+            return 2
+        }
+        let disk = std.sys.Fs.read_regular_bounded_nofollow("packet.json", 262144) ?? std.bytes.Bytes.new()
+        if disk.is_empty() { return invalid("cannot read packet.json or empty file", json)? }
+        let decoded = try std.json.decode_bytes<Input>(disk.view_of())
+        let .Ok(input) = decoded else { return invalid("malformed packet.json or schema mismatch", json)? }
+        let issue = validate(input)
+        if issue != "" { return invalid(issue, json)? }
+
+        let p = input.packet
+        let base = fingerprint(p.manifest.baseline) ?? ""
+        let candidate = fingerprint(p.manifest.candidate) ?? ""
+        let fixture = fingerprint(p.manifest.fixture) ?? ""
+        if base == "" { return invalid("cannot read baseline", json)? }
+        if candidate == "" { return invalid("cannot read candidate", json)? }
+        if fixture == "" { return invalid("cannot read fixture", json)? }
+        let now = Snapshot {
+            agreement: hash(std.bytes.of_str(std.json.encode(p.agreement))),
+            files: Files { baseline: move base, candidate: move candidate, fixture: move fixture },
+        }
+        let report = assess(input, now)
+        let text = if json { std.json.encode(report) } else { explain(report) }
+        std.sys.Stdio.write_out("$text\n")?
+        0
+    }
+}

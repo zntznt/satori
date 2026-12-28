@@ -1,0 +1,68 @@
+{
+  "packet": {
+    "version": "1",
+    "agreement": {
+      "objective": "export-regression",
+      "terms": "v1",
+      "owner": "maintainer",
+      "request": "Explain why the CSV export changed against the baseline.",
+      "criteria": [
+        {
+          "id": "schema",
+          "source": "schema-check",
+          "independent": false
+        },
+        {
+          "id": "comparison",
+          "source": "csv-diff",
+          "independent": false
+        }
+      ]
+    },
+    "manifest": {
+      "baseline": "baseline.csv",
+      "candidate": "candidate.csv",
+      "fixture": "fixture.json"
+    },
+    "pending": false,
+    "evidence": [
+      {
+        "id": "schema-run",
+        "criterion": "schema",
+        "source": "schema-check",
+        "verdict": "pass",
+        "current": true,
+        "origins": [
+          "export-test"
+        ],
+        "snapshot": {
+          "agreement": "f3629482f1c46921c5c22f4ab5a997daf405165667307f819f7b7961318bb74b",
+          "files": {
+            "baseline": "2593c097b9dea6457fc687abf2f1e3e81e1218529b408ab3cfc7beabb198e5c3",
+            "candidate": "63e29efa39598127c99175d6858737adf9cd390ee63318b69650de94faabccdb",
+            "fixture": "4666e0fe0dbf14fd18cca8f1fff7504f17cb9f9945556307274652ab8985feb0"
+          }
+        }
+      },
+      {
+        "id": "previous-run",
+        "criterion": "comparison",
+        "source": "csv-diff",
+        "verdict": "pass",
+        "current": true,
+        "origins": [
+          "export-test"
+        ],
+        "snapshot": {
+          "agreement": "f3629482f1c46921c5c22f4ab5a997daf405165667307f819f7b7961318bb74b",
+          "files": {
+            "baseline": "2593c097b9dea6457fc687abf2f1e3e81e1218529b408ab3cfc7beabb198e5c3",
+            "candidate": "2593c097b9dea6457fc687abf2f1e3e81e1218529b408ab3cfc7beabb198e5c3",
+            "fixture": "4666e0fe0dbf14fd18cca8f1fff7504f17cb9f9945556307274652ab8985feb0"
+          }
+        }
+      }
+    ]
+  },
+  "decision": null
+}

@@ -11,13 +11,13 @@
 | 4 · Add inference | One supervised read-only harness, subject to verified admission and billing controls. | An unsupported claim fails review. The harness cannot approve its own report. Unknown quota or billing route holds the run. |
 | 5 · Extend | A second work type, then a second host if warranted. | Evaluate an illustration and its collection separately. Preserve decisions, evidence and limits across a handoff. |
 
-## First implementation issue: explain a decision packet
+## Step 1: [read-only packet reader](assess.md)
 
 Input: versioned agreement, candidate manifest, inspectable fixture files, evidence records and optional owner decision. Validate IDs, required fields and local paths. Bind the decision to the exact content reviewed, including the baseline, candidate and fixture where relevant. A digest identifies content, not the person who submitted it.
 
 Output: per-criterion verdicts, excluded observations with reasons, outstanding authority and a recommended next decision. Keep machine output deterministic. No worker, network, dynamic code or new model call.
 
-The current [acceptance exercise](../experiments/acceptance/README.md) returns just one label. It supplies behavioral examples, not a trusted packet reader. Add malformed input, modified content, duplicate ID and path-boundary fixtures before connecting to real projects.
+The earlier [acceptance exercise](../experiments/acceptance/README.md) returns just one label. It supplies behavioral examples, not a trusted packet reader. The reader adds [black-box tests](../tests/assess.py) for malformed input, modified content, duplicate IDs and path boundaries. Step 2 still needs a trusted decision writer.
 
 ## Reuse boundaries
 
