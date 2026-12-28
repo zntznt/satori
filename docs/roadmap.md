@@ -29,7 +29,7 @@ The export worker persists claims independently of packet identity. The [restart
 
 ## Step 4: [supervised inference contract](inference.md)
 
-Offline admission and proposal checks are executable. The Codex probe stops at initialization. Live inference, independent spend reconciliation and the comparison against deterministic work remain open. Do not advance to Step 5 yet.
+The [turn ledger](supervisor.md) adds a guarded one-shot path. An authenticated route check is not a model run. A live trial, independent settlement and comparison against deterministic work are still required before Step 5.
 
 ## Reuse boundaries
 

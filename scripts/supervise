@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Stdio wiring only. Blood owns the protocol and the one-shot ledger.
+set -eu
+umask 077
+[[ $# == 2 && ($1 == check-route || $1 == supervise) ]] || exit 2
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+workspace=$(mktemp -d)
+codex=$(command -v codex)
+fleet=$(command -v fleet)
+cleanup() {
+  if [[ -n ${server:-} ]]; then
+    kill "$server" 2>/dev/null || :
+    wait "$server" 2>/dev/null || :
+  fi
+  rmdir "$workspace" 2>/dev/null || :
+}
+trap cleanup EXIT
+coproc SERVER {
+  cd "$workspace"
+  exec env -i HOME="$HOME" PATH="$PATH" timeout -k 2 90 "$codex" app-server --forced-login-method chatgpt --listen stdio://
+}
+server=$SERVER_PID
+exec 3<&"${SERVER[0]}" 4>&"${SERVER[1]}"
+"$fleet" agent codex -- timeout -k 2 80 "$root/satori" "$1" "$2" "$workspace" <&3 >&4

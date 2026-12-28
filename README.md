@@ -4,7 +4,7 @@
 
 Satori is a local-first framework in development for coordinating AI-assisted work across people, tools and machines. The first milestone is a trustworthy handoff: a short account of what changed, what the evidence establishes and which decision still needs you.
 
-> **Status: Blood CLI for local assessments, decisions and recovery and executable experiments.** There is no installed service or autonomous scheduler yet. The examples use synthetic data. They need no model, API key or network access.
+> **Status: Blood CLI for local assessments, decisions and recovery.** There is no installed service or autonomous scheduler yet. Offline examples use synthetic data. The optional supervised pilot requires authenticated access.
 
 ## What should happen overnight?
 
@@ -50,8 +50,8 @@ header check can use the final attempt, but a late fixture cannot grant a third.
 ## Inspect the inference boundary
 
 [Preview a bounded brief and verify a proposed explanation](docs/inference.md).
-The Codex connection test stops after initialization. Live model turns are
-disabled until billing, isolation and dispatch recovery are independently verified.
+The offline checks do not start inference. A separate [supervised Codex pilot](docs/supervisor.md)
+can consume subscription usage and requires explicit operator checks.
 
 ## Run the experiments
 

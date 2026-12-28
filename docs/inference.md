@@ -1,8 +1,8 @@
 # Supervised inference · contract before dispatch
 
-**Status: offline checks and Codex initialization only.** No CLI command can
-start a model turn. No subscription, model, token usage or savings are implied
-by passing a protocol test. The Step 4 live exit test is still open.
+**Status: offline verification plus a separate [guarded one-turn pilot](supervisor.md).**
+The commands here do not launch inference. Passing a protocol test does not
+establish model quality, eligibility or cost. The live exit test remains open.
 
 ## Try the boundary without a provider
 
@@ -62,7 +62,7 @@ without inherited credentials. It relays only initialize and initialized,
 then closes the connection. No packet, thread or turn is sent. This tests
 protocol compatibility, not a network sandbox or authentication.
 
-## What must change before a live turn
+## Required controls and evaluation
 
 1. Independently verify a subscription-only route with no paid fallback,
    fresh complete shared limits and the actual model. Recheck immediately
