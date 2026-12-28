@@ -25,7 +25,9 @@ node experiments/lifecycle.mjs
 node experiments/acceptance/cases.mjs python3 experiments/acceptance/assess.py
 ```
 
-The first checks 1,024 combinations of decision inputs and 12 examples. The second checks 152 cases, including every way three checks could pass across two candidates. The [Go, Rust and Blood candidates](experiments/acceptance/README.md) use the same cases.
+The first checks 1,024 combinations of decision inputs and 12 examples. The second checks 688 cases, including every way three checks could pass across two candidates and whether two reports depend on the same underlying source. The [Go, Rust and Blood candidates](experiments/acceptance/README.md) use the same cases.
+
+[Bloodwork 02: results and reproduction steps](experiments/acceptance/bloodwork-02.md) · All four implementations passed. The study compares edit size and process timings, not production readiness.
 
 ## Explore the design
 

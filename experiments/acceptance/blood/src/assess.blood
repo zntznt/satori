@@ -8,6 +8,7 @@ struct Agreement {
     packet: str,
     owner: str,
     r#requires: Map<str, str>,
+    corroborate: Option<str>,
 }
 
 @derive(std.Json)
@@ -19,6 +20,7 @@ struct Observation {
     source: str,
     current: bool,
     verdict: str,
+    origins: Option<Vec<str>>,
 }
 
 @derive(std.Json)
@@ -39,13 +41,33 @@ struct Case {
     pending: bool,
 }
 
+fn corroborated(reports: Vec<Vec<str>>) -> bool {
+    for i in 0..reports.len() {
+        for j in 0..i {
+            let independent = true
+            for root in reports[i] {
+                if reports[j].contains(root) {
+                    independent = false
+                    break
+                }
+            }
+            if independent { return true }
+        }
+    }
+    false
+}
+
 fn evaluate(c: Case) -> str {
     if c.agreement.r#requires.len() == 0 { return "invalid" }
+    if c.agreement.corroborate is .Some(name) {
+        if !c.agreement.r#requires.contains(name) { return "invalid" }
+    }
     if c.pending { return "reconcile" }
     let failed = false
     let incomplete = false
     for key in c.agreement.r#requires.keys_view() {
         let source = c.agreement.r#requires.get(key) ?? ""
+        let support: Vec<Vec<str>> = []
         let passed = false
         let negative = false
         for r in c.evidence {
@@ -53,6 +75,11 @@ fn evaluate(c: Case) -> str {
             if r.objective != c.agreement.objective || r.terms != c.agreement.terms || r.subject != c.agreement.subject { continue }
             if r.verdict == "pass" {
                 passed = true
+                if r.origins is .Some(roots) {
+                    if roots.len() > 0 && !roots.contains("") {
+                        support.push(roots.clone())
+                    }
+                }
             } else if r.verdict == "fail" {
                 negative = true
             } else {
@@ -60,6 +87,9 @@ fn evaluate(c: Case) -> str {
             }
         }
         if passed && negative { return "conflict" }
+        if c.agreement.corroborate is .Some(name) {
+            if key == name && !corroborated(support) { incomplete = true }
+        }
         failed = failed || negative
         incomplete = incomplete || !passed
     }

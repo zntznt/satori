@@ -14,11 +14,13 @@ type Agreement struct {
 	Target
 	Packet, Owner string
 	Requires      map[string]string
+	Corroborate   *string
 }
 type Record struct {
 	Target
 	Criterion, Source, Verdict string
 	Current                    bool
+	Origins                    []string
 }
 type Vote struct {
 	Target
@@ -31,14 +33,48 @@ type Case struct {
 	Pending   bool
 }
 
+func corroborated(reports [][]string) bool {
+	for i, left := range reports {
+		if len(left) == 0 {
+			continue
+		}
+		roots := make(map[string]bool)
+		for _, id := range left {
+			roots[id] = true
+		}
+		if roots[""] {
+			continue
+		}
+		for _, right := range reports[:i] {
+			independent := len(right) > 0
+			for _, id := range right {
+				if id == "" || roots[id] {
+					independent = false
+					break
+				}
+			}
+			if independent {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func assess(c Case) string {
 	a := c.Agreement
 	if len(a.Requires) == 0 {
 		return "invalid"
 	}
+	if a.Corroborate != nil {
+		if _, ok := a.Requires[*a.Corroborate]; !ok {
+			return "invalid"
+		}
+	}
 	if c.Pending {
 		return "reconcile"
 	}
+	var support [][]string
 	failed, incomplete := false, false
 	for key, source := range a.Requires {
 		pass, fail, unsure := false, false, false
@@ -49,6 +85,9 @@ func assess(c Case) string {
 			switch r.Verdict {
 			case "pass":
 				pass = true
+				if a.Corroborate != nil && key == *a.Corroborate {
+					support = append(support, r.Origins)
+				}
 			case "fail":
 				fail = true
 			default:
@@ -64,7 +103,7 @@ func assess(c Case) string {
 	if failed {
 		return "failed"
 	}
-	if incomplete {
+	if incomplete || (a.Corroborate != nil && !corroborated(support)) {
 		return "incomplete"
 	}
 	v := c.Decision

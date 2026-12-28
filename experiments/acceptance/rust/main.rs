@@ -2,10 +2,19 @@
 use serde_json::Value;
 use std::io::{self, BufRead};
 
+fn corroborated(reports: &[&Vec<Value>]) -> bool {
+    reports.iter().enumerate().any(|(i, left)| {
+        reports[..i].iter().any(|right| {
+            left.iter().all(|root| !right.contains(root))
+        })
+    })
+}
+
 fn assess(case: &Value) -> &'static str {
     let agreement = &case["agreement"];
     let required = agreement["requires"].as_object().unwrap();
-    if required.is_empty() {
+    let corroborate = agreement["corroborate"].as_str();
+    if required.is_empty() || corroborate.is_some_and(|key| !required.contains_key(key)) {
         return "invalid";
     }
     if case["pending"] == true {
@@ -16,6 +25,7 @@ fn assess(case: &Value) -> &'static str {
             .iter()
             .all(|&key| item[key] == agreement[key])
     };
+    let mut support = Vec::new();
     let mut failed = false;
     let mut incomplete = false;
     for (criterion, source) in required {
@@ -28,7 +38,16 @@ fn assess(case: &Value) -> &'static str {
                 continue;
             }
             match row["verdict"].as_str() {
-                Some("pass") => pass = true,
+                Some("pass") => {
+                    pass = true;
+                    if Some(criterion.as_str()) == corroborate {
+                        if let Some(roots) = row["origins"].as_array() {
+                            if !roots.is_empty() && roots.iter().all(|id| id.as_str().is_some_and(|s| !s.is_empty())) {
+                                support.push(roots);
+                            }
+                        }
+                    }
+                }
                 Some("fail") => fail = true,
                 _ => incomplete = true,
             }
@@ -42,7 +61,7 @@ fn assess(case: &Value) -> &'static str {
     if failed {
         return "failed";
     }
-    if incomplete {
+    if incomplete || (corroborate.is_some() && !corroborated(&support)) {
         return "incomplete";
     }
     let vote = &case["decision"];

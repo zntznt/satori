@@ -1,4 +1,6 @@
-# Bloodwork 01 · Can these results count?
+# Bloodwork · Can these results count?
+
+**02: Can two apparently separate reports count as corroboration?** Read the [experiment and results](bloodwork-02.md). The original 152 cases remain the first inputs, followed by 24 new examples and all 512 combinations of three reports over three known origins.
 
 A small, language-neutral comparison for Satori. This is a correctness exercise on trusted fixtures, not a security boundary or performance ranking.
 
@@ -24,10 +26,11 @@ On Windows, name the Go executable `assess-go.exe`. The harness runs the supplie
 
 Read one JSON object per line on stdin. Write one plain verdict per line on stdout, in order. All inputs are well formed. See [cases.mjs](cases.mjs) for the fixture generator. Within a case, IDs and source labels are assumed trustworthy and the packet denotes one immutable snapshot. Cases are independent.
 
-1. Empty required criteria → `invalid`. Otherwise a pending external effect → `reconcile`.
+1. An optional agreement field, `corroborate`, names one required criterion. An unknown criterion or empty required criteria → `invalid`. Otherwise a pending external effect → `reconcile`.
 2. For each required criterion, use only current observations matching the objective, terms, subject and prescribed source. An irrelevant failure must not veto a matching success.
 3. If any criterion has both pass and fail, return `conflict`. Otherwise any failure → `failed`. Otherwise any missing or inconclusive criterion → `incomplete`. Never average across criteria.
-4. With all criteria satisfied, the decision must match the objective, terms, subject, packet and owner. An applicable acceptance → `close`; an applicable rejection → `rejected`; otherwise → `review`.
+4. For the designated criterion only, require two passing observations with known, nonempty, disjoint `origins` arrays. Without such a pair, return `incomplete`. See [the precise assumptions](bloodwork-02.md).
+5. With all criteria satisfied, the decision must match the objective, terms, subject, packet and owner. An applicable acceptance → `close`; an applicable rejection → `rejected`; otherwise → `review`.
 
 These labels are recommendations. They do not publish, mutate a project, validate identities or authorize execution.
 
@@ -39,11 +42,11 @@ There are 64 ways to distribute three independent pass flags over two candidates
 
 Python, Go, Rust and Blood implement the same single-packet decision. The fixture stream fits in 1 MiB, with individual lines below 64 KiB. These limits are for the experiment; do not use these readers for arbitrary input. Do not declare a winner on these small cases. Pin toolchain versions and preserve the same fixtures, machine limits and time budget. Keep build cost, cold startup, steady-state throughput and peak memory separate. Record failures and human intervention. For an agent study, keep prompts, model settings and permitted context fixed; record actual usage rather than guessing from elapsed time.
 
-Then measure a change: require two independent evidence origins for one criterion. Assess the edits, correction attempts, new tests and regressions. A language that runs the original exercise quickly but makes this change unreliable may be a poor fit. No performance or agent-efficiency claims have been established.
+Bloodwork 02 measures source changes and process times, not agent efficiency. The comparison cannot establish which language would be easier for a different agent or cheaper to maintain in a production service.
 
 ### Optional smoke measurement
 
-Run `python3 sample.py python3 assess.py` or substitute a compiled executable, e.g. `python3 sample.py ./assess-go`. After one correctness check the script times seven new processes on the same 152 cases and reports median elapsed time. This includes process startup and pipe I/O, not compilation. The OS page cache may already be warm. The sample builds above prioritize quick correctness checks, not matched optimization levels.
+Run `python3 sample.py python3 assess.py` or substitute a compiled executable, e.g. `python3 sample.py ./assess-go`. After one correctness check the script times seven new processes on the same 688 cases and reports median elapsed time. This includes process startup and pipe I/O, not compilation. The OS page cache may already be warm. The sample builds above prioritize quick correctness checks, not matched optimization levels.
 
 ## First correctness run
 

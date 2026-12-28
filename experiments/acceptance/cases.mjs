@@ -59,6 +59,60 @@ for (let mask = 0; mask < 64; mask++) {
   }
 }
 
+// Bloodwork 02: independent foundations for one required criterion.
+const ancestry = (reports, overrides = {}) => ({
+  ...base, agreement: { ...agreement, corroborate: 'comparison' },
+  evidence: [evidence[0], ...reports, evidence[2]], ...overrides,
+});
+const from = (...origins) => row({ origins });
+const x = from('patent');
+const y = from('measurement');
+const xy = from('patent', 'measurement');
+const samples = [
+  ['one claim', [x], 'incomplete'],
+  ['two reports, same root', [x, x], 'incomplete'],
+  ['one report, two roots', [xy], 'incomplete'],
+  ['two known disjoint roots', [x, y], 'close'],
+  ['partial overlap', [xy, from('measurement', 'survey')], 'incomplete'],
+  ['later pair can qualify', [xy, x, y], 'close'],
+  ['unknown lineage', [x, row({})], 'incomplete'],
+  ['empty lineage', [x, from()], 'incomplete'],
+  ['null lineage', [x, row({ origins: null })], 'incomplete'],
+  ['unknown component', [x, from('', 'survey')], 'incomplete'],
+  ['repeated roots', [x, from('patent', 'patent')], 'incomplete'],
+  ['withdrawn support', [x, { ...y, current: false }], 'incomplete'],
+  ['other candidate support', [x, { ...y, subject: 'A' }], 'incomplete'],
+  ['other source role', [x, { ...y, source: 'author' }], 'incomplete'],
+  ['another criterion', [x, { ...y, criterion: 'reproduction' }], 'incomplete'],
+  ['conflict despite pair', [x, y, row({ verdict: 'fail' })], 'conflict'],
+  ['failure without roots', [row({ verdict: 'fail' })], 'failed'],
+  ['uncertain despite pair', [x, y, row({ verdict: 'inconclusive' })], 'incomplete'],
+];
+for (const [name, reports, expected] of samples) add(name, ancestry(reports), expected);
+add('unknown criterion', ancestry([x, y], {
+  agreement: { ...agreement, corroborate: 'missing' },
+}), 'invalid');
+add('owner still required', ancestry([x, y], { decision: null }), 'review');
+add('owner cannot waive', ancestry([x], { decision }), 'incomplete');
+add('pending before missing support', ancestry([x], { pending: true }), 'reconcile');
+add('custom corroboration', ancestry([x], {
+  agreement: { ...agreement, requires: { style: 'artist' }, corroborate: 'style' },
+  evidence: [x, y].map(r => ({ ...r, criterion: 'style', source: 'artist' })),
+}), 'close');
+add('unrelated pass cannot repair', ancestry([x], {
+  evidence: [x, { ...evidence[0], origins: ['study'] }, evidence[2]],
+}), 'incomplete');
+
+// Independent oracle: three reports, each one of eight subsets of three roots.
+const roots = ['A', 'B', 'C'];
+const report = mask => from(...roots.filter((_, i) => (1 << i) & mask));
+const distinct = (a, b) => a !== 0 && b !== 0 && (a & b) === 0;
+for (let i = 0; i < 512; i++) {
+  const a = i & 7, b = (i >> 3) & 7, c = i >> 6;
+  const ok = distinct(a, b) || distinct(a, c) || distinct(b, c);
+  add('origin table ' + i, ancestry([a, b, c].map(report)), ok ? 'close' : 'incomplete');
+}
+
 const input = cases.map(c => JSON.stringify(c.input)).join('\n') + '\n';
 const [command, ...args] = process.argv.slice(2);
 if (!command) {
@@ -78,5 +132,5 @@ if (!command) {
   const lines = output.trimEnd().split(/\r?\n/);
   assert.equal(lines.length, cases.length, 'expected one result per case');
   cases.forEach(({ name, expected }, i) => assert.equal(lines[i], expected, name));
-  console.log(cases.length + ' checks passed (24 targeted, 64 tables × 2 candidates)');
+  console.log(cases.length + ' checks passed (152 original, 24 origin examples, 512 origin tables)');
 }
