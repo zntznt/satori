@@ -29,6 +29,8 @@ The first checks 1,024 combinations of decision inputs and 12 examples. The seco
 
 [Bloodwork 02: results and reproduction steps](experiments/acceptance/bloodwork-02.md) · All four implementations passed. The study compares edit size and process timings, not production readiness.
 
+[Bloodwork 03: recovering the last attempt](experiments/recovery/README.md) · A mixed-language race exposed a double grant. The corrected candidates passed 38 races and 36 forced terminations.
+
 ## Explore the design
 
 - [Charter](docs/charter.md) — what Satori is for, and what it should leave to people.

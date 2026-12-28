@@ -6,3 +6,6 @@ __pycache__/
 /experiments/acceptance/rust/target/
 /experiments/acceptance/assess-blood-release
 /experiments/acceptance/assess-blood-release.exe
+/experiments/recovery/ledger-go
+/experiments/recovery/ledger-rust
+/experiments/recovery/ledger-blood

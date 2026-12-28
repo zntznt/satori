@@ -1,0 +1,73 @@
+namespace ledger
+
+fn gate(at: str, point: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if at == point {
+        std.sys.Stdio.write_out("ready\n")?
+        let buf = std.bytes.Bytes.new()
+        let _ = std.sys.Stdio.read_in_max(mut buf, 1)?
+    }
+}
+
+fn decide(log: str, action: str, who: str) -> str {
+    let header = "objective export v1 attempts=1\n"
+    if log == header {
+        if action == "status" { return "open" }
+        if action == "claim" { return "grant" }
+        return "denied"
+    }
+    for owner in "A B".split(" ") {
+        let claim = "${header}claim $owner\n"
+        let receipt = "${claim}receipt $owner\n"
+        let closed = "${receipt}accept $owner\n"
+        if log != claim && log != receipt && log != closed { continue }
+        if action == "status" {
+            if log == claim { return "pending $owner" }
+            if log == receipt { return "review $owner" }
+            return "closed $owner"
+        }
+        if who != owner { return "denied" }
+        if log.contains("$action $owner\n") { return "replay" }
+        if action == "receipt" && log == claim { return "review" }
+        if action == "accept" && log == receipt { return "closed" }
+        return "denied"
+    }
+    "corrupt"
+}
+
+fn stage(log: str, action: str, who: str, at: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open("new", .Truncate)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, "$log$action")?
+    gate(at, "partial")?
+    std.sys.Fs.write_all(fd, " $who\n")?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 3 { return }
+        let action = args[0]
+        let who = args[1]
+        let at = args[2]
+        if who != "A" && who != "B" { return }
+        if action != "status" && action != "claim" && action != "receipt" && action != "accept" { return }
+        gate(at, "start")?
+        // lock_path creates a different sidecar. Lock the same file as every peer.
+        let lock = std.sys.Fs.open("lock", .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move lock)
+        std.sys.Fs.lock(lock, .Exclusive)?
+        let log = std.sys.Fs.read_text("events")?
+        let result = decide(log, action, who)
+        if result == "grant" || result == "review" || result == "closed" {
+            stage(log, action, who, at)?
+            gate(at, "prepared")?
+            std.sys.Fs.rename("new", "events")?
+            let dir = std.sys.Fs.open(".", .Read)?
+            defer std.sys.Fs.close_quiet(move dir)
+            std.sys.Fs.sync(dir, .Stable)?
+            gate(at, "committed")?
+        }
+        std.sys.Stdio.write_out("$result\n")?
+    }
+}
