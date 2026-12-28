@@ -1,0 +1,89 @@
+# Recover · the two-attempt export pilot
+
+One command takes **at most one step**. This is a deterministic local worker,
+not a daemon. It cannot run a supplied command, call a model, publish changes,
+or approve its own work.
+
+## Try a restart and a late fixture
+
+Build with `blood build --release -o satori`. From the repository root on
+Linux, run the following in a shell. This makes disposable copies and sets a
+ten-minute deadline only for this example. The template expires at zero by
+default. Commands emit JSON. Inspect the status, not just the exit code:
+an expected stop exits 0, while invalid input and I/O errors exit 2.
+
+```sh
+bin="$PWD/satori"
+demo=$(mktemp -d)
+run="$demo/run"
+mkdir -m 700 "$run" "$demo/packet"
+cp examples/export/{baseline.csv,candidate.csv,packet.json} "$demo/packet/"
+cp examples/export/fixture.json "$demo/late.json"
+sed "s/\"expires_unix\": 0/\"expires_unix\": $(($(date +%s) + 600))/" \
+    examples/export-plan.json > "$run/plan.json"
+
+(
+  cd "$demo/packet" || exit 1
+  "$bin" step --run "$run" first
+  "$bin" status --run "$run"
+  "$bin" step --run "$run" second
+  cp "$demo/late.json" fixture.json
+  "$bin" step --run "$run" third
+)
+```
+
+| Call | Expected history | Attempts left |
+| --- | --- | ---: |
+| first | Comparison blocked: missing fixture | 1 |
+| status (fresh process) | Same blocker and reservation | 1 |
+| second | Original blocker plus headers differ | 0 |
+| third | Exhausted, no new record | 0 |
+
+If the pinned fixture arrives before the second step, comparison takes
+priority. Set `allow_header_check` false **before the first step** for a strict
+run: the missing fixture then leaves the second attempt unspent. To reproduce
+the complete test matrix, run `python3 tests/recovery.py -v` after the build.
+
+## What the probes establish
+
+The primary verifies all three file digests and reports whether baseline and
+candidate bytes match. It does not generate exports from the fixture. The
+fallback compares the first UTF-8 lines, not a general CSV parse. Neither
+establishes causality. Results are observations in the run history, not
+passing evidence automatically injected into an [assessment](assess.md).
+
+The [example plan](../examples/export-plan.json) names one objective and terms,
+requires the raw SHA-256 of packet.json and pins the expected file digests.
+An absent fixture is therefore distinguishable from a changed one. The worker
+checks eligibility against those *expected* inputs, not a claim that a missing
+file was verified. Only an incomplete packet missing the csv-diff comparison
+qualifies. Pending effects, conflicting evidence and embedded votes cannot
+authorize dispatch. A decision store is never an input to this worker.
+
+## Recovery contract
+
+- Keep one private Linux directory per operator-issued delegation. Use an
+  absolute path without trailing slash, separate from packet and owner store.
+  The directory is the budget boundary, **not** the packet ID or session.
+  Do not copy, reset or edit it to resume. The plan allows one or two attempts.
+  After the first reservation, even whitespace changes to plan.json invalidate
+  the history. Packet drift blocks new work without hiding earlier results.
+- Use a fresh request ID for a new step; repeat the same ID after a lost
+  response. Valid IDs follow the packet identifier rules. Concurrent callers
+  serialize on the run directory. Before probing, the worker publishes and
+  syncs a non-replacing claim. Each result binds to the claim digest.
+  The reserved staging name is `.satori-event.tmp`.
+- The deadline is Unix seconds on the host clock. A file named `paused` in
+  the run directory stops admission. Checks occur before work, not mid-read.
+  A missing fixture is the only finding that can lead to another step.
+  A fallback never replaces or erases the original blocker.
+- If status says `reconcile`, inspect the claim. For these two read-only
+  probes only, run `satori reconcile --run DIR REQUEST` with the unresolved ID
+  to mark it interrupted. This records no success, refunds nothing and stops
+  the run. Never infer a missing external effect from a missing acknowledgment.
+
+This assumes trusted, stable files and cooperative processes on a local
+filesystem with hard links, directory locking and sync. It is not protection
+against a worker able to erase or duplicate its own state. Keep credentials,
+real side effects and owner-store access out of this pilot. Live inference
+requires a separate admission and billing gate.

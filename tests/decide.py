@@ -1,4 +1,6 @@
 """Exercise local decision persistence using fresh processes and disposable stores."""
+import os
+import fcntl
 import json
 from pathlib import Path
 import shutil
@@ -10,6 +12,29 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Decide(unittest.TestCase):
+    def test_missing_reason(self):
+        for flags in [[], ["--json"]]:
+            p = subprocess.run(self.command(self.key, "accept") + flags, cwd=self.work,
+                               capture_output=True, timeout=4)
+            self.assertEqual(p.returncode, 2)
+            self.assertFalse(self.record.exists())
+
+    def test_reader_waits_for_publisher(self):
+        self.call(self.key, "accept", "verified")
+        fd = os.open(self.store, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            with subprocess.Popen(self.command(), cwd=self.work, stdout=subprocess.PIPE) as p:
+                try:
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        p.wait(timeout=0.2)
+                finally:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                output, _ = p.communicate(timeout=4)
+                self.assertEqual(json.loads(output)["status"], "close")
+        finally:
+            os.close(fd)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

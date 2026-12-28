@@ -4,7 +4,7 @@
 
 Satori is a local-first framework in development for coordinating AI-assisted work across people, tools and machines. The first milestone is a trustworthy handoff: a short account of what changed, what the evidence establishes and which decision still needs you.
 
-> **Status: Blood CLI for local assessments and decisions and executable experiments.** There is no installed service or autonomous scheduler yet. The examples use synthetic data. They need no model, API key or network access.
+> **Status: Blood CLI for local assessments, decisions and recovery and executable experiments.** There is no installed service or autonomous scheduler yet. The examples use synthetic data. They need no model, API key or network access.
 
 ## What should happen overnight?
 
@@ -40,6 +40,12 @@ With a separate private store, `satori decide` records acceptance or rejection
 of a reviewed packet with a reason. It checks the files again and refuses
 stale submissions. [Set up the local store and review a packet](docs/decide.md).
 The example above is deliberately not ready for approval.
+
+## Resume a bounded investigation
+
+The [two-attempt walkthrough](docs/recovery.md) runs a deterministic worker
+across fresh processes. A missing fixture blocks comparison. An authorized
+header check can use the final attempt, but a late fixture cannot grant a third.
 
 ## Run the experiments
 

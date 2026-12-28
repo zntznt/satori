@@ -1,0 +1,14 @@
+{
+  "delegation": "export-check-01",
+  "objective": "export-regression",
+  "terms": "v1",
+  "packet_sha256": "19296bc3cee9d75764ccbfe6810f90f9fb8a98587f662f39d615392654c68e6d",
+  "inputs": {
+    "baseline": "2593c097b9dea6457fc687abf2f1e3e81e1218529b408ab3cfc7beabb198e5c3",
+    "candidate": "63e29efa39598127c99175d6858737adf9cd390ee63318b69650de94faabccdb",
+    "fixture": "4666e0fe0dbf14fd18cca8f1fff7504f17cb9f9945556307274652ab8985feb0"
+  },
+  "attempts": 2,
+  "allow_header_check": true,
+  "expires_unix": 0
+}

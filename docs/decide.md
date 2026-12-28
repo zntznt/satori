@@ -52,7 +52,7 @@ satori assess --store "$store" --json
 
 Both commands support trailing `--json`. The report's `receipt` is null or
 contains actor, packet, choice and reason. The reason must be nonblank and
-at most 1,024 UTF-8 bytes. Do not include secrets: it appears in command
+at most 1,024 UTF-8 bytes. The literal --json is reserved. Do not include secrets: it appears in command
 arguments, shell history, the record and output. Without `--store`, assess
 continues to inspect only the supplied packet, not local decisions.
 
@@ -67,7 +67,8 @@ continues to inspect only the supplied packet, not local decisions.
   packet has another ID and does not inherit the old outcome.
 - The writer syncs a new staging file, publishes it by a hard link that
   cannot replace another record, removes the temporary name and syncs the
-  directory before reporting success. The reserved `.satori-decision.tmp`
+  directory before reporting success. Store readers take a shared lock and
+  sync before reporting a recovered decision. The reserved `.satori-decision.tmp`
   name is not a decision. A later write can unlink a leftover staging name
   without truncating a published record.
 - After a lost reply or I/O error, inspect the same store. Retry only with

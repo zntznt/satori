@@ -21,7 +21,11 @@ The earlier [acceptance exercise](../experiments/acceptance/README.md) returns j
 
 ## Step 2: [local owner decisions](decide.md)
 
-The single-operator writer rechecks the reviewed packet and stores one receipt per ID. The operator must keep the private store separate from workers. The next milestone is deterministic recovery, not autonomous inference.
+The single-operator writer rechecks the reviewed packet and stores one receipt per ID. The operator must keep the private store separate from workers. Readers lock and sync before returning a recovered receipt.
+
+## Step 3: [deterministic recovery](recovery.md)
+
+The export worker persists claims independently of packet identity. The [restart tests](../tests/recovery.py) cover late inputs, competing claimants and interrupted reads. Before Step 4, specify and verify the admission, cost and isolation controls for a single supervised harness.
 
 ## Reuse boundaries
 
