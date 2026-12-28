@@ -53,7 +53,7 @@ fn save_event(dir: str, name: str, data: str) needs { std.sys.Fs } fails { std.s
 
 fn valid_result(task: str, finding: str) -> bool {
     if finding == "interrupted" || finding == "input changed" { return true }
-    if task == "headers" { return finding == "headers match" || finding == "headers differ" }
+    if task == "headers" { return finding == "headers match" || finding == "headers differ" || finding == "header unavailable" }
     finding == "missing fixture" || finding == "exports identical" || finding == "exports differ"
 }
 
@@ -95,9 +95,10 @@ fn observe(m: Files, plan: Plan, task: str) -> str needs { std.sys.Fs } fails { 
     if task == "headers" {
         let a = base.to_str() ?? ""
         let b = candidate.to_str() ?? ""
-        if a.is_empty() || b.is_empty() { return "input changed" }
+        if a.is_empty() || b.is_empty() { return "header unavailable" }
         let left = a.find("\n") ?? a.len()
         let right = b.find("\n") ?? b.len()
+        if a[0..left].trim().is_empty() || b[0..right].trim().is_empty() { return "header unavailable" }
         return if a[0..left] == b[0..right] { "headers match" } else { "headers differ" }
     }
     if !std.sys.Fs.exists(m.fixture)? { return "missing fixture" }
@@ -165,6 +166,8 @@ fn dispatch(dir: str, plan: Plan, key: str, request: str, mut h: History) -> u8 
     let finding = observe(m, plan, task)?
     finish(dir, mut h, finding)?
     if finding == "missing fixture" {
+        if h.remaining == 0 { return emit(h, "exhausted", "Fixture missing. Ask the owner for a new delegation.")? }
+        if !plan.allow_header_check { return emit(h, "blocked", "Await the fixture. No fallback authorized.")? }
         return emit(h, "blocked", "Await fixture or request an eligible fallback step.")?
     }
     emit(h, "recorded", "Inspect the finding; no automatic acceptance.")?

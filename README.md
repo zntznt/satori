@@ -47,6 +47,12 @@ The [two-attempt walkthrough](docs/recovery.md) runs a deterministic worker
 across fresh processes. A missing fixture blocks comparison. An authorized
 header check can use the final attempt, but a late fixture cannot grant a third.
 
+## Inspect the inference boundary
+
+[Preview a bounded brief and verify a proposed explanation](docs/inference.md).
+The Codex connection test stops after initialization. Live model turns are
+disabled until billing, isolation and dispatch recovery are independently verified.
+
 ## Run the experiments
 
 From the repository root, with Node.js 22 and Python 3:

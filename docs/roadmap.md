@@ -27,6 +27,10 @@ The single-operator writer rechecks the reviewed packet and stores one receipt p
 
 The export worker persists claims independently of packet identity. The [restart tests](../tests/recovery.py) cover late inputs, competing claimants and interrupted reads. Before Step 4, specify and verify the admission, cost and isolation controls for a single supervised harness.
 
+## Step 4: [supervised inference contract](inference.md)
+
+Offline admission and proposal checks are executable. The Codex probe stops at initialization. Live inference, independent spend reconciliation and the comparison against deterministic work remain open. Do not advance to Step 5 yet.
+
 ## Reuse boundaries
 
 Reuse tested quota rules, worker routing, local capacity controls and snapshot handling only after they pass equivalent fixtures. Keep machine inventories, credentials and provider-specific settings outside this repository. Shell command detection alone cannot enforce admission for an SDK or an already-running harness. Recheck on each launch, retry and continuation.

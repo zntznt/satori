@@ -48,7 +48,9 @@ the complete test matrix, run `python3 tests/recovery.py -v` after the build.
 
 The primary verifies all three file digests and reports whether baseline and
 candidate bytes match. It does not generate exports from the fixture. The
-fallback compares the first UTF-8 lines, not a general CSV parse. Neither
+fallback compares the first UTF-8 lines, not a general CSV parse. Empty,
+blank-headed or non-UTF-8 exports report header unavailable rather than
+input changed when their bytes match the pinned digests. Neither
 establishes causality. Results are observations in the run history, not
 passing evidence automatically injected into an [assessment](assess.md).
 

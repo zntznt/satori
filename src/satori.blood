@@ -338,7 +338,7 @@ fn resolve(mut r: Report, store: str, args: Vec<str>) -> str needs { std.sys.Fs 
     ""
 }
 
-fn run(args: Vec<str>, store: str, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn run(args: Vec<str>, store: str, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     let disk = std.sys.Fs.read_regular_bounded_nofollow("packet.json", 262144) ?? std.bytes.Bytes.new()
     if disk.is_empty() { return invalid("cannot read packet.json or empty file", json)? }
     let decoded = try std.json.decode_bytes<Input>(disk.view_of())
@@ -358,6 +358,9 @@ fn run(args: Vec<str>, store: str, json: bool) -> u8 needs { std.sys.Fs, std.sys
         files: Files { baseline: move base, candidate: move candidate, fixture: move fixture },
     }
     let report = assess(input, now)
+    if args[0] == "preview" || args[0] == "verify" || args[0] == "preflight" {
+        return proposal(args[0], input, report)?
+    }
     if store != "" {
         if input.decision is .Some(embedded) { return invalid("remove embedded decision before using a store", json)? }
         let issue = resolve(mut report, store, args) ?? "store I/O error: inspect before retrying"
@@ -377,6 +380,8 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let args = std.os.args()
         let n = args.len()
         let json = n > 0 && args[n - 1] == "--json"
+        if n == 1 && args[0] == "codex-probe" { return probe()? }
+        if n == 1 && (args[0] == "preview" || args[0] == "verify" || args[0] == "preflight") { return run(args, "", true)? }
         if n > 0 && (args[0] == "step" || args[0] == "status" || args[0] == "reconcile") {
             return worker(args) ?? invalid("run I/O error: inspect status before retry", true)?
         }

@@ -12,6 +12,30 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Recovery(unittest.TestCase):
+    def test_no_fallback_advice_without_budget(self):
+        self.save(attempts=1)
+        r = self.call("step", "only")
+        self.assertEqual(r["status"], "exhausted")
+        self.assertEqual(r["history"]["results"][0]["finding"], "missing fixture")
+        self.assertEqual(self.call("status")["status"], r["status"])
+
+    def test_unavailable_header(self):
+        for index, content in enumerate([b"", b"\xff", b"\n1,Alpha"]):
+            self.store = self.work.parent / f"run-{index}"
+            self.store.mkdir(mode=0o700)
+            (self.work / "candidate.csv").write_bytes(content)
+            self.plan["inputs"]["candidate"] = sha256(content).hexdigest()
+            self.save()
+            self.call("step", "initial")
+            second = self.call("step", "second")
+            self.assertEqual(second["history"]["results"][1]["finding"], "header unavailable")
+
+    def test_changed_header(self):
+        self.call("step", "initial")
+        (self.work / "candidate.csv").write_bytes(b"")
+        second = self.call("step", "second")
+        self.assertEqual(second["history"]["results"][1]["finding"], "input changed")
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
