@@ -201,3 +201,39 @@ active checkout, owner decision and merge authority are unchanged.
 A prepared copy is **not** a sandbox: inspect it, do not run it blindly.
 If preparation stops midway, inspect the private directory and
 `git worktree list`; never reuse a partial destination.
+
+## Committing to a new local branch
+
+**Keep draft is not commit approval.** After preparing the worktree with
+this version of the adapter, inspect the actual diff. Use the same store,
+review ID and private directory. If the Git base, adapter, evidence,
+owner history or verified inputs changed, prepare a fresh copy instead.
+
+```sh
+id=effect-preview
+subject='feat(terminal): explain review effects before confirmation'
+scripts/prepare-terminal commit-preview "$store" "$id" "$dir" "$subject"
+# Only after reviewing the exact diff, subject, branch and hashes:
+scripts/prepare-terminal commit "$store" "$id" "$dir" "$subject" PERMIT_FROM_COMMIT_PREVIEW
+```
+
+The second command shows the decision again. Type `commit effect-preview`
+(for that ID) to authorize **one local commit**. Anything else cancels.
+The permit binds the preparation and exact proposed commit; it is not
+an identity credential. Run as the trusted repository owner. Use a
+single-line conventional subject (100 characters maximum). No automatic
+merge, push, active branch update or change to the review disposition.
+
+After confirmation the adapter rechecks the copy and evidence, writes
+`decision.json` in the private directory, then invokes normal Git commit
+hooks in the detached worktree. It checks the sole parent, changed path,
+mode, subject and replacement bytes before creating the new local branch
+`satori/ID-REVIEWPREFIX`. It never overwrites an existing branch. On
+success `committed.json` identifies the commit and branch.
+
+**Recovery:** a decision without a completion receipt is spent, not proof
+that Git made no change. Inspect both files, `git -C "$dir/tree" status`,
+`git -C "$dir/tree" log -1` and the named branch. A hook refusal can leave
+the draft unchanged; a post-commit mismatch can leave a detached commit.
+Never delete the decision or reset/replay the attempt. These are local
+receipts, not independently signed attestations.

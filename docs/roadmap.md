@@ -109,6 +109,9 @@ manual and simulated hosted decisions using the compiled application.
 **[Detached review copy](verification-recipes.md#preparing-a-detached-change)**
 prepares one tested terminal draft in a separate Git worktree without
 changing the active checkout or recording a decision.
+**[Local commit decision](verification-recipes.md#committing-to-a-new-local-branch)**
+requires separate confirmation of a reviewed diff and publishes only to
+a new local branch. It does not merge or push.
 
 [5E.1 manual work orders](work.md#define-a-manual-work-order)
 now accept owner-defined single-file tasks without execution authority.

@@ -88,5 +88,108 @@ fi
         self.assertFalse(list(self.out.iterdir()))
 
 
+    def prepared(self):
+        self.git("config", "user.name", "Test")
+        self.git("config", "user.email", "test@example.invalid")
+        self.check(json.loads(self.check(ok=True))["token"], ok=True)
+        self.tree = self.out / "tree"
+        self.subject = "feat(terminal): explain review effects"
+        self.base = self.git("rev-parse", "HEAD").strip().decode()
+        self.preview = json.loads(self.integrate(ok=True))
+        self.permit = self.preview["permit"]
+
+    def integrate(self, permit=None, answer="", ok=False):
+        cmd = ["scripts/prepare-terminal", "commit" if permit else "commit-preview",
+               "store", "id", self.out, self.subject]
+        if permit:
+            cmd.append(permit)
+        result = sp.run(cmd, cwd=self.repo, env=self.env, text=True, input=answer,
+                        capture_output=True, timeout=12)
+        self.assertEqual(result.returncode == 0, ok, (result.stdout, result.stderr))
+        return result.stdout
+
+    def test_commit_requires_exact_approval(self):
+        self.prepared()
+        self.assertIn("+new", self.preview["diff"])
+        self.assertNotEqual(self.permit, (self.out / "prepared").read_text().strip())
+        self.integrate("bad", "commit id\n")
+        for answer in ("", "yes\n", "commit other\n", "commit id"):
+            self.integrate(self.permit, answer)
+        self.subject = "fix: change subject"
+        self.integrate(self.permit, "commit id\n")
+        self.subject = "feat: inject\nsecond line"
+        self.integrate()
+        self.assertFalse((self.out / "decision.json").exists())
+        self.assertEqual(self.git("-C", str(self.tree), "rev-parse", "HEAD").strip().decode(), self.base)
+
+    def test_local_commit_and_replay(self):
+        self.prepared()
+        self.integrate(self.permit, "commit id\n", ok=True)
+        decision = json.loads((self.out / "decision.json").read_text())
+        result = json.loads((self.out / "committed.json").read_text())
+        self.assertEqual(decision, {k: v for k, v in self.preview.items()
+                                   if k not in ("effect", "diff")})
+        self.assertEqual(result["permit"], self.permit)
+        branch = result["branch"]
+        self.assertEqual(self.git("rev-parse", branch).strip().decode(), result["commit"])
+        self.assertEqual(self.git("show", branch + ":" + TARGET), b"new")
+        self.assertEqual(self.git("rev-parse", branch + "^"), self.git("rev-parse", "HEAD"))
+        self.assertEqual(self.git("status", "--porcelain"), b"")
+        self.assertEqual(self.target.read_text(), "old")
+        self.integrate(self.permit, "commit id\n")
+
+    def test_worktree_drift_and_branch_collision(self):
+        self.prepared()
+        changed = self.tree / TARGET
+        changed.write_text("other")
+        self.integrate(self.permit, "commit id\n")
+        changed.write_text("new")
+        extra = self.tree / "extra"
+        extra.write_text("unrelated")
+        self.integrate(self.permit, "commit id\n")
+        extra.unlink()
+        self.git("-C", str(self.tree), "add", TARGET)
+        self.integrate(self.permit, "commit id\n")
+        self.git("-C", str(self.tree), "restore", "--staged", TARGET)
+        self.git("branch", self.preview["branch"])
+        self.integrate(self.permit, "commit id\n")
+        self.assertFalse((self.out / "decision.json").exists())
+
+    def test_recheck_owner_and_evidence(self):
+        self.prepared()
+        self.save("situation", dict(situation=dict(health="current", attention="answered")))
+        self.save("history", [dict(action=dict(kind="request_changes"))])
+        self.integrate(self.permit, "commit id\n")
+        self.save("history", [dict(action=dict(kind="keep_draft"))])
+        self.integrate(self.permit, "commit id\n")
+        self.save("history", [])
+        self.save("situation", dict(situation=dict(health="current", attention="needs_review")))
+        self.save("verification-evidence", [])
+        self.integrate(self.permit, "commit id\n")
+        self.assertFalse((self.out / "decision.json").exists())
+
+    def test_hook_cannot_publish_changed_subject(self):
+        self.prepared()
+        hook = self.repo / ".git/hooks/commit-msg"
+        hook.write_text('#!/bin/sh\necho "feat: not reviewed" > "$1"\n')
+        hook.chmod(0o700)
+        self.integrate(self.permit, "commit id\n")
+        self.assertTrue((self.out / "decision.json").exists())
+        self.assertFalse((self.out / "committed.json").exists())
+        self.assertFalse(self.git("branch", "--list", self.preview["branch"]))
+        self.assertEqual(self.git("rev-parse", "HEAD").strip().decode(), self.base)
+
+    def test_hook_refusal_spends_decision(self):
+        self.prepared()
+        hook = self.repo / ".git/hooks/pre-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o700)
+        self.integrate(self.permit, "commit id\n")
+        self.assertTrue((self.out / "decision.json").exists())
+        self.assertFalse((self.out / "committed.json").exists())
+        hook.unlink()
+        self.integrate(self.permit, "commit id\n")
+        self.assertFalse(self.git("branch", "--list", self.preview["branch"]))
+
 if __name__ == "__main__":
     unittest.main()

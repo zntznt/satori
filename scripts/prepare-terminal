@@ -1,5 +1,5 @@
 #!/bin/bash
-# Trusted local Git adapter. Produce a detached review copy, never merge.
+# Trusted local Git adapter. Prepare a detached copy; commit only by separate decision.
 set -euo pipefail
 shopt -s inherit_errexit
 umask 077
@@ -7,8 +7,9 @@ export PATH=/usr/bin:/bin
 cd "$(dirname "$(realpath -e "$0")")/.."
 die() { echo "prepare-terminal: $*" >&2; exit 2; }
 sha() { sha256sum | cut -d' ' -f1; }
-[[ ($# == 4 && $1 == preview) || ($# == 5 && $1 == prepare) ]] ||
-    die 'preview STORE ID EMPTY_DIR | prepare STORE ID EMPTY_DIR PREVIEW_SHA'
+[[ ($# == 4 && $1 == preview) || ($# == 5 && $1 == prepare) ||
+   ($# == 5 && $1 == commit-preview) || ($# == 6 && $1 == commit) ]] ||
+    die 'preview STORE ID EMPTY_DIR | prepare STORE ID EMPTY_DIR PREVIEW_SHA | commit-preview STORE ID DIR SUBJECT | commit STORE ID DIR SUBJECT PERMIT'
 store=$2 id=$3 dir=$4
 target=src/terminal.blood
 recipe=examples/verification/terminal.json
@@ -16,7 +17,9 @@ recipe=examples/verification/terminal.json
    -d $dir && $(stat -c '%u:%a' "$dir") == "$UID:700" ]] || die 'expected private directory under ~/.cache'
 exec 9<"$dir"
 flock -n 9 || die 'busy'
-[[ -z $(find "$dir" -mindepth 1 -print -quit) ]] || die 'already used'
+if [[ $1 == preview || $1 == prepare ]]; then
+    [[ -z $(find "$dir" -mindepth 1 -print -quit) ]] || die 'already used'
+fi
 [[ $(git rev-parse --show-toplevel) == "$PWD" ]] || die 'wrong checkout'
 base=$(git rev-parse --verify HEAD)
 clean() {
@@ -52,6 +55,92 @@ after=$(jq -er .input.after <<<"$data")
 [[ $(git show "$base:$target" | sha) == "$before" ]] || die 'base does not match'
 token=$(printf '%s\0' detached-review-v1 "$PWD" "$base" "$store" "$id" "$dir" \
     "$(stat -c %d:%i "$dir")" "$(sha < scripts/prepare-terminal)" "$data" | sha)
+# Keep this gate separate from review preferences and from preparation.
+# Only an explicit commit command and matching confirmation can reach Git.
+tree="$dir/tree"
+work() { git -C "$tree" "$@"; }
+check_copy() {
+    [[ -f $dir/prepared && ! -L $dir/prepared && $(<"$dir/prepared") == "$token" ]] ||
+        die 'preparation changed; prepare a fresh copy'
+    [[ ! -e $dir/decision.json && ! -L $dir/decision.json &&
+       ! -e $dir/committed.json && ! -L $dir/committed.json ]] ||
+        die 'decision already recorded; inspect the receipts and worktree, never replay'
+    [[ $(realpath -e "$tree") == "$tree" && $(work rev-parse --show-toplevel) == "$tree" &&
+       $(work rev-parse --path-format=absolute --git-common-dir) == "$common" &&
+       $(work rev-parse HEAD) == "$base" && $(work rev-parse --abbrev-ref HEAD) == HEAD ]] ||
+        die 'expected the original detached worktree'
+    local metadata marker
+    metadata=$(work rev-parse --absolute-git-dir)
+    for marker in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-apply rebase-merge sequencer; do
+        [[ ! -e $metadata/$marker ]] || die 'Git operation in progress'
+    done
+    [[ -f $tree/$target && ! -L $tree/$target && $(stat -c %h "$tree/$target") == 1 &&
+       $(sha < "$tree/$target") == "$after" ]] || die 'draft changed'
+    [[ $(work status --porcelain --untracked-files=all) == " M $target" ]] ||
+        die 'expected exactly one unstaged change'
+    work diff --cached --quiet "$base" -- || die 'index changed'
+    work diff --check -- "$target" || die 'diff check failed'
+    [[ $(work ls-tree "$base" -- "$target") == "100644 blob "* &&
+       ! -x $tree/$target ]] || die 'unexpected file mode'
+    local existing
+    existing=$(git for-each-ref --format='%(refname)' "refs/heads/$branch")
+    [[ -z $existing ]] || die 'destination branch already exists'
+}
+
+if [[ $1 == commit-preview || $1 == commit ]]; then
+    common=$(git rev-parse --path-format=absolute --git-common-dir)
+    review=$(jq -er '.records[0].review' <<<"$data")
+    branch="satori/$id-${review:0:12}"
+    git check-ref-format --branch "$branch" >/dev/null
+    subject=$5
+    [[ $subject =~ ^(feat|fix|docs|refactor|test|chore|perf|style|build|ci|revert)(\([a-zA-Z0-9._-]+\))?!?:\ [^[:space:]] &&
+       $subject != *[[:cntrl:]]* && $subject != *" " && ${#subject} -le 100 ]] ||
+        die 'expected one conventional commit subject of at most 100 characters'
+    check_copy
+    diff=$(work diff --no-color --no-ext-diff --no-textconv -- "$target")
+    [[ -n $diff ]] || die 'missing change'
+    permit=$(printf '%s\0' local-commit-v1 "$token" "$branch" "$subject" "$diff" | sha)
+    decision=$(jq -cnS --arg review "$review" --arg id "$id" --arg base "$base" \
+        --arg plan "$plan" --arg target "$target" --arg before "$before" --arg after "$after" \
+        --arg branch "$branch" --arg subject "$subject" --arg permit "$permit" \
+        '{action:"commit-local-v1",$id,$review,$base,$plan,$target,$before,$after,$branch,$subject,$permit}')
+    if [[ $1 == commit-preview ]]; then
+        jq --arg diff "$diff" '. + {$diff,effect:"One new local branch and commit. No merge, push or active checkout change."}' <<<"$decision"
+        exit
+    fi
+    [[ $6 == "$permit" ]] || die 'commit preview mismatch'
+    jq --arg diff "$diff" '. + {$diff}' <<<"$decision"
+    printf 'New local branch only. Type commit %s to confirm > ' "$id" >&2
+    IFS= read -r answer && [[ $answer == "commit $id" ]] || die 'cancelled; no commit'
+    # Serialize final checks across prepared copies in this repository.
+    exec 8<"$common"
+    flock -n 8 || die 'another integration is active'
+    [[ $(snapshot) == "$data" ]] || die 'review changed during confirmation'
+    check_copy
+    set -C
+    printf '%s\n' "$decision" > "$dir/decision.json"
+    sync -f "$dir/decision.json"
+    # Ordinary Git commit, with the repository's hooks. Never publish an
+    # unexpected result, and never reset or retry after a partial operation.
+    work commit --only -m "$subject" -- "$target"
+    oid=$(work rev-parse HEAD)
+    [[ $(work rev-parse --abbrev-ref HEAD) == HEAD &&
+       $(work rev-list --parents -1 "$oid") == "$oid $base" &&
+       $(work log -1 --format=%B "$oid") == "$subject" &&
+       $(work diff --name-only --no-renames "$base" "$oid") == "$target" &&
+       $(work ls-tree "$oid" -- "$target") == "100644 blob "* &&
+       $(work show "$oid:$target" | sha) == "$after" ]] ||
+        die 'unexpected detached commit; inspect before proceeding'
+    status=$(work status --porcelain --untracked-files=all)
+    [[ -z $status && $(snapshot) == "$data" ]] || die 'state changed; inspect detached commit'
+    git branch --no-track "$branch" "$oid"
+    jq -cn --arg permit "$permit" --arg branch "$branch" --arg commit "$oid" \
+        '{$permit,$branch,$commit}' > "$dir/committed.json"
+    sync -f "$dir/committed.json"
+    cat "$dir/committed.json"
+    exit
+fi
+
 if [[ $1 == preview ]]; then
     jq -n --arg base "$base" --arg plan "$plan" --arg before "$before" --arg after "$after" \
         --arg path "$dir/tree/$target" --arg token "$token" \
