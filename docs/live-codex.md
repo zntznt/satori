@@ -50,6 +50,12 @@ already completed result. Selecting a reserved job never resubmits it.
 If another review took the name, use **+** with the retained job path and
 a free name. The original manual CLI remains available below.
 
+After registration, select the review under **All**. For an eligible
+Satori terminal draft, **T** [previews and runs a separately confirmed
+comparison](verification-recipes.md#verify-from-the-owner-workspace).
+That comparison does not resubmit the assignment, accept the result or
+authorize integration.
+
 ## Review, then submit
 
 From the Satori checkout set `job` to the absolute unused native job

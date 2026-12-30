@@ -66,6 +66,46 @@ fi
         self.assertNotIn(str(self.peer.tmp), json.dumps(review))
         return review["verification"]
 
+    def test_workspace_verify_only_selected_draft(self):
+        self.peer.release = self.root / "satori"
+        wire = self.peer.wire.read_bytes()
+        preview = self.peer.drive("1\nt\nyes\nq\n")
+        label, = (line for line in preview.split("Choose action >")[0].splitlines()
+                  if line.startswith("[T] "))
+        self.assertIn("preview", label.lower())
+        self.assertIn("confirm", label.lower())
+        self.assertIn("Type verify label to queue and run now", preview)
+        self.assertIn("not queued", preview)
+        self.assertFalse((self.root / "launches").exists())
+        # An earlier unrelated ticket must not take the foreground slot.
+        folder = self.peer.tmp / "owner workspace.verify-queue"
+        neighbor = "0"*64
+        (folder / (neighbor + ".json")).write_text(json.dumps(dict(
+            root=str(self.root), store=str(self.store), id="neighbor", plan=neighbor,
+            expires="2999999999", history="a"*64, grant="b"*64, dir="unused")))
+        (folder / (neighbor + ".json")).chmod(0o600)
+        result = self.peer.drive("1\nt\nverify label\nq\n")
+        self.assertIn("Claimed label", result)
+        self.assertIn("unconfirmed: Worker command returned", result)
+        self.assertFalse((folder / (neighbor + ".claimed")).exists())
+        reopened = self.peer.drive("1\nq\n")
+        self.assertIn("Reservation spent", reopened)
+        self.assertNotIn("[T] Preview", reopened)
+        self.assertEqual((self.root / "launches").read_text(), "queued\n")
+        self.assertEqual(self.peer.wire.read_bytes(), wire)
+        self.assertEqual(self.peer.call("history", self.store, "label"), [])
+
+    def test_run_requires_displayed_review_and_history(self):
+        plan = self.peer.call("verification-eligibility", self.store, "label",
+                              self.root / "examples/verification/terminal.json")
+        for review, history in ((plan["review"], "0"*64), ("0"*64, plan["history"])):
+            r = sp.run([self.root / "scripts/auto-verify", "run", self.store, "label",
+                        review, history], env=self.peer.env, text=True, input="verify label\n",
+                       capture_output=True, timeout=15)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("review or history changed", r.stderr)
+        self.assertFalse((self.root / "launches").exists())
+
     def test_queue_cancel(self):
         self.command("queue", "label", "yes\n", 2)
         self.assertIn("No queued", self.command("watch", "0"))

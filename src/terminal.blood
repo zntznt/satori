@@ -220,8 +220,37 @@ fn menu_act(store: str, entry: Registration, item: WorkspaceItem, kind: str) -> 
     true
 }
 
+// Run only the installed owner adapter. It previews the exact change and
+// resource grant, reads its own confirmation, then claims only that plan.
+fn menu_verify_now(store: str, entry: Registration, state: OwnerState)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let exe = std.sys.Fs.read_link("/proc/self/exe")?
+    if !clean_location(home) || !exe.ends_with("/satori") {
+        send("Expected the installed Satori release and an absolute owner HOME.")?
+        return
+    }
+    let root = exe[0..exe.len() - 7].clone()
+    let adapter = "$root/scripts/auto-verify"
+    if !(plain_file(adapter) ?? false) || work_binary(exe)? != verifier_id()? {
+        send("Verification adapter unavailable. No comparison started.")?
+        return
+    }
+    let history = hash(std.bytes.of_str(history_json(state)))
+    let cmd = std.sys.Command { program: adapter.clone(), cwd: root.clone(),
+        args: ["run", store.clone(), entry.id.clone(), entry.revision.clone(), history.clone()],
+        env: .Some(["HOME=$home", "PATH=/usr/bin:/bin"]),
+        stdout: .Inherit, stderr: .Inherit, timeout_ns: 0 }
+    let opts = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit,
+        own_group: false, reset_sigpipe: true }
+    let launched = try std.sys.spawn_io(cmd, opts)
+    let .Ok(child) = launched else { send("Could not start the verification adapter.")?; return }
+    let waited = try child.wait()
+    if waited is .Err(_) { send("Check verification evidence before acting. Do not retry.")? }
+}
+
 fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
-    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
     let row = item.row
     send("\nSATORI  /  ${row.id}  |  ${row.health}  |  ${row.attention}")?
     let .Some(info) = item.inspected else {
@@ -239,7 +268,20 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     }
     send("Objective: ${review_quote(row.objective)}\nNext: $next\nFile: ${view.review.file}\nAcceptance: ${review_quote(view.acceptance)}\nConstraints: ${review_quote(view.constraints)}")?
     send("Worker claim (unverified): ${review_quote(view.unverified_evidence)}\nPacket and proposal integrity checked. No code execution or merge authorized.")?
-    if view.launch == "contained_codex" { send(view.usage)? }
+    let verify_now = false
+    if view.launch == "contained_codex" {
+        send(view.usage)?
+        let samples = queue_samples(store) ?? .None
+        let updates = brief_verification(store, item, samples) ?? .None
+        if updates is .Some(list) {
+            for update in list {
+                send("Verification ${update.plan[0..12]} | ${update.status}: ${update.detail}")?
+            }
+            verify_now = list.is_empty() && row.health == "current" && view.review.file == "src/terminal.blood" &&
+                !item.state.deferred && !item.state.retired && item.state.disposition != "request_changes" &&
+                row.integration is .None && !view.change.truncated
+        } else { send("Verification queue unavailable. Inspect local records.")? }
+    }
     if row.followup is .Some(_) { send(followup_line(row.followup))? }
     if row.progress is .Some(_) || row.execution is .Some(_) { send(progress_line(row))? }
     if row.attention == "needs_review" {
@@ -254,11 +296,14 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     }
     if row.eligible.is_empty() { send("No actions available for this review.")? }
     for i in 0..row.eligible.len() { send("[${i + 1}] ${menu_label(row.eligible[i])}")? }
+    if verify_now { send("[T] Preview isolated terminal check (separate confirmation)")? }
     send("[V] Full change  [E] Evidence  [F] References  [H] History  [R] Refresh  [B] Back  [Q] Quit")?
     let .Some(choice) = menu_input("Choose action")? else { return "quit" }
     if choice == "q" || choice == "Q" { return "quit" }
     if choice == "b" || choice == "B" { return "back" }
-    if choice == "h" || choice == "H" {
+    if verify_now && (choice == "t" || choice == "T") {
+        menu_verify_now(store, entry, item.state)?
+    } else if choice == "h" || choice == "H" {
         if row.progress is .Some(w) {
             if w.stop is .Some(s) {
                 send("Stop revision | policy revoked at ${s.action.stage} | attempts spent: ${s.action.attempts_used}/${s.action.attempts_limit}\nReceipt: ${s.token}")?

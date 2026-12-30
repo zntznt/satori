@@ -5,12 +5,12 @@ umask 077
 export PATH=/usr/bin:/bin LC_ALL=C
 cd "$(dirname "$(realpath -e "$0")")/.."
 die() { echo "auto-verify: $*" >&2; exit 2; }
-[[ $# == 3 ]] || die 'queue STORE ID | watch STORE WAIT_SECONDS | cancel STORE PLAN | status STORE PLAN'
+[[ ($# == 3 && $1 != run) || ($# == 5 && $1 == run) ]] || die 'queue STORE ID | run STORE ID REVIEW HISTORY | watch STORE WAIT_SECONDS | cancel STORE PLAN | status STORE PLAN'
 mode=$1 store=$2 arg=$3
 private() { [[ -d $1 && ! -L $1 && $(realpath -e "$1") == "$1" && $(stat -c %u:%a "$1") == "$UID:700" ]]; }
 private "$store" || die 'expected canonical private workspace'
 q="$store.verify-queue"
-if [[ $mode == queue || $mode == watch ]]; then
+if [[ $mode == queue || $mode == run || $mode == watch ]]; then
     mkdir -m700 -- "$q" 2>/dev/null || private "$q" || die 'invalid queue'
 fi
 private "$q" || die 'no private queue'
@@ -60,14 +60,18 @@ report() {
     echo "Verification $result"
     printf 'Inspect: ./satori work verification-evidence %q %q --json\n' "$store" "$id"
 }
+selected=
 case $mode in
-queue)
+queue|run)
     id=$arg
     eligible=$(check)
     pin=$(jq -er .plan <<<"$eligible")
     [[ $pin =~ ^[0-9a-f]{64}$ && ! -e $q/$pin.json ]] || die 'plan already queued or spent'
     history=$(jq -er .history <<<"$eligible")
     review=$(jq -er .review <<<"$eligible")
+    if [[ $mode == run ]]; then
+        [[ $review == "$4" && $history == "$5" ]] || die 'review or history changed; refresh before verification'
+    fi
     dir=$(mktemp -d "$HOME/.cache/satori-check.XXXXXXXX")
     expiry=$(($(date +%s)+900))
     release=$(stamp)
@@ -76,7 +80,9 @@ queue)
     jq -a '.change' <<<"$eligible"
     jq -a . <<<"$resolved"
     echo "One automatic isolated comparison for $id. No inference, checkout edits, retries or merge."
-    printf 'Type verify %s to queue, otherwise cancel > ' "$id"
+    effect=queue
+    if [[ $mode == run ]]; then effect='queue and run now'; fi
+    printf 'Type verify %s to %s, otherwise cancel > ' "$id" "$effect"
     IFS= read -r answer && [[ $answer == "verify $id" ]] || die 'not queued'
     [[ $(check) == "$eligible" && $(stamp) == "$release" && $(date +%s) -lt $expiry ]] || die 'preview changed or expired'
     tmp=$(mktemp "$q/.ticket.XXXXXXXX")
@@ -88,7 +94,13 @@ queue)
     mv -nT "$tmp" "$q/$pin.json"
     [[ ! -e $tmp ]] || die 'already queued'
     sync -f "$q"
-    echo "Queued $id | plan $pin | expires $expiry | wait for a watcher"
+    if [[ $mode == queue ]]; then
+        echo "Queued $id | plan $pin | expires $expiry | wait for a watcher"
+        exit 0
+    fi
+    echo "Queued $id | plan $pin | expires $expiry | starting one comparison"
+    selected="$q/$pin.json"
+    arg=0
     ;;
 cancel|status)
     pin=$arg
@@ -98,13 +110,21 @@ cancel|status)
         mkdir "$q/$pin.cancel" && sync -f "$q"
     fi
     report
+    exit 0
     ;;
-watch)
+watch) ;;
+*) die 'expected queue, run, watch, status or cancel' ;;
+esac
+
+# The workspace may only claim the plan it just displayed, never a neighbor.
+pickup() {
     [[ $arg =~ ^(0|[1-9][0-9]{0,2})$ && $arg -le 900 ]] || die 'wait must be 0..900 seconds'
     end=$((SECONDS+arg))
     shopt -s nullglob
     while :; do
-        for file in "$q"/*.json; do
+        local -a files
+        if [[ -n $selected ]]; then files=("$selected"); else files=("$q"/*.json); fi
+        for file in "${files[@]}"; do
             [[ -f $file && ! -L $file && $(stat -c %s "$file") -le 16384 ]] || die 'invalid ticket'
             jq -e --arg root "$PWD" '.root==$root' "$file" >/dev/null || continue
             pin=${file##*/}; pin=${pin%.json}
@@ -138,9 +158,12 @@ watch)
             echo "Recorded $id | inspect work briefing; no approval or merge"
             exit "$rc"
         done
+        if [[ -n $selected ]]; then
+            echo 'Not picked up here. Inspect the current queue and evidence; no retry.'
+            exit 0
+        fi
         (( SECONDS < end )) || { echo 'No queued work.'; exit 0; }
         sleep 1
     done
-    ;;
-*) die 'expected queue, watch, status or cancel' ;;
-esac
+}
+pickup

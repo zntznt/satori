@@ -341,6 +341,31 @@ does not poll Git. Read three separate facts:
 Merged reviews offer no new decisions, verification runs or revision
 requests. Inspect recorded evidence or start a new assignment instead.
 
+## Verify from the owner workspace
+
+On Codeboy, use the installed release beside its trusted scripts and
+recipe. Select the returned Codex review in `./satori workspace STORE`.
+For current `src/terminal.blood` drafts press **T** to preview the change,
+checks and limits. Inspect the whole edit. Only type `verify ID` for the
+displayed review if you want the isolated comparison. A generic `yes`
+does not grant it. Keep the window open for progress.
+
+This uses the same one-use queue and capacity controls described below.
+It checks the selected revision and decision history against the screen,
+then rechecks the preview on confirmation. The foreground process can
+only pick up that plan. A separate watcher can win the same claim;
+refresh with **R** for the latest state. No second terminal is required.
+Neither **Keep draft** nor sending a model turn implies permission to run
+the comparison.
+
+The review shows the recorded checks, or the queue state and what to
+inspect if interrupted. Reopening does not re-run the check. For a ticket
+left queued, use the existing watcher; never reissue a claimed plan.
+**T** is not offered for a review with linked tickets, deferred or rejected
+work, or tracked integration. Eligibility and runner checks may still
+refuse an unsupported, already compared or changed plan. The original
+command-line workflow remains available for other eligible plans.
+
 ## Automatic verification of reviewed drafts (Codeboy)
 
 The automatic worker is opt-in. **Keep draft is not execution permission.**

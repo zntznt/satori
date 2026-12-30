@@ -53,6 +53,11 @@ the full comparison only; no manual request ID or fallback choice is needed.
 
 **Continue in another session:** [start a before/fix comparison](docs/work.md#resume-a-beforefix-comparison), then run `satori work resume RUN` and `satori work handoff RUN`. A fresh process can check the second revision without repeating the first. If the approved fix directory is temporarily absent, [wait for its return](docs/work.md#wait-for-an-approved-fix-to-return) with `satori work resume RUN --wait 300`.
 
+**Verify a returned Codex draft:** select its review in the workspace and
+press **T** to [preview an isolated comparison](docs/verification-recipes.md#verify-from-the-owner-workspace).
+For a supported terminal draft, one confirmation runs both checks and
+returns to that same decision. No second terminal or model turn.
+
 **Return to a queued terminal check:** [start a one-use watcher and explicitly queue a comparison](docs/verification-recipes.md#automatic-verification-of-reviewed-drafts-codeboy). Run `./satori work briefing STORE` on return. For one plan, `scripts/auto-verify status STORE PLAN` shows the queue marker, evidence finding and inspection command. An interrupted reservation is not permission to retry.
 
 ## Try the read-only handoff
