@@ -29,7 +29,7 @@ if [[ ! -e $parent ]]; then mkdir -m700 "$parent"; fi
 exec 7<"$parent"
 flock -n 7 || die 'refresh already active'
 observe() {
-    local file plan before after tip tree base oid decision receipt subject
+    local file plan before after tip tree base oid decision receipt subject entry result
     [[ -d $dir && $(realpath -e "$dir") == "$dir" && $(stat -c '%u:%a' "$dir") == "$UID:700" &&
        ! -L $dir/inputs && $(git rev-parse --show-toplevel) == "$PWD" ]] || return 1
     file="$dir/inputs/plan.json"
@@ -78,7 +78,15 @@ observe() {
        $(git show "$base:$target" | sha) == "$before" &&
        $(git show "$oid:$target" | sha) == "$after" ]] || return 15
     if git merge-base --is-ancestor "$oid" "$tip"; then
-        echo "merged $oid"
+        # Compare immutable tree entries, never the checkout or assignment root.
+        entry=$(git ls-tree "$tip" -- "$target") || return 11
+        if [[ $entry != "100644 blob "* ]]; then result=unavailable
+        elif [[ $entry == "$(git ls-tree "$oid" -- "$target")" ]]; then result=exact
+        elif [[ $entry == "$(git ls-tree "$base" -- "$target")" ]]; then result=original
+        else result=changed
+        fi
+        [[ $(git rev-parse --verify "refs/heads/$dest^{commit}") == "$tip" ]] || return 11
+        echo "merged $oid $tip $result"
     else
         [[ $? == 1 && $(git rev-parse --verify "refs/heads/$branch") == "$oid" ]] || return 13
         echo "committed $oid"
@@ -96,11 +104,13 @@ result=$(observe) || {
     esac
     result=blocked
 }
-read -r state commit <<<"$result"
+read -r state commit tip target_state <<<"$result"
 tmp=$(mktemp "$parent/.observation.XXXXXXXX")
 jq -cn --arg reason "$reason" --arg review "$review" --arg proposal "$proposal" --arg state "$state" --arg branch "$branch" \
     --arg destination "$dest" --arg commit "$commit" --argjson observed_unix "$(date +%s)" \
-    '{$review,$proposal,$state,$reason,$branch,$destination,$commit,$observed_unix}' > "$tmp"
+    --arg tip "$tip" --arg target_state "$target_state" \
+    '{$review,$proposal,$state,$reason,$branch,$destination,$commit,$observed_unix}
+     + (if $state=="merged" then {$tip,$target_state} else {} end)' > "$tmp"
 mv -T "$tmp" "$parent/$review.json"
 cat "$parent/$review.json"
 [[ $state != blocked ]] || exit 3

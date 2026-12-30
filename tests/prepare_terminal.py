@@ -198,6 +198,22 @@ fi
         self.assertEqual(self.refresh(), "merged")
         self.assertEqual(self.git("status", "--porcelain"), b"")
 
+    def test_sample_committed_destination_not_assignment_or_worktree(self):
+        self.committed()
+        self.git("merge", "--ff-only", self.preview["branch"])
+        self.target.write_text("dirty")
+        self.assertEqual(self.refresh(), "merged")
+        self.assertEqual(self.observation()["target_state"], "exact")
+        for data, expected in [("later", "changed"), ("old", "original"), (None, "unavailable")]:
+            if data is None:
+                self.target.unlink()
+            else:
+                self.target.write_text(data)
+            self.git("commit", "-qam", "test: change destination")
+            self.assertEqual(self.refresh(), "merged")
+            self.assertEqual(self.observation()["tip"], self.git("rev-parse", "HEAD").strip().decode())
+            self.assertEqual(self.observation()["target_state"], expected)
+
     def test_track_drift(self):
         self.prepared()
         changed = self.tree / TARGET

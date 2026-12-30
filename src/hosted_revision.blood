@@ -51,6 +51,9 @@ fn revision_input(store: str, parent: Delivery, comment: str) -> Option<Revision
     if info.revision != e.revision || info.view.base_state != "current" ||
         info.view.launch != "contained_codex" || info.view.change.truncated { return .None }
     let .Some(state) = replay_owner(store, review_target(e))? else { return .None }
+    if integration_observation(store, e, info.view.review.proposal)? is .Some(i) {
+        if i.state == "merged" { return .None }
+    }
     if state.retired || state.deferred || state.disposition == "keep_draft" { return .None }
     let feedback = comment.clone()
     let request = ""

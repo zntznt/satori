@@ -180,6 +180,9 @@ fn preview_verification(store: str, id: str, path: str, expected: str, dest: str
     let .Some(entry) = page.entry else { return invalid("unknown review", json)? }
     let .Some(item) = page.selected else { return invalid("missing review", json)? }
     let .Some(info) = item.inspected else { return invalid("damaged review evidence", json)? }
+    if item.row.integration is .Some(i) {
+        if i.state == "merged" { return invalid("merged review; use a new assignment", json)? }
+    }
     if item.state.retired || info.view.launch != "contained_codex" || item.row.health != "current" {
         return invalid("expected a current contained coding review", json)?
     }

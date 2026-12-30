@@ -319,12 +319,24 @@ review attention nor an earlier commit confirmation is merge approval.
 
 ### After a tracked merge
 
-Refresh with `scripts/track-terminal` after merging. The workspace shows
-`integrated | completed` in All only when the recorded merge and the
-checked-out target match the reviewed proposal. The original decision's
-`base_state` remains historical; the situation reports success (exit 0)
-and offers no further interventions. A matching file alone cannot close
-the review. If the file later differs, returns to its old contents or
-becomes unreadable, inspect the destination (exit 3) rather than replaying
-the decision. The workspace samples the file, not live Git refs; refresh
-tracking after branch or history changes.
+Run `scripts/track-terminal` after each destination change. Older merged
+observations have no destination sample and need one refresh. The workspace
+does not poll Git. Read three separate facts:
+
+- `situation.health` compares the assignment source with its frozen base.
+  It can stay current on a private snapshot or become stale in a working
+  checkout. Neither says whether the change landed.
+- `integration.state: merged` means the verified commit was in the named
+  destination's history at the last observation. `integration.tip` pins
+  that local commit. This is not a statement about publication.
+- `integration.target_state` compares the committed file at that tip with
+  the draft and original Git entries, not uncommitted working files.
+  **exact** matches the draft. **changed** matches neither: the merge is
+  historical, but continued behavior is unknown. Both show **completed**
+  (exit 0). A partial revert with other edits may also look changed.
+  **original** means the file returned to its old contents; **unavailable**
+  means it is missing or no longer the expected regular file. These require
+  inspection (exit 3) without discarding the merge record.
+
+Merged reviews offer no new decisions, verification runs or revision
+requests. Inspect recorded evidence or start a new assignment instead.

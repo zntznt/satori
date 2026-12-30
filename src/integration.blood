@@ -4,6 +4,19 @@ namespace satori
 // proof of current Git state. The owner interface never invokes Git.
 @derive(std.Json)
 @std.Json(deny_unknown_fields: true)
+struct IntegrationV1 {
+    review: str,
+    proposal: str,
+    state: str,
+    reason: str,
+    branch: str,
+    destination: str,
+    commit: str,
+    observed_unix: i64,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
 struct Integration {
     review: str,
     proposal: str,
@@ -13,6 +26,15 @@ struct Integration {
     destination: str,
     commit: str,
     observed_unix: i64,
+    tip: str,
+    target_state: str,
+}
+
+// Preserve existing receipt hashes for the pre-merge tracker protocol.
+fn tracking_record(r: Integration) -> IntegrationV1 {
+    IntegrationV1 { review: r.review.clone(), proposal: r.proposal.clone(), state: r.state.clone(),
+        reason: r.reason.clone(), branch: r.branch.clone(), destination: r.destination.clone(),
+        commit: r.commit.clone(), observed_unix: r.observed_unix }
 }
 
 fn integration_ref(name: str) -> bool {
@@ -29,14 +51,28 @@ fn integration_observation(store: str, entry: Registration, proposal: str) -> Op
     if !std.sys.Fs.exists(parent)? { return .None }
     let path = "$parent/${entry.revision}.json"
     let invalid_record = Integration { review: entry.revision.clone(), proposal: proposal.clone(),
-        state: "blocked", reason: "invalid_observation", branch: "", destination: "", commit: "", observed_unix: 0 }
+        state: "blocked", reason: "invalid_observation", branch: "", destination: "", commit: "", observed_unix: 0, tip: "", target_state: "" }
     if !owner_dir(parent)? { return .Some(invalid_record.clone()) }
     if !std.sys.Fs.exists(path)? { return .None }
     if !plain_file(path)? { return .Some(invalid_record.clone()) }
     let data = try std.sys.Fs.read_regular_bounded_nofollow(path, 2048)
     let .Ok(raw) = data else { return .Some(invalid_record.clone()) }
     let parsed = try std.json.decode_bytes<Integration>(raw.view_of())
-    let .Ok(r) = parsed else { return .Some(invalid_record.clone()) }
+    let r = invalid_record.clone()
+    if parsed is .Ok(sample) {
+        let states: Vec<str> = ["exact", "changed", "original", "unavailable"]
+        if sample.state != "merged" || !git_object_id(sample.tip) || sample.tip.len() != sample.commit.len() ||
+            !states.contains(sample.target_state) {
+            return .Some(invalid_record.clone())
+        }
+        r = sample.clone()
+    } else {
+        let legacy = try std.json.decode_bytes<IntegrationV1>(raw.view_of())
+        let .Ok(old) = legacy else { return .Some(invalid_record.clone()) }
+        r = Integration { review: old.review.clone(), proposal: old.proposal.clone(), state: old.state.clone(),
+            reason: old.reason.clone(), branch: old.branch.clone(), destination: old.destination.clone(),
+            commit: old.commit.clone(), observed_unix: old.observed_unix, tip: "", target_state: "" }
+    }
     let committed = r.state == "committed" || r.state == "merged"
     if r.state == "blocked" {
         if r.reason != "destination_unavailable" && r.reason != "worktree_drift" &&
@@ -55,7 +91,14 @@ fn integration_observation(store: str, entry: Registration, proposal: str) -> Op
 fn integration_next(r: Integration) -> str {
     if r.state == "prepared" { return "Inspect the detached diff before deciding whether to commit." }
     if r.state == "committed" { return "Review the local branch for integration into ${r.destination}. No merge authorized." }
-    if r.state == "merged" { return "Commit is in ${r.destination} history. Check the destination before further work." }
+    if r.state == "merged" {
+        if r.tip.is_empty() { return "Merge recorded. Refresh tracking to check the destination file." }
+        let at = "${r.destination} at ${r.tip[0..12]}"
+        if r.target_state == "exact" { return "Merged. The file matched the draft on $at. No action needed." }
+        if r.target_state == "changed" { return "Merged. The file differs on $at. Later edits have not been verified." }
+        if r.target_state == "original" { return "Merged, but the original file is back on $at. Inspect for a revert." }
+        return "Merged, but the expected file is unavailable on $at. Inspect the destination."
+    }
     "Inspect the integration receipts and Git state. Refresh tracking; do not replay the decision."
 }
 
@@ -64,6 +107,7 @@ fn integration_line(row: Situation) -> str {
     if r.observed_unix == 0 { return "\n  Integration: blocked | invalid observation. Refresh tracking." }
     let detail = if !r.reason.is_empty() { " (${r.reason})" }
         else if r.commit.is_empty() { "" } else { " ${r.commit[0..12]}" }
+    if !r.tip.is_empty() { detail.push(" | target: ${r.target_state} @ ${r.tip[0..12]}") }
     let readiness = ""
     if row.readiness is .Some(m) { readiness = " | merge: ${m.result} @ ${m.tip[0..12]}" }
     "\n  Integration: ${r.state}$detail | ${r.branch} -> ${r.destination}$readiness | last checked (Unix): ${r.observed_unix}"
@@ -97,7 +141,7 @@ fn merge_assessment(store: str, observed: Integration, owner: OwnerState, health
     let decoded = try std.json.decode_bytes<MergeAssessment>(data.view_of())
     let .Ok(m) = decoded else { return .None }
     if hash(std.bytes.of_str(history_json(owner))) != m.history ||
-        hash(std.bytes.of_str(std.json.encode(observed))) != m.observation ||
+        hash(std.bytes.of_str(std.json.encode(tracking_record(observed)))) != m.observation ||
         !git_object_id(m.tip) || m.tip.len() != observed.commit.len() { return .None }
     if m.result != "ready" && m.result != "reverify" && m.result != "failed_checks" &&
         m.result != "conflict" && m.result != "checkout_changed" &&

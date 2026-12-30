@@ -308,7 +308,7 @@ if {mode!r} == "unclean": sys.exit(1)
                       commit="c"*64, observed_unix=int(time.time()))
         observed.write_text(json.dumps(status))
         row = self.call("situation", *args)["situation"]
-        self.assertEqual(row["integration"], status)
+        self.assertEqual(row["integration"], dict(status, tip="", target_state=""))
         self.assertEqual(row["attention"], "needs_review")
         self.assertIn("Integration: committed", self.drive("1\nq\n"))
         merge = tracking / (review + ".merge.json")
@@ -335,9 +335,14 @@ if {mode!r} == "unclean": sys.exit(1)
         observed.write_text(json.dumps(status))
         self.assertEqual(self.call("situation", *args, code=3)["situation"]["attention"], "resolve_blocker")
         observed.write_text(json.dumps(dict(status, state="merged")))
+        # Legacy ancestry alone cannot confirm a destination.
+        self.assertEqual(self.call("situation", *args, code=3)["situation"]["attention"], "resolve_blocker")
+        merged = dict(status, state="merged", tip="d"*64, target_state="exact")
+        observed.write_text(json.dumps(merged))
+        checkout.write_bytes(before)  # the assignment was a private snapshot
         closed = self.call("situation", *args)
         row = closed["situation"]
-        self.assertEqual((row["health"], row["attention"], row["eligible"]), ("integrated", "completed", []))
+        self.assertEqual((row["health"], row["attention"], row["eligible"]), ("current", "completed", []))
         group, = self.call("briefing", self.store)
         self.assertEqual(group["section"], "completed")
         self.assertIn("failed -> failed", group["reviews"][0]["historical_checks"])
@@ -346,12 +351,26 @@ if {mode!r} == "unclean": sys.exit(1)
         self.assertIn("No action needed", self.drive("1\nq\n"))
         self.assertNotIn("Integration: merged", self.drive("b\nq\n").split("Owner workspace  /  Blocked")[-1])
         self.call("preview-intervention", *args, "defer", "later", code=2)
-        for content in (b"later edit", before, b""):
+        self.call("verification-plan", *args, recipe, code=2)
+        for content in (b"later edit", original, b""):
             checkout.write_bytes(content)
+            row = self.call("situation", *args)["situation"]
+            self.assertEqual(row["attention"], "completed")
+        observed.write_text(json.dumps(dict(merged, target_state="changed")))
+        row = self.call("situation", *args)["situation"]
+        self.assertEqual(row["attention"], "completed")
+        self.assertIn("not been verified", row["next"])
+        checkout.write_bytes(original)
+        for target in ("original", "unavailable"):
+            observed.write_text(json.dumps(dict(merged, target_state=target)))
             row = self.call("situation", *args, code=3)["situation"]
             self.assertEqual(row["attention"], "resolve_blocker")
             self.assertEqual(row["eligible"], [])
             self.assertIn("Integration: merged", self.drive("b\nq\n").split("Owner workspace  /  Blocked")[-1])
+        for invalid in (dict(tip="bad"), dict(target_state="unknown")):
+            observed.write_text(json.dumps(dict(merged, **invalid)))
+            row = self.call("situation", *args, code=3)["situation"]
+            self.assertEqual(row["integration"]["state"], "blocked")
         checkout.write_bytes(before)
         observed.unlink()
         root = self.tmp / "owner workspace.verification" / preview["plan"]["review"]
