@@ -425,6 +425,43 @@ Existing v3/v4 decisions do not upgrade. No paid fallback or daemon.
 Offline: `python3 -B tests/correction.py` exercises saved responses and
 claims without invoking inference. This does not qualify either model.
 
+### Live correction and recovery
+
+Two scripted owner sessions on Codeboy tested the release at `ce944d5`
+on 2026-12-30. Each used a disposable checkout and private workspace,
+one controller at a time, and the pinned Qwen 0.5B then 1.5B runtimes.
+The owner terminal confirmed **Request changes** and exited. No generated
+code was executed, applied or merged.
+
+| Trial | First result | Correction | Reopened workspace |
+| --- | --- | --- | --- |
+| Continuous, “Needs to be clearer” | Missing A instruction | “A filter hides all reviews. Press A to show all reviews.” | One linked draft under **Needs review**, with diff and evidence |
+| Restart, “Tell me why the list is empty and how to get my reviews back” | Echoed instructions instead of giving the requested action | Repeated the draft the owner had already rejected | **Blocked**: unchanged; two attempts used, no third turn |
+
+The recovery run deliberately supplied an unavailable second runtime.
+The controller refused it before reserving attempt two. A new controller
+with **only** the second runtime available resumed the same request.
+The first attempt's files were byte-identical afterwards. The operator saw
+the runtime error, but the owner view only said `correction_pending`.
+A pending slot is not evidence that a controller is running.
+
+For the published review the harness also simulated the instant before the
+registration rename by moving only the disposable registration back to its
+staging name. With neither runtime available, replay restored the identical
+registration and situation list. Both trials refused duplicate dispatch
+without changing workspace records. This was not a host crash, automatic
+service restart, human usability test or general assessment of model quality.
+
+To repeat, use the same host resource guard and private disk-backed temporary
+storage as above. Each command opts into up to two real local turns. The
+harness checks the handoff and resulting state, not exact model wording.
+Inspect the reported status: a valid blocker is not a successful revision.
+
+```sh
+python3 -B tests/live_correction.py --run-up-to-two-local-turns "$small_runtime" "$large_runtime"
+python3 -B tests/live_correction.py --run-up-to-two-local-turns --recover-between-turns "$small_runtime" "$large_runtime"
+```
+
 ### Pull a requested revision
 
 Run `./satori work revision-brief STORE ID --json` locally after a

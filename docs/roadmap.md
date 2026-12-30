@@ -141,9 +141,12 @@ of general model suitability or correctness. Hosted dispatch remains closed.
 - **D.2 · [Bounded correction](worker-dispatch.md#allow-one-conditional-correction) (implemented):**
   a separate grant permits one corrective turn for an evaluated miss.
   Offline fixtures cover both saved turns and their evidence chain.
-- **D.3 · Next:** disposable live controller trial including interruption
-  and recovery. Verify real model handoff and owner-visible outcomes.
-- **E–F · Not implemented:** progress and cancellation, unattended owner trial.
+- **D.3 · [Live correction and recovery](worker-dispatch.md#live-correction-and-recovery) (demonstrated):**
+  two disposable reviews, four native turns. One corrected draft reached
+  review; the other stopped on unchanged wording after a controller restart.
+- **E · Next:** progress and cancellation. Distinguish a waiting correction
+  from a controller that has exited because a runtime is unavailable.
+- **F · Not implemented:** unattended human owner trial.
 
 ## Work loop constraints
 
