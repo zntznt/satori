@@ -64,5 +64,56 @@ fn integration_line(row: Situation) -> str {
     if r.observed_unix == 0 { return "\n  Integration: blocked | invalid observation. Refresh tracking." }
     let detail = if !r.reason.is_empty() { " (${r.reason})" }
         else if r.commit.is_empty() { "" } else { " ${r.commit[0..12]}" }
-    "\n  Integration: ${r.state}$detail | ${r.branch} -> ${r.destination} | last checked (Unix): ${r.observed_unix}"
+    let readiness = ""
+    if row.readiness is .Some(m) { readiness = " | merge: ${m.result} @ ${m.tip[0..12]}" }
+    "\n  Integration: ${r.state}$detail | ${r.branch} -> ${r.destination}$readiness | last checked (Unix): ${r.observed_unix}"
+}
+
+// A merge assessment is an observation of two exact tips, never permission.
+// Ignore it after a new tracking sample, owner action or source drift.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct MergeAssessment {
+    observation: str,
+    history: str,
+    tip: str,
+    tree: str,
+    plan: str,
+    result: str,
+}
+
+fn git_object_id(value: str) -> bool {
+    (value.len() == 40 || value.len() == 64) && std.enc.is_lower_hex(value)
+}
+
+fn merge_assessment(store: str, observed: Integration, owner: OwnerState, health: str)
+    -> Option<MergeAssessment> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if observed.state != "committed" || health != "current" ||
+        owner.deferred || owner.disposition == "request_changes" { return .None }
+    let base = "$store.integration/${observed.review}"
+    let path = "$base.merge.json"
+    if !std.sys.Fs.exists(path)? || !plain_file(path)? { return .None }
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path, 2048)?
+    let decoded = try std.json.decode_bytes<MergeAssessment>(data.view_of())
+    let .Ok(m) = decoded else { return .None }
+    if hash(std.bytes.of_str(history_json(owner))) != m.history ||
+        hash(std.bytes.of_str(std.json.encode(observed))) != m.observation ||
+        !git_object_id(m.tip) || m.tip.len() != observed.commit.len() { return .None }
+    if m.result != "ready" && m.result != "reverify" && m.result != "failed_checks" &&
+        m.result != "conflict" && m.result != "checkout_changed" &&
+        m.result != "target_changed" && m.result != "base_diverged" { return .None }
+    if m.result == "ready" || m.result == "reverify" || m.result == "failed_checks" {
+        if !git_object_id(m.tree) || m.tree.len() != m.tip.len() || !digest(m.plan) { return .None }
+    } else if !m.tree.is_empty() || !m.plan.is_empty() { return .None }
+    .Some(move m)
+}
+
+fn merge_next(m: MergeAssessment, r: Integration) -> str {
+    if m.result == "ready" {
+        return "Decide whether to merge ${r.commit[0..12]} into ${r.destination} at ${m.tip[0..12]}. Recheck first; no merge authorized."
+    }
+    if m.result == "reverify" { return "Run the isolated comparison for the current inputs, then refresh merge readiness." }
+    if m.result == "failed_checks" { return "Review failed candidate checks before integration." }
+    if m.result == "checkout_changed" { return "Check the active destination, pending edits and operations before reassessing." }
+    "Inspect destination drift or conflicts. Do not apply the previous change automatically."
 }

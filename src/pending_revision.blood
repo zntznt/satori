@@ -196,6 +196,7 @@ fn work_line(row: Situation) -> str {
 }
 
 fn revision_blocked(row: Situation) -> bool {
+    if row.readiness is .Some(m) { if m.result != "ready" { return true } }
     if row.integration is .Some(i) { if i.state == "blocked" { return true } }
     if row.execution is .Some(x) { if x.attention == "intervention_required" { return true } }
     if row.progress is .Some(p) { if p.status == "blocked" { return true } }

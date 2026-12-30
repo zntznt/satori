@@ -23,6 +23,7 @@ struct Situation {
     progress: Option<RevisionProgress>,
     execution: Option<Execution>,
     integration: Option<Integration>,
+    readiness: Option<MergeAssessment>,
 }
 
 struct Inspection {
@@ -95,7 +96,7 @@ fn inspect_locked(store: str, job: str, limit: u64) -> Option<Inspection>
 fn situation_row(entry: Registration, inspected: Option<Inspection>) -> Situation {
     let row = Situation { id: entry.id.clone(), revision: entry.revision.clone(),
         health: "invalid", attention: "inspect", objective: "",
-        next: "Cannot validate the registered job. Check its location, permissions and evidence.", eligible: [], followup: .None, progress: .None, execution: .None, integration: .None }
+        next: "Cannot validate the registered job. Check its location, permissions and evidence.", eligible: [], followup: .None, progress: .None, execution: .None, integration: .None, readiness: .None }
     let .Some(item) = inspected else { return row.clone() }
     if item.revision == entry.revision {
         row.health = item.view.base_state.clone()
@@ -267,7 +268,9 @@ fn project_item(store: str, e: Registration, move inspected: Option<Inspection>)
             display.view.usage.push(panel)
             row.integration = integration_observation(store, e, review.view.review.proposal) ?? .None
             if row.integration is .Some(observed) {
+                row.readiness = merge_assessment(store, observed, state, row.health) ?? .None
                 let advice = integration_next(observed)
+                if row.readiness is .Some(m) { advice = merge_next(m, observed) }
                 if row.attention == "needs_review" { row.next = advice.clone() }
                 display.view.usage.push("${integration_line(row)}\n  Integration next: $advice")
             }

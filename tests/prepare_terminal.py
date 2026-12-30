@@ -26,6 +26,7 @@ class Prepare(unittest.TestCase):
         self.target.write_text("old")
         shutil.copy(SCRIPT, self.repo / "scripts")
         shutil.copy(SCRIPT.with_name("track-terminal"), self.repo / "scripts")
+        shutil.copy(SCRIPT.with_name("merge-readiness"), self.repo / "scripts")
         (self.home / "store").mkdir(mode=0o700)
         cli = self.repo / "satori"
         cli.write_text("""#!/bin/sh
@@ -124,6 +125,66 @@ fi
                          self.destination], cwd=self.repo, env=self.env, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, code, result.stderr)
         return self.observation()["state"]
+
+    def assess(self, code=0):
+        result = sp.run(["scripts/merge-readiness", self.home / "store", "id", self.out,
+                         self.destination], cwd=self.repo, env=self.env,
+                        capture_output=True, timeout=12)
+        self.assertEqual(result.returncode, code, result.stderr)
+        return json.loads(result.stdout)
+
+    def committed(self):
+        self.prepared()
+        self.integrate(self.permit, "commit id\n", ok=True)
+
+    def test_merge_assessment(self):
+        self.committed()
+        first = self.assess()
+        self.assertEqual(first["result"], "ready")
+        self.assertFalse(first["authorized"])
+        self.assertEqual(first["tip"], self.base)
+        self.assertEqual(self.git("show", first["tree"] + ":" + TARGET), b"new")
+        companion = self.repo / "companion"
+        companion.write_text("changed")
+        self.assertEqual(self.assess(3)["result"], "checkout_changed")
+        self.git("add", "companion")
+        self.git("commit", "-qm", "test: advance destination")
+        head = self.git("rev-parse", "HEAD").strip().decode()
+        plan = json.loads((self.home / "verification-plan").read_text())
+        plan["digest"] = "e"*64
+        companion_sha = hashlib.sha256(companion.read_bytes()).hexdigest()
+        plan["plan"]["inputs"].append(dict(file="companion", before=companion_sha, after=companion_sha))
+        self.save("verification-plan", plan)
+        self.assertEqual(self.assess(3)["result"], "reverify")
+        record = dict(self.result, plan=plan["digest"])
+        failed = dict(record, after=dict(record["after"], hosted="failed"))
+        self.save("verification-evidence", [self.result, record, failed])
+        self.assertEqual(self.assess(3)["result"], "failed_checks")
+        self.save("verification-evidence", [self.result, record])
+        ready = self.assess()
+        self.assertEqual(ready["result"], "ready")
+        self.assertEqual(ready["tip"], head)
+        self.assertNotEqual(ready["tree"], first["tree"])
+        self.assertEqual(self.git("show", ready["tree"] + ":companion"), b"changed")
+        self.assertEqual(self.git("rev-parse", "HEAD").strip().decode(), head)
+        self.assertEqual(self.target.read_text(), "old")
+        self.assertFalse(self.git("status", "--porcelain"))
+        plan["plan"]["inputs"][-1]["after"] = "0"*64
+        self.save("verification-plan", plan)
+        self.assertEqual(self.assess(3)["result"], "checkout_changed")
+
+    def test_conflict_blocks_readiness(self):
+        self.committed()
+        self.target.write_text("unrelated edit")
+        self.git("commit", "-qam", "test: conflicting target")
+        self.assertEqual(self.assess(3)["result"], "conflict")
+        self.assertEqual(self.target.read_text(), "unrelated edit")
+        self.assertFalse(self.git("status", "--porcelain"))
+
+    def test_merge_assessment_does_not_reopen_merged_work(self):
+        self.committed()
+        self.git("merge", "--ff-only", self.preview["branch"])
+        self.assertEqual(self.assess(3)["state"], "merged")
 
     def test_track_local_and_merged(self):
         self.prepared()

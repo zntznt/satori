@@ -300,6 +300,19 @@ if {mode!r} == "unclean": sys.exit(1)
         self.assertEqual(row["integration"], status)
         self.assertEqual(row["attention"], "needs_review")
         self.assertIn("Integration: committed", self.drive("1\nq\n"))
+        merge = tracking / (review + ".merge.json")
+        assessment = dict(observation=sha256(json.dumps(status, separators=(",", ":")).encode()).hexdigest(),
+                          history=sha256(b"[]").hexdigest(), tip="a"*64, tree="b"*64,
+                          plan=preview["digest"], result="ready")
+        merge.write_text(json.dumps(assessment))
+        row = self.call("situation", *args)["situation"]
+        self.assertEqual(row["readiness"], assessment)
+        self.assertEqual(row["attention"], "needs_review")
+        self.assertIn("merge: ready", self.drive("1\nq\n"))
+        merge.write_text(json.dumps(dict(assessment, result="reverify")))
+        self.assertIn("merge: reverify", self.drive("b\nq\n"))
+        merge.write_text(json.dumps(dict(assessment, history="0"*64)))
+        self.assertIsNone(self.call("situation", *args)["situation"]["readiness"])
         observed.write_text(json.dumps(dict(status, proposal="f"*64)))
         row = self.call("situation", *args)["situation"]
         self.assertEqual(row["integration"]["state"], "blocked")

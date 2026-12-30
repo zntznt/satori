@@ -115,6 +115,9 @@ a new local branch. It does not merge or push.
 **[Local integration tracking](verification-recipes.md#tracking-local-integration)**
 shows prepared, committed, merged or blocked separately from the owner
 decision and identifies which destination was checked.
+**[Merge readiness](verification-recipes.md#assessing-merge-readiness)** compares
+the proposed Git tree with the reviewed file and runtime evidence for the
+current destination. It does not merge.
 
 [5E.1 manual work orders](work.md#define-a-manual-work-order)
 now accept owner-defined single-file tasks without execution authority.

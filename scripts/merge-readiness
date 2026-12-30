@@ -1,0 +1,93 @@
+#!/bin/bash
+# Assess only. Git may materialize unreachable objects, never a commit or ref.
+set -euo pipefail
+shopt -s inherit_errexit
+umask 077
+export PATH=/usr/bin:/bin GIT_NO_REPLACE_OBJECTS=1 GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1
+cd "$(dirname "$(realpath -e "$0")")/.."
+die() { echo "merge-readiness: $*" >&2; exit 2; }
+sha() { sha256sum | cut -d' ' -f1; }
+[[ $# == 4 ]] || die 'STORE ID PREPARED_DIR DESTINATION_BRANCH'
+store=$1 id=$2 dir=$3 dest=$4 target=src/terminal.blood
+tracked=$(scripts/track-terminal "$@") || { echo "$tracked"; exit 3; }
+[[ $(jq -r .state <<<"$tracked") == committed ]] || { echo "$tracked"; exit 3; }
+review=$(jq -er .review <<<"$tracked")
+branch=$(jq -er .branch <<<"$tracked")
+oid=$(jq -er .commit <<<"$tracked")
+proposal=$(jq -er .proposal <<<"$tracked")
+parent="$store.integration"
+exec 7<"$parent"
+flock -n 7 || die 'tracking busy'
+[[ $(<"$parent/$review.json") == "$tracked" ]] || die 'tracking changed'
+tip=$(git rev-parse --verify "refs/heads/$dest^{commit}")
+owner_history() { ./satori work history "$store" "$id" --json; }
+history=$(owner_history)
+recipe=examples/verification/terminal.json
+plan_now() { ./satori work verification-plan "$store" "$id" "$recipe" --json; }
+evidence_now() { ./satori work verification-evidence "$store" "$id" --json; }
+clean() {
+    local status meta marker
+    [[ $(git symbolic-ref -q HEAD) == "refs/heads/$dest" ]] || return 1
+    status=$(git status --porcelain --untracked-files=all) || return 1
+    [[ -z $status ]] || return 1
+    meta=$(git rev-parse --absolute-git-dir) || return 1
+    for marker in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-apply rebase-merge sequencer; do
+        [[ ! -e $meta/$marker ]] || return 1
+    done
+}
+publish() {
+    local state=$1 tree=${2:-} plan=${3:-} tmp
+    [[ $(git rev-parse --verify "refs/heads/$dest^{commit}") == "$tip" &&
+       $(git rev-parse --verify "refs/heads/$branch^{commit}") == "$oid" &&
+       $(owner_history) == "$history" ]] || die 'refs or history changed; reassess'
+    if [[ -n $plan ]]; then
+        clean && [[ $(plan_now) == "$preview" && $(evidence_now) == "$records" ]] ||
+            die 'checkout, inputs or evidence changed; reassess'
+    fi
+    tmp=$(mktemp "$parent/.merge.XXXXXXXX")
+    jq -cn --arg observation "$(printf %s "$tracked" | sha)" --arg history "$(printf %s "$history" | sha)" \
+        --arg tip "$tip" --arg tree "$tree" --arg plan "$plan" --arg result "$state" \
+        '{$observation,$history,$tip,$tree,$plan,$result}' > "$tmp"
+    mv -T "$tmp" "$parent/$review.merge.json"
+    jq --arg branch "$branch" --arg commit "$oid" --arg destination "$dest" --arg target "$target" \
+        '. + {$branch,$commit,$destination,$target,authorized:false,merged:false}' "$parent/$review.merge.json"
+    [[ $state == ready ]] || exit 3
+    exit 0
+}
+clean || publish checkout_changed
+base=$(git rev-parse "$oid^")
+git merge-base --is-ancestor "$base" "$tip" || publish base_diverged
+# Even a conflict-free auto-combination inside the target is not the
+# approved draft. Require the exact original and candidate blobs and modes.
+if ! tree=$(git merge-tree --write-tree --no-messages "$tip" "$oid"); then
+    publish conflict
+fi
+[[ $(git ls-tree "$tip" -- "$target") == "$(git ls-tree "$base" -- "$target")" &&
+   $(git ls-tree "$tree" -- "$target") == "$(git ls-tree "$oid" -- "$target")" &&
+   $(git diff --name-only --no-renames "$tip" "$tree") == "$target" ]] || publish target_changed
+
+situation=$(./satori work situation "$store" "$id" --json) || die 'review no longer current'
+jq -e --argjson kinds "$(jq -c 'map(.action.kind)' <<<"$history")" '
+    .situation.health=="current" and (.situation.attention=="needs_review" or
+    (.situation.attention=="answered" and any($kinds[]; .=="keep_draft")))' <<<"$situation" >/dev/null ||
+    die 'review deferred or changes requested'
+preview=$(plan_now)
+pin=$(jq -er .digest <<<"$preview")
+jq -e --arg review "$review" --arg proposal "$proposal" --arg target "$target" '
+    .plan | .review==$review and .proposal==$proposal and .target==$target and
+    any(.inputs[]; .file==$target and .before!=.after)' <<<"$preview" >/dev/null || die 'wrong review'
+# The planner reads the filesystem. Check the actual Git blobs too, including
+# every companion that participated in the runtime test.
+manifest=$(jq -r '.plan.inputs[]|[.before,.after,.file]|@tsv' <<<"$preview")
+while IFS=$'\t' read -r old new path; do
+    [[ $(git cat-file blob "$tip:$path" | sha) == "$old" &&
+       $(git cat-file blob "$tree:$path" | sha) == "$new" ]] || publish checkout_changed
+done <<<"$manifest"
+records=$(evidence_now)
+matches=$(jq -c --argjson p "$preview" '[.[] | select(.adapter=="terminal-linux-v3"
+    and .plan==$p.digest and .review==$p.plan.review and .proposal==$p.plan.proposal
+    and .target==$p.plan.target and .before_tree==$p.plan.before_tree and .after_tree==$p.plan.after_tree)]' <<<"$records")
+[[ $matches != '[]' ]] || publish reverify "$tree" "$pin"
+jq -e 'all(.[]; .after|.build=="passed" and .terminal=="passed" and .manual=="passed" and .hosted=="passed")' \
+    <<<"$matches" >/dev/null || publish failed_checks "$tree" "$pin"
+publish ready "$tree" "$pin"

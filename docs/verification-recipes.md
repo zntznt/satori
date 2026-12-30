@@ -274,3 +274,45 @@ network. The terminal rereads this file; it does not poll Git.
   branch drift, incomplete receipts or invalid evidence. Do not replay
   an interrupted commit. If the review cannot be identified or refresh
   cannot write, the preceding observation may remain; check its timestamp.
+
+## Assessing merge readiness
+
+Use a trusted Git checkout with no concurrent writers. Check out the
+intended destination first. Use the original preparation directory that
+holds the local decision, completion receipt and staged plan:
+
+```sh
+scripts/merge-readiness "$store" effect-preview "$dir" feat/investigation-handoff
+./satori work situation "$store" effect-preview --json
+```
+
+This is **not a merge command**. It refreshes local integration tracking,
+then computes a proposed tree with Git's merge-tree. Git may write objects
+to its object database. No checkout, branch, index, review decision or
+provider session is changed. The adapter requires a clean destination,
+the original base in its ancestry, unchanged target bytes and mode on
+the destination, and exactly the reviewed single-file edit in the result.
+Even a clean automatic combination of two edits to the target is refused.
+
+The adapter compares every declared input to the corresponding Git blob
+on both sides. It accepts only a matching terminal-linux-v3 runtime plan
+with all candidate checks passing on every matching run. This covers
+recipe inputs, not unlisted files or changes in the host toolchain.
+An advance outside the inputs can reuse applicable evidence but always
+produces a new destination assessment. A change to an input normally
+requires another comparison, not a new model turn.
+
+- **ready** (exit 0): inspect the exact commit, destination tip and proposed
+  tree before deciding. This confers no permission to merge.
+- **reverify**: resolve and run a fresh bounded comparison in a new empty
+  directory, then repeat the assessment. Never reuse the spent run folder.
+- **failed_checks**, **conflict**, **base_diverged**, **target_changed** or
+  **checkout_changed**: inspect the blocker. Do not infer readiness from
+  a prior pass. These findings and other non-ready observations exit 3.
+  Errors such as an invalid review or concurrent change also stop the check.
+
+The workspace displays a last-checked observation, not live Git status.
+Readiness is suppressed after an owner history change, source drift, or
+a different integration observation. Always reassess immediately before
+acting; branch movement elsewhere is not automatically observed. Neither
+review attention nor an earlier commit confirmation is merge approval.
