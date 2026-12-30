@@ -77,6 +77,7 @@ fn menu_list(rows: Vec<Situation>, filter: str) -> Vec<Situation>
         shown.push(row.clone())
         send("[${shown.len()}] ${row.id}  |  ${row.health}  |  ${row.attention}\n    ${review_quote(row.objective)}${followup_line(row.followup)}${progress_line(row)}")?
     }
+    send("Showing ${shown.len()} of ${rows.len()}")?
     if rows.is_empty() { send("No situations yet. Register a collected manual job or completed live draft with +.")? }
     else if shown.is_empty() { send("No matches. Choose A for all situations.")? }
     send("[N] Needs review  [B] Blocked  [D] Deferred  [A] All  [S] Answered\n[C] Create assignment  [J] Saved jobs  [+] Register job  [L] Live status  [P] Preferences  [R] Refresh  [Q] Quit")?
