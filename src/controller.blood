@@ -1,0 +1,225 @@
+namespace satori
+
+// Arming is an owner action separate from selecting limits. Only the next
+// fresh v3 request can exercise it. Existing v1/v2 decisions never upgrade.
+fn controller_token(p: PolicyReceipt) -> str {
+    hash(std.bytes.of_str("one-local-first-turn-v1:${p.token}"))
+}
+
+fn controller_armed(store: str, p: PolicyReceipt) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$store/.history/.arm-${p.binding.review}.json"
+    std.sys.Fs.exists(path)? && fingerprint(path)? == hash(std.bytes.of_str(std.json.encode(controller_token(p))))
+}
+
+struct ControllerTarget {
+    entry: Registration,
+    policy: PolicyReceipt,
+    item: WorkspaceItem,
+}
+
+// Caller holds the workspace lock. All data comes from the owner registry,
+// never from a job path or executable supplied by a model.
+fn controller_target(store: str, id: str) -> Option<ControllerTarget>
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let .Ok(entries) = workspace_registry(store)? else { return .None }
+    for e in entries {
+        if e.id != id { continue }
+        let .Some(item) = workspace_item(store, e, 131072)? else { return .None }
+        let .Some(info) = item.inspected else { return .None }
+        if item.row.health != "current" || item.state.deferred { return .None }
+        let .Some(intent) = revision_intent(store, e, item.state, info.view, "")? else { return .None }
+        let .Some(policy) = intent.policy else { return .None }
+        if !intent.blocker.is_empty() || policy.binding.policy.capability != "filter-en-v1" { return .None }
+        return .Some(ControllerTarget { entry: e.clone(), policy: policy.clone(), item: item.clone() })
+    }
+    .None
+}
+
+fn arm_controller(store: str, id: str, token: str) -> u8
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    if !identifier(id) || !owner_dir(store)? { return invalid("invalid workspace", true)? }
+    let lock = std.sys.Fs.open(store, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    let .Some(t) = controller_target(store, id)? else { return invalid("need a current, active policy", true)? }
+    if !t.item.state.disposition.is_empty() { return invalid("cannot arm an answered review", true)? }
+    let p = t.policy
+    if now_s() + 61 >= p.binding.expires_unix { return invalid("insufficient deadline for a bounded turn", true)? }
+    let key = controller_token(p)
+    let status = "preview"
+    if !token.is_empty() && token != key { return invalid("wrong controller confirmation", true)? }
+    if controller_armed(store, p)? { status = "armed" }
+    else if !token.is_empty() {
+        if now_s() >= p.binding.expires_unix { return invalid("deadline passed", true)? }
+        save_event("$store/.history", ".arm-$id", std.json.encode(key))?
+        status = "armed"
+    }
+    send("{\"status\":\"$status\",\"token\":\"$key\",\"policy\":${std.json.encode(p)},\"model\":${std.json.encode(p.binding.policy.attempts[0])},\"effect\":\"Allow one local turn only after a new confirmed request. No retry, upload, code execution or merge. Revoke via revision-policy.\"}")?
+    0
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct TurnEnd {
+    claim: str,
+    state: str,
+    finished: i64,
+    response: str,
+}
+
+fn turn_claim(p: PolicyReceipt, request: str) -> str {
+    std.json.encode(hash(std.bytes.of_str("controller-v1:${controller_token(p)}:$request")))
+}
+
+fn controller_progress(store: str, r: OwnerReceipt, mut progress: RevisionProgress) -> bool
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(intent) = r.intent else { return false }
+    let .Some(p) = intent.policy else { return false }
+    let dir = "$store/.history/.turn-${r.token}"
+    if !std.sys.Fs.exists(dir)? {
+        if !controller_armed(store, p)? { return false }
+        if progress.blocker.is_empty() {
+            if now_s() + 61 >= p.binding.expires_unix {
+                progress.status = "blocked"
+                progress.blocker = "insufficient_time"
+                progress.next = "Insufficient time for the bounded turn. Start a fresh review with a longer deadline."
+            } else { progress.next = "Awaiting the headless controller. One local turn permitted." }
+        }
+        return true
+    }
+    progress.attempts_used = 1
+    if !owner_dir(dir)? || !controller_armed(store, p)? { return false }
+    let key = hash(std.bytes.of_str(turn_claim(p, r.token)))
+    if fingerprint("$dir/claim.json")? != key { return false }
+    if !progress.blocker.is_empty() { return true }
+    if !std.sys.Fs.exists("$dir/result.json")? {
+        let lease = std.sys.Fs.open(dir, .Read)?
+        defer std.sys.Fs.close_quiet(move lease)
+        let probe = try std.sys.Fs.lock(lease, .ExclusiveNonBlocking)
+        if probe is .Ok(_) {
+            progress.status = "blocked"
+            progress.blocker = "interrupted"
+            progress.next = "Controller interrupted. Attempt spent; inspect evidence, do not retry."
+            return true
+        }
+        let .Err(e) = probe else { return false }
+        if !(e.kind is .WouldBlock) {
+            let .Other(code) = e.kind else { return false }
+            if code != 11 { return false }
+        }
+        progress.status = "running"
+        progress.next = "Controller holds the reservation. No result yet."
+        return true
+    }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/result.json", 2048)?
+    let parsed = try std.json.decode_bytes<TurnEnd>(raw.view_of())
+    let .Ok(end) = parsed else { return false }
+    if end.claim != key || end.finished <= 0 ||
+        hash(raw.view_of()) != hash(std.bytes.of_str(std.json.encode(end))) { return false }
+    if end.state == "response_ready" {
+        if end.finished >= p.binding.expires_unix || !digest(end.response) ||
+            fingerprint("$dir/response.json")? != end.response { return false }
+        progress.status = "response_ready"
+        progress.next = "Local response saved. Evaluation and collection pending; not approved."
+        return true
+    }
+    if !end.response.is_empty() || (end.state != "failed" && end.state != "withheld") { return false }
+    progress.status = "blocked"
+    progress.blocker = end.state.clone()
+    progress.next = "Turn failed or was withheld. Inspect the spent attempt; no relaunch."
+    true
+}
+
+// Only the per-attempt directory lease survives inference. The durable
+// directory itself burns the slot even if the process dies before linking.
+fn controller_turn(store: str, t: ControllerTarget, runtime: str, lock: std.os.Fd) -> u8
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(info) = t.item.inspected else { return invalid("review unavailable", true)? }
+    let .Some(b) = make_revision(t.entry, t.item.state, info.view) else { return invalid("no revision", true)? }
+    let p = t.policy
+    let dir = "$store/.history/.turn-${b.request}"
+    let cmd = wording_command(runtime, wording_prompt(b))
+    if std.sys.Fs.exists(dir)? || now_s() + 61 >= p.binding.expires_unix {
+        return invalid("attempt spent or insufficient deadline for a bounded turn", true)?
+    }
+    std.sys.Fs.create_dir_mode(dir, 448)?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str("$store/.history"))?
+    let lease = std.sys.Fs.open(dir, .Read)?
+    defer std.sys.Fs.close_quiet(move lease)
+    std.sys.Fs.lock(lease, .Exclusive)?
+    let claim = turn_claim(p, b.request)
+    save_event(dir, "claim", claim)?
+    let end = TurnEnd { claim: hash(std.bytes.of_str(claim)), state: "withheld", finished: now_s(), response: "" }
+    if now_s() + 61 < p.binding.expires_unix {
+        std.sys.Fs.lock(lock, .Unlock)?
+        let run = try std.sys.Process.run_status(cmd)
+        std.sys.Fs.lock(lock, .Exclusive)?
+        end.finished = now_s()
+        let current = controller_target(store, t.entry.id) ?? .None
+        if current is .Some(live) {
+            if live.item.row.progress is .Some(status) {
+                if live.policy.token == p.token && status.request == b.request && status.status == "running" &&
+                    live.entry.job == t.entry.job && now_s() < p.binding.expires_unix {
+                    end.state = "failed"
+                    if run is .Ok(out) {
+                        if work_ok(out) && !out.stdout.trim().is_empty() && out.stdout.len() <= 4096 {
+                            let raw = std.json.encode(out.stdout.trim())
+                            save_event(dir, "response", raw)?
+                            end.response = hash(std.bytes.of_str(raw))
+                            end.state = "response_ready"
+                        }
+                    }
+                }
+            }
+        }
+    }
+    save_event(dir, "result", std.json.encode(end))?
+    send(std.json.encode(end))?
+    if end.state == "response_ready" { 0 } else { 3 }
+}
+
+// A single, operator-started headless process. No implicit daemon, background
+// install, model discovery, correction, provider fallback or unbounded polling.
+fn controller(store: str, id: str, runtime: str, wait: str) -> u8
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let seconds = std.json.decode<u64>(wait) ?? return invalid("expected wait seconds 0..300", true)?
+    if seconds > 300 || wait != "$seconds" || !identifier(id) || !owner_dir(store)? || !separate_paths(runtime, store) {
+        return invalid("invalid wait, runtime or workspace", true)?
+    }
+    let lock = std.sys.Fs.open(store, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let began = std.sys.Clock.now()
+    let checked = ""
+    loop {
+        std.sys.Fs.lock(lock, .Exclusive)?
+        let .Some(t) = controller_target(store, id)? else { return invalid("missing, stale or inactive controller target", true)? }
+        if !controller_armed(store, t.policy)? || !separate_paths(runtime, t.entry.job) {
+            return invalid("controller requires separate arming and a dedicated runtime", true)?
+        }
+        if t.item.row.progress is .Some(progress) {
+            let .Some(request) = queue_request(t.item.state) else { return invalid("blocked decision", true)? }
+            if request.action.version != "owner-intervention-v3" || progress.status != "revision_pending" ||
+                progress.policy != t.policy.token || progress.attempts_used != 0 {
+                return invalid("request blocked or already claimed; no launch", true)?
+            }
+            if !checked.is_empty() {
+                if checked != request.token { return invalid("request changed", true)? }
+                return controller_turn(store, t, runtime, lock)?
+            }
+            checked = request.token.clone()
+            std.sys.Fs.lock(lock, .Unlock)?
+            if !(copy_runtime(runtime, t.policy.binding.policy.attempts[0] == "qwen2.5-1.5b") ?? false) {
+                return invalid("wrong or unverified local runtime; no attempt spent", true)?
+            }
+            continue
+        }
+        if !t.item.state.disposition.is_empty() || !checked.is_empty() { return invalid("not an armed request", true)? }
+        std.sys.Fs.lock(lock, .Unlock)?
+        if std.sys.Clock.now() - began >= seconds * 1000000000 {
+            send("{\"status\":\"idle\",\"attempts_used\":0}")?
+            return 0
+        }
+        std.sys.Clock.sleep(std.time.millis(1000))
+    }
+}

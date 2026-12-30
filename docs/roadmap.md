@@ -131,12 +131,13 @@ of general model suitability or correctness. Hosted dispatch remains closed.
   preview, freeze, inspect and revoke per-review limits; no execution.
 - **B · [Pending work](worker-dispatch.md#queue-a-revision) (implemented):**
   a fresh, confirmed decision binds one pending assignment or a blocker.
-  Preexisting decisions remain manual. No worker starts.
-- **C · Headless controller (next):** claim eligible pending work once,
-  recheck permission and deadlines, then release the workspace lock before
-  running a bounded worker. Never treat queue membership as launch authority.
-- **D–F · Not implemented:** evaluated collection and bounded correction,
-  progress and cancellation, unattended owner trial.
+  Preexisting decisions remain manual. Queueing alone never starts work.
+- **C · [Headless controller](worker-dispatch.md#run-the-headless-controller) (implemented):**
+  independently wait for one freshly armed request, reserve once and
+  save a bounded local response. Release the workspace during inference.
+- **D · Evaluated collection (next):** validate the response, return a
+  reviewable proposal or a blocker, and gate any correction separately.
+- **E–F · Not implemented:** progress and cancellation, unattended owner trial.
 
 ## Work loop constraints
 

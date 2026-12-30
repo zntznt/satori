@@ -186,7 +186,7 @@ Avoid secrets: arguments may appear in shell history or process listings.
 | `allow_scope_check` | Unix deadline | Allow one planned comparison on a future Keep draft. |
 | `revoke_scope_check` | none | Permanently revoke that permission before disposition. |
 | `keep_draft` | reason | Mark answered; trigger a separately permitted comparison if still eligible. This is not approval. |
-| `request_changes` | reason | Mark answered and record one pending revision or a blocker as previewed. No message is sent. |
+| `request_changes` | reason | Mark answered and record a revision or blocker. Only an explicitly armed request permits a local turn. |
 | `add_context` | note | Preserve context without changing attention or frozen evidence. |
 | `supply_reference` | absolute file path | Pin a local reference without copying it or changing attention. |
 | `defer` | optional reason | Set attention to deferred. Health and blockers remain visible. |
@@ -266,8 +266,8 @@ is permanent. Version 1 does not support replacement or renewal.
 **Answered** means the owner responded. Read `situation.progress` for
 the work status. A queued revision has `status: revision_pending`,
 zero attempts used, the frozen limit and an assignment ID matching
-`revision-brief`. Nothing has started. The controller is not installed;
-`runnable` and `authorized` remain false. The separate local pilot cannot
+`revision-brief`. Queueing by itself grants no dispatch. To allow one local turn,
+[arm the controller](#run-the-headless-controller) before the decision. The separate local pilot cannot
 consume a queued assignment. The scope check for Keep draft is independent.
 
 If the preview says no work will queue, cancel to fix the policy or feedback
@@ -284,6 +284,69 @@ There is no second queue write: list, detail and restart reconstruct the
 same assignment. Notes, repeated confirmations and refreshing do not create
 new work. Older v1 requests remain manual, with no progress record. A
 previously recorded request cannot be enrolled by adding a policy later.
+
+### Run the headless controller
+
+This is an opt-in, single-review process for the **first local turn only**.
+No daemon is installed. Use a trusted private copy of the pinned runtime
+for the policy's first model (see [local wording pilot](#local-wording-pilot)).
+The process uses the same native trust boundary and offline restrictions.
+Do not accept runtime directories from a job, a model or a shared writable
+location. Use the host resource guard. The command below is illustrative;
+on Codeboy run the controller under `~/.local/bin/heavy` with disk-backed
+temporary storage. Waiting occupies that slot too, so keep the wait short.
+
+Before answering a review, bind a policy, then separately preview and
+confirm permission for one controller turn. Use the **arm token** from
+the first command, not the policy token. The latter is for revocation.
+
+```sh
+./satori work arm-controller "$store" draft --json
+./satori work arm-controller "$store" draft ARM_TOKEN --json
+```
+
+Start the controller in a separate process, independent terminal or
+supervisor. It waits up to the specified number of seconds (0–300)
+for an eligible request; 0 checks once. The wait is for a request, not
+a limit on total startup or inference time. An idle exit spends no attempt.
+Closing the owner workspace does not stop an independently hosted process;
+closing the controller's own terminal may stop it.
+
+```sh
+./satori work controller "$store" draft "$runtime" 30 --json
+```
+
+In the owner workspace, preview **Request changes**. Confirm only if
+the preview explicitly permits one headless local turn. Arming invalidates
+a previous queue-only preview. It never upgrades existing decisions.
+Without a v3 receipt and the matching arm and policy, the controller cannot
+launch. Revoking the policy also blocks the controller. A turn already
+reserved may still run; revocation before settlement withholds its output.
+There is no active process cancellation in this increment.
+
+- The model hash is checked outside the workspace lock. The controller
+  reacquires it, validates the current job, active authority and request
+  again, and requires more than 61 seconds until expiry for a 60-second
+  worker. It reserves a private attempt before releasing the workspace.
+- The owner can inspect `work situations` during inference. A separate
+  directory lock distinguishes a live reservation from a lost controller.
+  A spent or ambiguous slot never launches again. A host restart does not
+  resume an interrupted attempt or restart the controller automatically.
+- A valid process result becomes `response_ready`, **not** a proposal or
+  acceptance. The raw answer is private, stored under
+  `.history/.turn-REQUEST/response.json` with its digest in `result.json`.
+  No source changes, collection, retry, network fallback or merge occur.
+  Progress is authoritative for this turn. The ordinary review's
+  `authorized` and `runnable` fields are not a controller grant.
+- Exit 0 means idle or response saved; 2 indicates refusal or an I/O
+  problem; 3 means failed or withheld. On uncertainty inspect the workspace
+  before doing anything else. Never clear a reservation to retry.
+
+Offline guards: `python3 -B tests/controller.py`. The optional
+`python3 -B tests/live_controller.py --run-one-local-turn RUNTIME`
+runs a real 1.5B turn in a disposable workspace using a separate operator
+session and no hosted provider. It also checks duplicate prevention,
+evidence integrity and unchanged source.
 
 ### Pull a requested revision
 

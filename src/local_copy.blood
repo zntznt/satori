@@ -76,7 +76,7 @@ fn local_copy(store: str, id: str, token: str, runtime: str, mode: str) -> u8
         }
         let bytes = std.sys.Fs.read_regular_bounded_nofollow("${e.job}/delivery/source/src/terminal.blood", 131072)?
         let source = bytes.to_str() ?? return invalid("invalid source", true)?
-        let prompt = "<|im_start|>system\nYou write concise English UI messages. Return only the improved message, not code or commentary.<|im_end|>\n<|im_start|>user\nA filter hides all reviews. Explain why no reviews are visible and tell the user to press A to show all reviews. Write two short sentences. Previous draft: $draft\nOwner feedback: ${b.feedback}<|im_end|>\n<|im_start|>assistant\n"
+        let prompt = wording_prompt(b)
         let task = AdapterTask { assignment: b.assignment.clone(), source: source.clone() }
         let dir = "$store/.history/.local-copy-${b.request}"
         let parent = ""
@@ -104,17 +104,7 @@ fn local_copy(store: str, id: str, token: str, runtime: str, mode: str) -> u8
         if !(copy_runtime(runtime, large) ?? false) { return invalid("unverified local runtime", true)? }
         let .Some(current) = inspect_manual(store, e.job, 131072)? else { return invalid("job changed", true)? }
         if current.revision != e.revision || current.view.base_state != "current" { return invalid("base changed", true)? }
-        let grammar = "root ::= [A-Z] [A-Za-z ,]{5,68} \". \" [A-Z] [A-Za-z ,]{5,68} \".\""
-        let cmd = std.sys.Command {
-            program: "/usr/bin/enosys", cwd: runtime.clone(),
-            args: ["-s", "socket", "-s", "connect", "-s", "io_uring_setup", "--",
-                "$runtime/bin/llama-completion", "--offline", "--device", "none", "-m", "$runtime/model.gguf",
-                "-t", "1", "-tb", "1", "-c", "1024", "-n", "80", "--temp", "0", "--seed", "1",
-                "--no-warmup", "--no-display-prompt", "--simple-io", "--no-conversation", "--no-escape",
-                "--grammar", move grammar, "-p", prompt.clone()],
-            env: .Some(["PATH=/usr/bin:/bin", "OMP_NUM_THREADS=1"]), stdout: .Capture, stderr: .Null,
-            timeout_ns: 60000000000,
-        }
+        let cmd = wording_command(runtime, prompt)
         std.sys.Fs.create_dir_mode(dir, 448)?
         let container = if retry { "$store/.history/.local-copy-${b.request}" } else { "$store/.history" }
         std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(container))?
@@ -137,4 +127,23 @@ fn local_copy(store: str, id: str, token: str, runtime: str, mode: str) -> u8
         return 0
     }
     invalid("unknown review", true)?
+}
+
+fn wording_prompt(b: RevisionBrief) -> str {
+    let draft = filter_text(b.previous_change.after)
+    "<|im_start|>system\nYou write concise English UI messages. Return only the improved message, not code or commentary.<|im_end|>\n<|im_start|>user\nA filter hides all reviews. Explain why no reviews are visible and tell the user to press A to show all reviews. Write two short sentences. Previous draft: $draft\nOwner feedback: ${b.feedback}<|im_end|>\n<|im_start|>assistant\n"
+}
+
+fn wording_command(runtime: str, prompt: str) -> std.sys.Command {
+    let grammar = "root ::= [A-Z] [A-Za-z ,]{5,68} \". \" [A-Z] [A-Za-z ,]{5,68} \".\""
+    std.sys.Command {
+        program: "/usr/bin/enosys", cwd: runtime.clone(),
+        args: ["-s", "socket", "-s", "connect", "-s", "io_uring_setup", "--",
+            "$runtime/bin/llama-completion", "--offline", "--device", "none", "-m", "$runtime/model.gguf",
+            "-t", "1", "-tb", "1", "-c", "1024", "-n", "80", "--temp", "0", "--seed", "1",
+            "--no-warmup", "--no-display-prompt", "--simple-io", "--no-conversation", "--no-escape",
+            "--grammar", move grammar, "-p", prompt.clone()],
+        env: .Some(["PATH=/usr/bin:/bin", "OMP_NUM_THREADS=1"]), stdout: .Capture, stderr: .Null,
+        timeout_ns: 60000000000,
+    }
 }

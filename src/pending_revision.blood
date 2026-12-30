@@ -33,7 +33,7 @@ fn revision_help(reason: str) -> str {
     "Policy evidence is missing or inconsistent. Inspect the binding and history."
 }
 
-fn revision_transition(base: OwnerReceipt, intent: RevisionIntent) -> Option<OwnerReceipt> {
+fn revision_transition(base: OwnerReceipt, intent: RevisionIntent, armed: bool) -> Option<OwnerReceipt> {
     if base.action.kind != "request_changes" { return .None }
     let a = base.action.clone()
     a.version = "owner-intervention-v2"
@@ -47,6 +47,12 @@ fn revision_transition(base: OwnerReceipt, intent: RevisionIntent) -> Option<Own
         } else if why != "expired" && why != "revoked" && why != "unsupported" { return .None }
     } else if why != "unbound" { return .None }
     if !why.is_empty() { a.effect = "Record changes requested, without queueing work. ${revision_help(why)}" }
+    if armed {
+        if !why.is_empty() { return .None }
+        let .Some(policy) = intent.policy else { return .None }
+        a.version = "owner-intervention-v3"
+        a.effect = "Queue revision and permit one headless local turn on ${policy.binding.policy.attempts[0]} before Unix ${policy.binding.expires_unix}. A waiting controller may start immediately. No retry, merge or external service."
+    }
     let key = hash(std.bytes.of_str("${std.json.encode(a)}:${std.json.encode(intent)}"))
     .Some(OwnerReceipt { token: move key, action: move a, intent: .Some(intent.clone()) })
 }
@@ -94,7 +100,12 @@ fn live_decision(store: str, e: Registration, state: OwnerState, view: ManualDec
     let .Some(base) = plan_owner(review_target(e), view.base_state, state, kind, text) else { return .None }
     if kind != "request_changes" { return .Some(base.clone()) }
     let .Some(intent) = revision_intent(store, e, state, view, text)? else { return .None }
-    revision_transition(base, intent)
+    let armed = false
+    if intent.blocker.is_empty() {
+        let .Some(p) = intent.policy else { return .None }
+        armed = controller_armed(store, p)?
+    }
+    revision_transition(base, intent, armed)
 }
 
 fn queue_request(state: OwnerState) -> Option<OwnerReceipt> {
@@ -133,11 +144,20 @@ fn revision_progress(store: str, e: Registration, state: OwnerState, view: Manua
         let pending = reason.is_empty()
         let next = if pending { "Revision pending. No worker has started; controller not active." }
             else { revision_help(reason) }
-        return .Some(RevisionProgress {
+        let progress = RevisionProgress {
             status: if pending { "revision_pending" } else { "blocked" },
             request: r.token.clone(), assignment: move assignment, policy: move binding,
             attempts_used: 0, attempts_limit: limit, blocker: move reason, next: move next, runnable: false,
-        })
+        }
+        if r.action.version == "owner-intervention-v3" {
+            let valid = controller_progress(store, r, mut progress) ?? false
+            if !valid {
+                progress.status = "blocked"
+                progress.blocker = "controller_evidence"
+                progress.next = "Invalid controller evidence. Inspect the reservation; do not retry."
+            }
+        }
+        return .Some(move progress)
     }
     .None
 }
@@ -145,7 +165,10 @@ fn revision_progress(store: str, e: Registration, state: OwnerState, view: Manua
 fn progress_line(row: Situation) -> str {
     let .Some(p) = row.progress else { return "" }
     if p.status == "blocked" { return "\n  Revision blocked | ${p.next}" }
-    "\n  Revision pending | attempts: ${p.attempts_used}/${p.attempts_limit} | no worker started"
+    if p.status != "revision_pending" {
+        return "\n  Revision: ${p.status} | attempts: ${p.attempts_used}/${p.attempts_limit} | ${p.next}"
+    }
+    "\n  Revision pending | attempts: ${p.attempts_used}/${p.attempts_limit} | ${p.next}"
 }
 
 fn revision_blocked(row: Situation) -> bool {
