@@ -91,6 +91,49 @@ class Admission(unittest.TestCase):
         self.assertFalse(self.call("dispatch", self.job, "codex", code=3)["admitted"])
         self.assertFalse((self.job / "coding-launch.json").exists())
 
+    def test_attestation_is_explicit_and_bound(self):
+        flag = "--attest-no-extra-charges"
+        plan = self.call("coding-plan", *self.args, flag)
+        self.assertIn("cannot incur extra charges", plan["attestation"])
+        self.assertEqual(plan["terms"]["policy"], "coding-v3-owner-attested-offline")
+        self.assertFalse(plan["authorized"])
+        for other in ([], ["--included-only"]):
+            prior = self.call("coding-plan", *self.args, *other)
+            self.assertNotIn("attestation", prior)
+            self.call("approve-coding", *self.args, prior["digest"], flag, code=2)
+            self.call("approve-coding", *self.args, plan["digest"], *other, code=2)
+        self.call("coding-plan", *self.args, flag, "--included-only", code=2)
+        self.assertFalse(self.path.exists())
+        permit = self.call("approve-coding", *self.args, plan["digest"], flag)
+        self.assertFalse(permit["admitted"])
+        self.assertEqual(json.loads(self.path.read_bytes())["terms"], plan["terms"])
+        self.approve = lambda: permit
+        data = self.snapshot()
+        del data["settlement_ready"]
+        self.assertEqual(self.observe(data), ["live_admission_not_connected"])
+        for field, value, hold in [
+            ("automatic_reload_off", False, "billing_unconfirmed"),
+            ("paid_fallback_off", False, "billing_unconfirmed"),
+            ("included_only", {"credits_disabled": False}, "owner_attestation_conflict"),
+            ("owner_store_inaccessible", False, "session_isolation_or_model"),
+            ("prior_work_resolved", False, "settlement_or_unresolved_work"),
+            ("termination_bounded", False, "termination_unconfirmed"),
+            ("account", {"type": "apiKey"}, "subscription_route"),
+            ("fleet", dict(data["fleet"], current=False), "shared_quota"),
+            ("fleet", dict(data["fleet"], most_restrictive_percent=75), "shared_quota"),
+            ("observed_at", 0, "stale_or_unbound_observation"),
+        ]:
+            with self.subTest(field=field):
+                self.assertIn(hold, self.observe({**data, field: value}))
+        for attr, value, hold in [("balance", "1", "owner_attestation_conflict"),
+                                  ("hasCredits", True, "provider_limits_or_credits")]:
+            limits = deepcopy(data["limits"])
+            for bucket in (limits["rateLimits"], limits["rateLimitsByLimitId"]["codex"]):
+                bucket["credits"][attr] = value
+            self.assertIn(hold, self.observe(dict(data, limits=limits)))
+        self.assertFalse(self.call("dispatch", self.job, "codex", code=3)["admitted"])
+        self.assertFalse((self.job / "coding-launch.json").exists())
+
     def test_strict_still_requires_settlement(self):
         data = self.snapshot()
         data["settlement_ready"] = False

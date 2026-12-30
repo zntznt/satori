@@ -5,6 +5,14 @@ remains closed. No provider, model, packet, disclosure or live run is authorized
 Keep existing milestone numbers: 5D.5 is the conditional live pilot. Work on
 the [5E owner handoff](worker-dispatch.md) can proceed with manual input.
 
+## Scope update · 5D.5A
+
+The decision below defines **v2**, unchanged. The separate
+[v3 owner-attested policy](worker-dispatch.md#owner-attested-codex-review-5d5a)
+accepts an explicit owner assertion in place of v2's immutable control
+for a supervised Codex assignment. Both are opt-in, offline only.
+Neither grants live permission or changes strict v1.
+
 ## Owner decision
 
 A completed, valid proposal may be available for private human review

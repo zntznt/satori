@@ -196,7 +196,7 @@ fn coding_status(d: Delivery, packet: str, json: bool) -> u8
     if state == "supervising" || state == "cancelling" { next = "Wait for supervisor completion." }
     if usage == "reported" { next = "Reported only. Await separate peer evidence; do not resend." }
     if usage == "simulated" && state == "simulated" { next = "Offline review only. No provider settlement." }
-    if included_review(policy) && state == "simulated" && unresolved {
+    if private_review(policy) && state == "simulated" && unresolved {
         next = "Accounting unresolved. Private review only. Stop for owner review; no retry."
     }
     if state == "inspect" || quarantine || collection == "inspect" { next = "Hold. Inspect conflicting records; no retry." }

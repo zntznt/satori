@@ -67,8 +67,10 @@ records exact offline coding consent and evaluates admission holds.
 [5D.4 integrated offline validation](coding-validation.md) passed for the local peer.
 [Subscription findings](subscription-findings.md) did not establish final per-turn accounting.
 [Included-only private review](subscription-policy-proposal.md) is approved
-and implemented offline. Strict v1 remains the default. The 5D.5 live pilot
-is still blocked. [5E.1 manual work orders](work.md#define-a-manual-work-order)
+and implemented offline. Strict v1 remains the default.
+**[5D.5A: owner-attested Codex review](worker-dispatch.md#owner-attested-codex-review-5d5a)**
+is implemented offline. Next: 5D.5B, connect and verify the subscription
+harness without sending a coding assignment. Live dispatch remains blocked. [5E.1 manual work orders](work.md#define-a-manual-work-order)
 now accept owner-defined single-file tasks without execution authority.
 [5E.2 owner decision view](worker-dispatch.md#read-a-manual-decision-view)
 shows the frozen work order, proposed change, worker claims, base freshness
@@ -153,7 +155,7 @@ of general model suitability or correctness. Hosted dispatch remains closed.
 - **E.3 · [Live stop and recovery](worker-dispatch.md#live-stop-and-recovery) (demonstrated):**
   observed the local correction process across revocation, withheld its
   result and refused restart. First-turn overlap was inconclusive.
-- **F · Live owner return (next):** try the [local exercise](../tests/live_owner.py)
+- **F · Local owner return (paused for Codex):** try the [local exercise](../tests/live_owner.py)
   with owner feedback on an earlier model draft. Watch real work and reopen
   the result. This is not evidence of comparative benefit. The [matched
   trial](../experiments/owner-trial/README.md) is paused, not completed.

@@ -114,7 +114,7 @@ Check process cleanup and persistent evidence, not just exit codes.
 **Strict v1 remains the default.** The [approved v2 exception](subscription-policy-proposal.md)
 permits private review of a valid, confirmed return under demonstrated
 included-only controls without per-turn settlement. The strict table
-below still governs v1. Neither policy enables live dispatch.
+below still governs v1. Neither policy enables live dispatch. See also the v3 boundary below.
 
 **Implemented offline.** The test peer hashes the emitted request line
 and supplies its own reference, turn and token total. This is a replay
@@ -128,7 +128,7 @@ alone supports these operations:
   30 seconds old on first recording. Exact replay is idempotent. A valid
   contradictory report creates a permanent dispute and preserves the
   first reference. Stale or unrelated inputs are refused, not recorded.
-- `simulate-collect JOB` requires undisputed simulated settlement **and**
+- Under v1, `simulate-collect JOB` requires undisputed simulated settlement **and**
   a valid completed proposal against the current base. It writes a review
   intent, retains one proposal in the private inbox and records a receipt.
   Repeating it after interruption finishes the same intent without replacing
@@ -170,11 +170,17 @@ actual emitted frames with the reviewed assignment, prove no side effects
 on refusal, and recover status from a fresh process. Run existing supervisor,
 dispatch, admission, adapter and verification regressions under native locks.
 
-**5D.5:** only after all safeguards are demonstrated and a new explicit
-owner approval is obtained. Require a trusted subscription, isolation,
-termination and either strict settlement or an enforceable included-only
-route with cross-job holds. Report any missing guarantee as a blocker.
-Do not weaken the criteria or substitute a provider. Manual collection
+**5D.5A:** [owner-attested Codex review](worker-dispatch.md#owner-attested-codex-review-5d5a)
+is implemented for offline rehearsal. Unlike v2, v3 relies on the owner's
+statement about extra charges. It is not provider evidence.
+
+**Live 5D.5 remains closed.** Require a verified subscription route, current
+Fleet and provider limits, cross-job holds, isolation, bounded termination
+and explicit new approval for the exact live assignment. Strict settlement
+remains the default. The alternatives are enforced included-only use (v2)
+or a supervised Codex-only exception (v3) with fresh owner attestation,
+no credits, reload or billing fallback and no automatic continuation.
+Never promote offline consent or substitute a provider. Manual collection
 and the deterministic fixture remain independently useful.
 
 See [current commands](worker-dispatch.md#review-coding-consent-and-admission)

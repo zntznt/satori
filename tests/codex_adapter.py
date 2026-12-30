@@ -32,6 +32,8 @@ class Adapter(unittest.TestCase):
     def approve(self):
         args = [self.job, self.model, DRIVER, str(int(time.time()) + getattr(self, "ttl", 300))]
         flags = ["--included-only"] if getattr(self, "included_only", False) else []
+        if getattr(self, "attested", False):
+            flags = ["--attest-no-extra-charges"]
         def driver(op, *extra):
             return json.loads(sp.check_output([DRIVER, "work", op, *args, *extra, *flags, "--json"],
                                               cwd=self.tmp, env={}, timeout=5))
@@ -49,6 +51,8 @@ class Adapter(unittest.TestCase):
                 source="offline-control-v2", route=t["route"], locked_until=t["expires"],
                 immutable=True, credits_disabled=True, overages_disabled=True,
                 alternate_billing_disabled=True))
+        if getattr(self, "attested", False):
+            snapshot["settlement_ready"] = False
         self.obs = self.job / "offline-observations.json"
         self.obs.write_text(json.dumps(snapshot))
         self.cmd = [DRIVER, self.job, snapshot["consent"], sha256(self.obs.read_bytes()).hexdigest()]
@@ -519,6 +523,38 @@ class Adapter(unittest.TestCase):
         self.collect_sim(3)
         self.assertEqual(self.status()["collection"], "inspect")
         self.denied()
+
+    def test_attested_review_and_dispute(self):
+        self.attested = True
+        for mode in ("missing", "ok"):
+            self.fresh_job()
+            self.run_session(mode=mode, success=True)
+            self.collect_sim()
+            status = self.status()
+            self.assertEqual(status["policy"], "coding-v3-owner-attested-offline")
+            self.assertEqual(status["collection"], "review")
+            self.assertEqual(status["usage"], "unknown" if mode == "missing" else "reported")
+            self.assertTrue(status["accounting_unresolved"] and status["autonomy_blocked"])
+            self.assertFalse(status["retry"] or status["admitted"] or status["provider_confirmed"])
+            self.denied()
+            if mode == "ok":
+                self.settle(self.witness(tokens=121), 3)
+            else:
+                self.obs.write_bytes(self.obs.read_bytes() + b" ")
+            self.assertEqual(self.status()["collection"], "quarantined")
+            self.collect_sim(3)
+
+    def test_attested_refusals(self):
+        self.attested = True
+        self.configure(deny=True)
+        self.denied()
+        self.assertFalse(self.claim.exists())
+        for mode in ("lost", "bad_meter", "cancel_after", "unsafe"):
+            self.fresh_job()
+            self.run_session(mode=mode)
+            self.collect_sim(3)
+            self.assertFalse(list(self.inbox.iterdir()))
+            self.denied()
 
     def test_included_only_private_review(self):
         self.included_only = True

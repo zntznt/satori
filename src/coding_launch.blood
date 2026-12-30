@@ -103,7 +103,7 @@ fn coding_child(dir: str, claim: str, owner: str) -> u8
         std.sys.Fs.exists("$dir/cancelled.json")? { return 3 }
     std.sys.Fs.lock(lock, .Unlock)?
     send(request)?
-    let optional = included_review(c.terms.policy)
+    let optional = private_review(c.terms.policy)
     let .Some(reply) = coding_reply(task, thread, "codex-replay", optional)? else { return 3 }
     std.sys.Fs.lock(lock, .Exclusive)?
     if (reply.tokens == 0 && !optional) || !identifier(reply.turn) || !replay_current(d, c, key, evidence, started)? { return 3 }

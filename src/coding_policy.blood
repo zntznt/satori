@@ -22,7 +22,7 @@ fn review_policy(d: Delivery, packet: str) -> str needs { std.sys.Fs } fails { s
     if c.reviewed != hash(std.bytes.of_str(std.json.encode(t))) || t.packet != packet ||
         t.assignment != d.assignment.id || t.turns != 1 || t.expires > d.deadline { return "" }
     if t.policy == "coding-v1-offline" { return t.policy.clone() }
-    if !included_review(t.policy) || t.route != "codex-app-server/chatgpt/subscription-only/no-fallback" { return "" }
+    if !private_review(t.policy) || t.route != "codex-app-server/chatgpt/subscription-only/no-fallback" { return "" }
     let launch = std.sys.Fs.read_regular_bounded_nofollow("$dir/coding-launch.json", 4096)?
     let record = try std.json.decode_bytes<CodingLaunch>(launch.view_of())
     let .Ok(l) = record else { return "" }

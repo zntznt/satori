@@ -252,8 +252,8 @@ fn work(args: Vec<str>, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std
         args[1] == "revision-policy" || args[1] == "revision-brief" || args[1] == "eligibility" || args[1] == "references" || args[1] == "preference") {
         return workspace(args, n, json)?
     }
-    if ((n == 6 || (n == 7 && args[6] == "--included-only")) && args[1] == "coding-plan") ||
-        ((n == 7 || (n == 8 && args[7] == "--included-only")) && args[1] == "approve-coding") ||
+    if ((n == 6 || (n == 7 && coding_option(args[6]))) && args[1] == "coding-plan") ||
+        ((n == 7 || (n == 8 && coding_option(args[7]))) && args[1] == "approve-coding") ||
         ((n == 3 || n == 4) && args[1] == "admission") {
         return dispatch_job(args[2], args, json)?
     }
@@ -283,7 +283,7 @@ fn work(args: Vec<str>, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std
     let authorize = n == 7 && args[1] == "authorize"
     let verify = n == 4 && args[1] == "verify"
     if !start && !authorize && !verify && !(n == 3 && (args[1] == "status" || args[1] == "resume" || args[1] == "handoff")) {
-        return invalid("work prepare BASE ASSIGNMENT JOB MODE DEADLINE | work adapter-preview JOB codex | work coding-plan JOB MODEL HARNESS EXPIRES [--included-only] | work approve-coding JOB MODEL HARNESS EXPIRES DIGEST [--included-only] | work admission JOB [OBSERVATIONS] | work dispatch JOB ADAPTER | work cancel|collect|dispatch-status JOB | work assign ROOT ID [ORDER.json] | work propose ASSIGNMENT FILE AUTHOR ORIGIN EVIDENCE | work import ROOT ASSIGNMENT PROPOSAL STORE | work authorize ROOT ASSIGNMENT PROPOSAL_SHA DEADLINE INBOX | work verify AUTH_SHA INBOX | work brief ROOT [SECOND] | work start|run BRIEF RUN | work status|resume|handoff RUN [--json]", json)?
+        return invalid("work prepare BASE ASSIGNMENT JOB MODE DEADLINE | work adapter-preview JOB codex | work coding-plan JOB MODEL HARNESS EXPIRES [--included-only|--attest-no-extra-charges] | work approve-coding JOB MODEL HARNESS EXPIRES DIGEST [--included-only|--attest-no-extra-charges] | work admission JOB [OBSERVATIONS] | work dispatch JOB ADAPTER | work cancel|collect|dispatch-status JOB | work assign ROOT ID [ORDER.json] | work propose ASSIGNMENT FILE AUTHOR ORIGIN EVIDENCE | work import ROOT ASSIGNMENT PROPOSAL STORE | work authorize ROOT ASSIGNMENT PROPOSAL_SHA DEADLINE INBOX | work verify AUTH_SHA INBOX | work brief ROOT [SECOND] | work start|run BRIEF RUN | work status|resume|handoff RUN [--json]", json)?
     }
     let dir = args[n - 1]
     if !dir.starts_with("/") || dir.ends_with("/") { return invalid("absolute private run path required", json)? }

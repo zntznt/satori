@@ -104,11 +104,11 @@ fn record_witness(dir: str, path: str) -> u8
     0
 }
 
-// Strict v1 records remain byte-identical. V2 binds publication to the
+// Strict v1 records remain byte-identical. V2 and V3 bind publication to the
 // immutable completion, not a settlement that may arrive after review.
 fn review_record(dir: str, policy: str, proposal: str) -> str
     needs { std.sys.Fs } fails { std.sys.IoError } {
-    if included_review(policy) {
+    if private_review(policy) {
         let completion = fingerprint("$dir/coding-completion.json")?
         return "{\"policy\":\"$policy\",\"completion\":\"$completion\",\"proposal\":\"$proposal\"}"
     }
@@ -177,7 +177,7 @@ fn replay_reconcile(dir: str, path: str) -> u8
     let policy = review_policy(d, hash(raw.view_of()))?
     let usage = coding_usage(dir, state, true)?
     if policy.is_empty() || state != "simulated" || usage == "conflict" ||
-        (!included_review(policy) && usage != "simulated") ||
+        (!private_review(policy) && usage != "simulated") ||
         packet_inventory("$dir/delivery", d.assignment)? != d.manifest { return 3 }
     collect_simulated(d, policy)?
 }

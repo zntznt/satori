@@ -1093,6 +1093,30 @@ a proposal: quarantine does not recall copies already made.
 settlement never sets `provider_confirmed`. `autonomy_blocked` stays true.
 Review cannot grant execution, verification, merge, retry or another job.
 
+### Owner-attested Codex review (5D.5A)
+
+For a fresh job, an owner who can confirm the subscription cannot incur
+extra charges can choose a third policy. This is an **offline** decision,
+not verification of the account. Do not combine it with `--included-only`.
+
+```sh
+./satori work coding-plan "$job" "$model" "$harness" "$expires" --attest-no-extra-charges --json
+# Read attestation and terms first. Approve only if true for this job.
+./satori work approve-coding "$job" "$model" "$harness" "$expires" "$reviewed_digest" --attest-no-extra-charges --json
+```
+
+The plan displays the statement; approval records the versioned policy
+`coding-v3-owner-attested-offline` in the digest-bound terms. It cannot
+reuse a strict or included-only approval. It replaces the requirement for
+an immutable billing control, not the checks for credits, reload, fallback,
+quota, prior work, isolation or shutdown. A reported credit balance other
+than null, "0" or "0.00", or incompatible included-only evidence, adds
+`owner_attestation_conflict`. No operator JSON can select this policy.
+
+The offline driver uses the same completion-bound private review rules
+as v2, including unresolved accounting, quarantine and no retry. No live
+turn, source disclosure or standing account permission follows from this.
+
 ### Diagnosing a hold
 
 ```sh
@@ -1122,8 +1146,9 @@ approval and not come from the future. Checks include:
 - Current shared quota, most restrictive usage below 75%, local capacity.
 - Exact model, empty history, isolated tools, read-only sandbox, no workspace
   network, separate workspace, owner-store isolation and no substitution.
-- Bounded termination and resolved prior work for both policies. Strict v1
-  also checks settlement readiness; v2 requires the included-only control.
+- Bounded termination and resolved prior work for all policies. Strict v1
+  also checks settlement readiness; v2 requires the included-only control;
+  v3 requires explicit per-job attestation.
 
 These are checks on **reported fields**, not independently established
 facts. Synthetic or owner-edited JSON cannot clear
@@ -1210,8 +1235,9 @@ and applicable policy for this different task. Existing export-trial
 permissions do not authorize coding or source disclosure. Require explicit
 approval of the exact data and route, current quota and billing evidence,
 no paid fallback, demonstrated worker isolation, bounded termination and
-independent settlement under v1 or proven included-only enforcement
-and outstanding-hold checks under v2. If any prerequisite is missing,
+outstanding-hold checks and the selected accounting policy: strict
+settlement (v1), enforceable included-only controls (v2), or a separately
+approved supervised Codex pilot with owner attestation (v3). If any prerequisite is missing,
 report the specific hold **before launch**. No provider substitution.
 
 **Exit:** one authorized run with a fresh session, no previous solution,
