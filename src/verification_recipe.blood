@@ -216,7 +216,7 @@ fn preview_verification(store: str, id: str, path: str, expected: str, dest: str
         }
         let history = hash(std.bytes.of_str(history_json(item.state)))
         let change = std.json.encode(check.view.change)
-        send("{\"plan\":\"$pin\",\"history\":\"$history\",\"change\":$change,\"authorized\":false}")?
+        send("{\"plan\":\"$pin\",\"review\":\"${plan.review}\",\"history\":\"$history\",\"change\":$change,\"authorized\":false}")?
         return 0
     }
     if dest != "" {

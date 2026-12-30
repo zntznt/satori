@@ -48,6 +48,7 @@ class NativeQueue(unittest.TestCase):
         self.assertEqual(fixture.peer.wire.read_bytes(), wire)
         report = sp.check_output([auto_verify.ROOT / "satori", "work", "briefing", store], text=True)
         self.assertIn("Terminal: passed -> failed", report)
+        self.assertIn("candidate_failed", report)
 
 
 if __name__ == "__main__":

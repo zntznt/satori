@@ -397,3 +397,22 @@ For an opt-in native rehearsal on Codeboy, run
 It uses a disposable simulated provider and two competing watchers. The
 winning watcher acquires the lock and runs two real isolated builds. The
 test expects one recorded regression, no duplicate run and no owner action.
+
+### Checking the queue from the briefing
+
+Run `./satori work briefing "$store"` or add `--json` for each review's
+`verification` list. This is a read-only snapshot, not a worker heartbeat.
+`queued` means waiting for pickup, not that a watcher is running. A
+`claimed` ticket can be waiting for capacity, running or interrupted;
+do not retry it. `changed`, `expired` and `cancel_requested` report
+observed conditions, not completed checks. The worker still checks the
+full plan, history, resources and grant independently.
+
+`candidate_passed` and `candidate_failed` describe the candidate in a
+recorded comparison, not the current checkout, baseline, or owner decision.
+A finished marker without matching evidence is `inspect`. New tickets
+include the review revision. Older tickets are shown only when the exact
+plan and grant match validated evidence for this review. An empty list
+means no linked tickets. A null list indicates unavailable diagnostics
+(for example, invalid files or more than 256 tickets). The briefing never
+prints ticket paths or grants, or changes attention based on these signals.

@@ -4,6 +4,7 @@ namespace satori
 struct BriefReview {
     situation: Situation,
     historical_checks: str,
+    verification: Option<Vec<VerificationStatus>>,
 }
 
 @derive(std.Json)
@@ -64,6 +65,7 @@ fn brief_root(links: Vec<BriefLink>, child: BriefLink) -> str {
 
 fn workspace_briefing(store: str, entries: Vec<Registration>, json: bool) -> u8
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let samples = queue_samples(store) ?? .None
     let links: Vec<BriefLink> = []
     let reviews: Vec<BriefReview> = []
     for e in entries {
@@ -71,7 +73,8 @@ fn workspace_briefing(store: str, entries: Vec<Registration>, json: bool) -> u8
         links.push(brief_link(item))
         let checks = ""
         if item.inspected is .Some(i) { checks = i.checks.clone() }
-        reviews.push(BriefReview { situation: item.row.clone(), historical_checks: move checks })
+        let verification = brief_verification(store, item, samples) ?? .None
+        reviews.push(BriefReview { situation: item.row.clone(), historical_checks: move checks, verification: move verification })
     }
     let roots: Vec<str> = []
     for link in links { roots.push(brief_root(links, link)) }
@@ -112,6 +115,11 @@ fn workspace_briefing(store: str, entries: Vec<Registration>, json: bool) -> u8
                 text.push("  ${row.id} | ${row.attention} | ${row.health}")
                 if row.objective != first.objective { text.push(" | ${review_quote(row.objective)}") }
                 text.push("${followup_line(row.followup)}${progress_line(row)}${member.historical_checks}\n")
+                if member.verification is .Some(updates) {
+                    for update in updates {
+                        text.push("  Verification ${update.plan[0..12]} | ${update.status}: ${update.detail}\n")
+                    }
+                } else { text.push("  Verification queue unavailable. Inspect local records.\n") }
                 if !shared { text.push("  Next: ${review_quote(row.next)}\n") }
             }
             if shared { text.push("  Next: ${review_quote(first.next)}\n") }

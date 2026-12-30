@@ -60,13 +60,24 @@ fi
     def queue(self):
         return self.command("queue", "label", "verify label\n").split(" | plan ")[1].split()[0]
 
+    def status(self):
+        group, = self.peer.call("briefing", self.store)
+        review, = group["reviews"]
+        self.assertNotIn(str(self.peer.tmp), json.dumps(review))
+        return review["verification"]
+
     def test_queue_cancel(self):
         self.command("queue", "label", "yes\n", 2)
         self.assertIn("No queued", self.command("watch", "0"))
         pin = self.queue()
         self.assertIn("queued", self.command("status", pin))
+        self.assertEqual(self.status()[0]["status"], "queued")
+        self.assertEqual(self.status()[0]["plan"], pin)
+        report = sp.check_output([ROOT / "satori", "work", "briefing", self.store], text=True)
+        self.assertIn("queued: Waiting for pickup. Eligibility will be rechecked.\n", report)
         self.command("queue", "label", code=2)
         self.command("cancel", pin)
+        self.assertEqual(self.status()[0]["status"], "cancel_requested")
         self.assertIn("No queued", self.command("watch", "0"))
         self.assertFalse((self.root / "launches").exists())
 
@@ -74,14 +85,31 @@ fi
         pin = self.queue()
         self.command("watch", "0", code=2)
         self.assertIn("claimed_check_evidence", self.command("status", pin))
+        self.assertEqual(self.status()[0]["status"], "claimed")
         self.assertIn("No queued", self.command("watch", "0"))
         self.assertEqual((self.root / "launches").read_text(), "queued\n")
 
     def test_intervening_note(self):
         self.queue()
         self.peer.drive("1\n3\nChanged context\nyes\nq\n")
+        self.assertEqual(self.status()[0]["status"], "changed")
         self.command("watch", "0", code=2)
         self.assertFalse((self.root / "launches").exists())
+
+    def test_markers_are_not_evidence(self):
+        pin = self.queue()
+        folder = self.peer.tmp / "owner workspace.verify-queue"
+        path = folder / (pin + ".json")
+        ticket = json.loads(path.read_bytes())
+        path.write_text(json.dumps(dict(ticket, expires="1000000000")))
+        self.assertEqual(self.status()[0]["status"], "expired")
+        (folder / (pin + ".finished")).mkdir()
+        self.assertEqual(self.status()[0]["status"], "inspect")
+        path.write_text(json.dumps(dict(ticket, review="a"*64)))
+        self.assertEqual(self.status(), [])
+        path.write_text("{}")
+        self.assertIsNone(self.status())
+        self.assertEqual(self.peer.call("history", self.store, "label"), [])
 
     def test_deferred(self):
         self.peer.drive("1\n4\nyes\nq\n")

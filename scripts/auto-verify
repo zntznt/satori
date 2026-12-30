@@ -44,6 +44,7 @@ queue)
     pin=$(jq -er .plan <<<"$eligible")
     [[ $pin =~ ^[0-9a-f]{64}$ && ! -e $q/$pin.json ]] || die 'plan already queued or spent'
     history=$(jq -er .history <<<"$eligible")
+    review=$(jq -er .review <<<"$eligible")
     dir=$(mktemp -d "$HOME/.cache/satori-check.XXXXXXXX")
     expiry=$(($(date +%s)+900))
     release=$(stamp)
@@ -58,7 +59,7 @@ queue)
     tmp=$(mktemp "$q/.ticket.XXXXXXXX")
     jq -cn --arg root "$PWD" --arg store "$store" --arg id "$id" --arg plan "$pin" \
         --arg dir "$dir" --arg grant "$grant" --arg history "$history" --arg expires "$expiry" \
-        --arg release "$release" '{$root,$store,$id,$plan,$dir,$grant,$history,$expires,$release}' > "$tmp"
+        --arg release "$release" --arg review "$review" '{$root,$store,$id,$review,$plan,$dir,$grant,$history,$expires,$release}' > "$tmp"
     sync -f "$tmp"
     # Atomic no-replace publication. Watchers only see complete tickets.
     mv -nT "$tmp" "$q/$pin.json"

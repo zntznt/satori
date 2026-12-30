@@ -1,0 +1,114 @@
+namespace satori
+
+// Diagnostics only. Read the owner's queue once per briefing. Never follow
+// ticket-supplied paths or treat a marker as evidence that a build passed.
+struct QueueSample {
+    id: str,
+    review: str,
+    plan: str,
+    grant: str,
+    history: str,
+    expires: i64,
+    claimed: bool,
+    cancelled: bool,
+    finished: bool,
+}
+
+@derive(std.Json)
+struct VerificationStatus {
+    plan: str,
+    status: str,
+    expires_unix: i64,
+    detail: str,
+}
+
+fn queue_samples(store: str) -> Option<Vec<QueueSample>>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$store.verify-queue"
+    let samples: Vec<QueueSample> = []
+    if !std.sys.Fs.exists(dir)? { return .Some(move samples) }
+    if !owner_dir(dir)? { return .None }
+    let names: Vec<str> = []
+    for e in std.sys.Fs.list(dir)? {
+        if !e.name.ends_with(".json") { continue }
+        if names.len() >= 256 || e.name.len() != 69 || !digest(e.name[0..64]) { return .None }
+        names.push(e.name.clone())
+    }
+    names.sort()
+    for name in names {
+        let file = "$dir/$name"
+        if !plain_file(file)? { return .None }
+        let raw = std.sys.Fs.read_regular_bounded_nofollow(file, 16384)?
+        let v = std.json.Value.parse(raw.to_str() ?? "") ?? .Null
+        let plan = label(v, "plan")
+        let id = label(v, "id")
+        let review = label(v, "review")
+        let grant = label(v, "grant")
+        let history = label(v, "history")
+        let expiry = scope_expiry(label(v, "expires"))
+        if "$plan.json" != name || label(v, "store") != store || !identifier(id) ||
+            (!review.is_empty() && !digest(review)) || !digest(grant) || !digest(history) || expiry == 0 { return .None }
+        let prefix = "$dir/$plan"
+        for suffix in ["claimed", "finished", "cancel"] {
+            let marker = "$prefix.$suffix"
+            if std.sys.Fs.exists(marker)? && !real_directory(marker)? { return .None }
+        }
+        let claimed = std.sys.Fs.exists("$prefix.claimed")?
+        let cancelled = std.sys.Fs.exists("$prefix.cancel")?
+        let finished = std.sys.Fs.exists("$prefix.finished")?
+        samples.push(QueueSample { id: move id, review: move review, plan: move plan, grant: move grant,
+            history: move history, expires: expiry, claimed: claimed, cancelled: cancelled, finished: finished })
+    }
+    .Some(move samples)
+}
+
+fn verification_status(t: QueueSample, state: str, detail: str) -> VerificationStatus {
+    VerificationStatus { plan: t.plan.clone(), status: state.clone(), expires_unix: t.expires, detail: detail.clone() }
+}
+
+fn brief_verification(store: str, item: WorkspaceItem, samples: Option<Vec<QueueSample>>)
+    -> Option<Vec<VerificationStatus>> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let out: Vec<VerificationStatus> = []
+    let .Some(info) = item.inspected else { return .Some(move out) }
+    if info.view.launch != "contained_codex" { return .Some(move out) }
+    let .Some(tickets) = samples else { return .None }
+    let row = item.row
+    let linked: Vec<QueueSample> = []
+    for t in tickets {
+        if t.id == row.id && (t.review.is_empty() || t.review == row.revision) { linked.push(t.clone()) }
+    }
+    if linked.is_empty() { return .Some(move out) }
+    let .Some(records) = review_comparisons(store, row.revision, info.view.review.proposal)? else { return .None }
+    let history = hash(std.bytes.of_str(history_json(item.state)))
+    for t in linked {
+        let matched = false
+        for r in records {
+            if r.plan != t.plan || r.grant != t.grant || r.adapter != "terminal-linux-v3" { continue }
+            let a = r.after
+            if a.build == "passed" && a.terminal == "passed" && a.manual == "passed" && a.hosted == "passed" {
+                out.push(verification_status(t, "candidate_passed", "Recorded candidate checks passed. Not approval."))
+            } else {
+                out.push(verification_status(t, "candidate_failed", "Recorded candidate checks failed. Inspect evidence."))
+            }
+            matched = true
+            break
+        }
+        // Earlier tickets had no review pin. An ID alone cannot link one.
+        if matched || t.review.is_empty() { continue }
+        if t.finished {
+            out.push(verification_status(t, "inspect", "Finished marker without matching evidence. Do not retry."))
+        } else if t.cancelled {
+            out.push(verification_status(t, "cancel_requested", "Stop requested. A running check may still finish."))
+        } else if t.claimed {
+            out.push(verification_status(t, "claimed", "Reserved; running or interrupted. Check evidence before acting."))
+        } else if now_s() >= t.expires {
+            out.push(verification_status(t, "expired", "Expired before pickup. No launch permitted."))
+        } else if history != t.history || row.health != "current" ||
+            row.integration is .Some(_) {
+            out.push(verification_status(t, "changed", "Review changed since queueing. Inspect before proceeding."))
+        } else {
+            out.push(verification_status(t, "queued", "Waiting for pickup. Eligibility will be rechecked."))
+        }
+    }
+    .Some(move out)
+}
