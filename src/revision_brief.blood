@@ -1,0 +1,51 @@
+namespace satori
+
+// Owner-local pull handoff. The request token already binds the prior
+// proposal, registration, feedback and history. Never export private notes,
+// reference paths, the workspace, or the job's physical location.
+@derive(std.Json)
+struct RevisionBrief {
+    version: str,
+    parent_revision: str,
+    parent_proposal: str,
+    request: str,
+    feedback: str,
+    previous_change: ReviewSpan,
+    assignment: WorkAssignment,
+    launch: str,
+    authorized: bool,
+}
+
+fn revision_brief(entry: Registration, state: OwnerState, view: ManualDecision, json: bool) -> u8
+    needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if !json { return invalid("use work revision-brief STORE ID --json; output contains review content", false)? }
+    let .Some(brief) = make_revision(entry, state, view) else {
+        return invalid("expected current, complete review with requested changes", true)?
+    }
+    send(std.json.encode(brief))?
+    0
+}
+
+fn make_revision(entry: Registration, state: OwnerState, view: ManualDecision) -> Option<RevisionBrief> {
+    if view.base_state != "current" || state.deferred || state.disposition != "request_changes" ||
+        view.change.truncated { return .None }
+    for r in state.records {
+        if r.action.kind == "request_changes" {
+            let assignment = WorkAssignment {
+                version: "satori-assignment-v2", id: "rev-${r.token}", base: view.review.base.clone(),
+                file: view.review.file.clone(), objective: view.objective.clone(),
+                constraints: view.constraints.clone(), acceptance: view.acceptance.clone(),
+                check: "manual-review-only-v1",
+            }
+            if !valid_assignment(assignment) { return .None }
+            let brief = RevisionBrief {
+                version: "revision-brief-v1", parent_revision: entry.revision.clone(),
+                parent_proposal: view.review.proposal.clone(), request: r.token.clone(),
+                feedback: r.action.text.clone(), previous_change: view.change.clone(),
+                assignment: move assignment, launch: "not_launched", authorized: false,
+            }
+            return .Some(move brief)
+        }
+    }
+    .None
+}

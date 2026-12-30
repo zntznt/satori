@@ -107,7 +107,7 @@ fn workspace(args: Vec<str>, n: u64, json: bool) -> u8
     let listing = args[1] == "situations"
     let preview = args[1] == "preview-intervention"
     let commit = args[1] == "intervene"
-    let owner = preview || commit || args[1] == "history" || args[1] == "eligibility" || args[1] == "references"
+    let owner = preview || commit || args[1] == "history" || args[1] == "revision-brief" || args[1] == "eligibility" || args[1] == "references"
     if (preview && n != 5 && n != 6) || (commit && n != 6 && n != 7) {
         return invalid("work preview-intervention STORE ID KIND [TEXT] | intervene STORE ID KIND [TEXT] TOKEN", json)?
     }

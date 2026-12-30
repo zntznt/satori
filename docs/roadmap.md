@@ -109,12 +109,23 @@ flat Blood file in `src`. Retain prior cases as historical, not current.
   decisions or existing plans.
 - **D · [Evidence and recovery](worker-dispatch.md#inspect-comparison-evidence) (implemented):**
   inspect linked claims, findings and interruption states without re-execution.
-- **E · [Complete owner loop](worker-dispatch.md#complete-owner-loop) (automated journeys verified; human walkthrough pending):**
+- **E · [Complete owner loop](worker-dispatch.md#complete-owner-loop) (automated journeys verified; human requested changes):**
   registration through later inspection across process restarts. Confirm
   with the owner whether the distinction between answering a review and
   establishing a result is clear, including when a check has not run.
 
-### Work loop constraints
+### 5F — Revision continuation
+
+The owner requested clearer wording. Recording that decision did not
+advance the work. The [revision handoff](worker-dispatch.md#pull-a-requested-revision)
+now binds the next assignment to that decision. The [local pilot](worker-dispatch.md#local-wording-pilot)
+demonstrated a real model invocation and a structurally valid return, but
+the result omitted the required key. An operator still invoked and collected
+it. [Filter wording checks and one explicitly authorized correction](worker-dispatch.md#wording-checks-and-one-explicit-correction)
+now gate publication for this pilot. A recognized phrase is not proof
+of general model suitability or correctness. Hosted dispatch remains closed.
+
+## Work loop constraints
 
 - Use one owner-controlled brief (objective, repository, ordered eligible
   snapshots, recipe identity, deadline, attempt limits and forbidden effects)

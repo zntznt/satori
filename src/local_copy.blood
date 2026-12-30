@@ -1,0 +1,137 @@
+namespace satori
+
+// Opt-in local text inference, never a fallback from a subscription.
+// The owner must provision the entire native runtime, including libraries.
+// These pins check the runner and weights, not an untrusted plugin directory.
+fn copy_runtime(runtime: str, large: bool) -> bool
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    if !owner_dir(runtime)? || !real_directory("$runtime/bin")? ||
+        !plain_file("$runtime/bin/llama-completion")? || !plain_file("$runtime/model.gguf")? { return false }
+    if fingerprint("$runtime/bin/llama-completion")? != "3b6bb9bc57d086af53a81d1a54bd1c1adc63b72a4cdc70811b2f5cf2c3d88a8a" { return false }
+    let check = std.sys.Command {
+        program: "/usr/bin/sha256sum", cwd: runtime.clone(), args: ["model.gguf"],
+        env: .Some(["PATH=/usr/bin:/bin"]), stdout: .Capture, stderr: .Null, timeout_ns: 30000000000,
+    }
+    let out = std.sys.Process.run_status(check)?
+    if large {
+        return work_ok(out) && out.stdout.trim() == "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e  model.gguf"
+    }
+    work_ok(out) && out.stdout.trim() == "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  model.gguf"
+}
+
+// Limit this pilot to the empty-filter copy slot. Neither generated source
+// syntax nor a model-selected path is accepted.
+fn filter_text(line: str) -> str {
+    let prefix = "    else if shown.is_empty() { send(\""
+    let suffix = "\")? }\n"
+    if !line.starts_with(prefix) || !line.ends_with(suffix) || line.len() <= prefix.len() + suffix.len() { return "" }
+    let text = line[prefix.len()..line.len() - suffix.len()]
+    if !safe_copy(text) { return "" }
+    text.clone()
+}
+
+fn safe_copy(text: str) -> bool {
+    if text.len() < 8 || text.len() > 160 { return false }
+    for c in text.chars() {
+        if c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 32 || c == 44 || c == 46 || c == 45 { continue }
+        return false
+    }
+    true
+}
+
+fn copy_proposal(task: AdapterTask, before: str, answer: str) -> Option<WorkProposal> {
+    let line = "    else if shown.is_empty() { send(\"$answer\")? }\n"
+    let edit = WorkerEdit { id: task.assignment.id.clone(), before: before.clone(),
+        after: move line, evidence: "Local Qwen text only. Wording and behavior not verified. No proposed code executed." }
+    apply_worker_edit(task, edit, "local-qwen")
+}
+
+fn local_copy(store: str, id: str, token: str, runtime: str, mode: str) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let status = mode == "copy-status"
+    let retry = mode == "retry-copy"
+    let large = retry || mode == "local-copy-large"
+    if !identifier(id) || (!status && !digest(token)) || !owner_dir(store)? || (!status && !separate_paths(store, runtime)) {
+        return invalid("invalid request or workspace", true)?
+    }
+    let lock = std.sys.Fs.open(store, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    if status { std.sys.Fs.lock(lock, .Shared)? } else { std.sys.Fs.lock(lock, .Exclusive)? }
+    let .Ok(entries) = workspace_registry(store)? else { return invalid("invalid registry", true)? }
+    for e in entries {
+        if e.id != id { continue }
+        let .Some(item) = workspace_item(store, e, 131072)? else { return invalid("invalid history", true)? }
+        let .Some(info) = item.inspected else { return invalid("invalid review", true)? }
+        let .Some(b) = make_revision(e, item.state, info.view) else { return invalid("no current revision request", true)? }
+        if (!status && !retry && b.request != token) || b.assignment.file != "src/terminal.blood" || (!status && !separate_paths(runtime, e.job)) {
+            return invalid("wrong request or unsupported target", true)?
+        }
+        let old = filter_text(b.previous_change.before)
+        let draft = filter_text(b.previous_change.after)
+        if old.is_empty() || draft.is_empty() || b.feedback.len() > 256 || (b.feedback.find("<|") ?? 257) < 257 {
+            return invalid("expected one empty-filter message and short feedback", true)?
+        }
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow("${e.job}/delivery/source/src/terminal.blood", 131072)?
+        let source = bytes.to_str() ?? return invalid("invalid source", true)?
+        let prompt = "<|im_start|>system\nYou write concise English UI messages. Return only the improved message, not code or commentary.<|im_end|>\n<|im_start|>user\nA filter hides all reviews. Explain why no reviews are visible and tell the user to press A to show all reviews. Write two short sentences. Previous draft: $draft\nOwner feedback: ${b.feedback}<|im_end|>\n<|im_start|>assistant\n"
+        let task = AdapterTask { assignment: b.assignment.clone(), source: source.clone() }
+        let dir = "$store/.history/.local-copy-${b.request}"
+        let parent = ""
+        if status || retry {
+            let .Some(first) = copy_record(dir, b.request, prompt, "", task, b.previous_change.before, draft) ?? .None else {
+                return invalid("no complete, valid local attempt; do not retry", true)?
+            }
+            let second = "$dir/continuation"
+            if status && !std.sys.Fs.exists(second)? { send(std.json.encode(first))?; return 0 }
+            if first.retry_token.is_empty() || (retry && first.retry_token != token) {
+                return invalid("no matching continuation permission preview", true)?
+            }
+            parent = first.retry_token.clone()
+            prompt = correction_prompt(prompt, first.reason)
+            if prompt.is_empty() { return invalid("invalid correction", true)? }
+            if status {
+                let .Some(last) = copy_record(second, b.request, prompt, parent, task, b.previous_change.before, draft) ?? .None
+                    else { return invalid("incomplete or invalid continuation; no retry", true)? }
+                send(std.json.encode(last))?
+                return 0
+            }
+            dir = second.clone()
+        }
+        if std.sys.Fs.exists(dir)? { return invalid("local attempt already reserved; no retry", true)? }
+        if !(copy_runtime(runtime, large) ?? false) { return invalid("unverified local runtime", true)? }
+        let .Some(current) = inspect_manual(store, e.job, 131072)? else { return invalid("job changed", true)? }
+        if current.revision != e.revision || current.view.base_state != "current" { return invalid("base changed", true)? }
+        let grammar = "root ::= [A-Z] [A-Za-z ,]{5,68} \". \" [A-Z] [A-Za-z ,]{5,68} \".\""
+        let cmd = std.sys.Command {
+            program: "/usr/bin/enosys", cwd: runtime.clone(),
+            args: ["-s", "socket", "-s", "connect", "-s", "io_uring_setup", "--",
+                "$runtime/bin/llama-completion", "--offline", "--device", "none", "-m", "$runtime/model.gguf",
+                "-t", "1", "-tb", "1", "-c", "1024", "-n", "80", "--temp", "0", "--seed", "1",
+                "--no-warmup", "--no-display-prompt", "--simple-io", "--no-conversation", "--no-escape",
+                "--grammar", move grammar, "-p", prompt.clone()],
+            env: .Some(["PATH=/usr/bin:/bin", "OMP_NUM_THREADS=1"]), stdout: .Capture, stderr: .Null,
+            timeout_ns: 60000000000,
+        }
+        std.sys.Fs.create_dir_mode(dir, 448)?
+        let container = if retry { "$store/.history/.local-copy-${b.request}" } else { "$store/.history" }
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(container))?
+        let key = hash(std.bytes.of_str(prompt))
+        let claim = copy_claim(b.request, key, large, parent)
+        save_event(dir, "claim", claim)?
+        let out = std.sys.Process.run_status(cmd)?
+        if !work_ok(out) || out.stdout.len() > 4096 { return invalid("local attempt failed; no retry", true)? }
+        let raw = out.stdout.trim()
+        save_event(dir, "response", std.json.encode(raw))?
+        let answer = copy_answer(raw)
+        let reason = assess_copy(answer, old, draft)
+        save_event(dir, "check", copy_check_record(claim, raw, reason))?
+        if reason != "reviewable" { return invalid("wording withheld: $reason; inspect copy-status", true)? }
+        let .Some(p) = copy_proposal(task, b.previous_change.before, answer) else { return invalid("ambiguous edit", true)? }
+        let .Some(final_view) = inspect_manual(store, e.job, 4096)? else { return invalid("job unavailable", true)? }
+        if final_view.revision != e.revision || final_view.view.base_state != "current" { return invalid("stale result", true)? }
+        save_event(dir, "proposal", std.json.encode(p))?
+        send(std.json.encode(p))?
+        return 0
+    }
+    invalid("unknown review", true)?
+}

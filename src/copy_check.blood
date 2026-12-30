@@ -1,0 +1,108 @@
+namespace satori
+
+// This is a deliberately conservative wording contract, not a semantic
+// proof. Only a positive instruction with a standalone A may reach review.
+fn copy_has(text: str, part: str) -> bool {
+    (text.find(part) ?? text.len()) < text.len()
+}
+
+fn copy_reason(answer: str) -> str {
+    if !safe_copy(answer) || !answer.ends_with(".") { return "invalid_format" }
+    let lower = ""
+    for c in answer.chars() {
+        if c >= 65 && c <= 90 { std.text.push_scalar(mut lower, c + 32) }
+        else { std.text.push_scalar(mut lower, c) }
+    }
+    let split = lower.find(". ") ?? return "missing_instruction"
+    let why = lower[0..split]
+    let action = answer[split + 2..answer.len()]
+    if !(action.starts_with("Press A to ") || action.starts_with("Hit A to ")) { return "missing_press_A" }
+    let what = lower[split + 2..lower.len()]
+    if !(copy_has(what, "show all reviews") || copy_has(what, "see all reviews") ||
+        copy_has(what, "reveal all reviews") || copy_has(what, "view all reviews") || copy_has(what, "display all reviews") ||
+        copy_has(what, "clear the filter") || copy_has(what, "remove the filter")) ||
+        copy_has(what, " not ") || copy_has(what, "never ") { return "missing_restore_action" }
+    if !copy_has(why, "filter") || !copy_has(why, "review") ||
+        !(copy_has(why, "hid") || copy_has(why, "hidden") || copy_has(why, "no ") ||
+          copy_has(why, " out") || copy_has(why, "not ") || copy_has(why, "empty")) {
+        return "missing_filter_reason"
+    }
+    "reviewable"
+}
+
+fn assess_copy(answer: str, old: str, draft: str) -> str {
+    if answer == old || answer == draft { return "unchanged" }
+    copy_reason(answer)
+}
+
+fn copy_answer(raw: str) -> str {
+    let marker = " [end of text]"
+    if raw.ends_with(marker) { return raw[0..raw.len() - marker.len()].clone() }
+    raw.clone()
+}
+
+fn copy_claim(token: str, key: str, large: bool, parent: str) -> str {
+    if !large { return "{\"route\":\"local-qwen-copy-v1\",\"request\":\"$token\",\"prompt\":\"$key\"}" }
+    "{\"route\":\"local-qwen-1.5b-v1\",\"request\":\"$token\",\"prompt\":\"$key\",\"parent\":\"$parent\"}"
+}
+
+fn copy_check_record(claim: str, raw: str, reason: str) -> str {
+    let link = hash(std.bytes.of_str(std.json.encode(raw)))
+    let key = hash(std.bytes.of_str(claim))
+    "{\"check\":\"filter-en-v1\",\"claim\":\"$key\",\"response\":\"$link\",\"reason\":\"$reason\"}"
+}
+
+@derive(std.Json)
+struct CopyStatus {
+    request: str,
+    model: str,
+    reason: str,
+    retry_token: str,
+    attempts: u64,
+    authorized: bool,
+}
+
+fn correction_prompt(prompt: str, reason: str) -> str {
+    let cut = prompt.find("<|im_end|>\n<|im_start|>assistant") ?? return ""
+    let text = prompt[0..cut].clone()
+    text.push("\nThe previous attempt failed: $reason. First explain that the filter hides reviews. Begin the second sentence with Press A to and say how to show all reviews.")
+    text.push(prompt[cut..prompt.len()])
+    text
+}
+
+// An interrupted process is not a failed wording check. Require a complete
+// negative record, or a matching pre-check-era proposal. Never infer failure
+// from an absent result or from a worker-supplied verdict.
+fn copy_record(dir: str, token: str, prompt: str, parent: str, task: AdapterTask, before: str, draft: str) -> Option<CopyStatus>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !owner_dir(dir)? { return .None }
+    let key = hash(std.bytes.of_str(prompt))
+    let claim = copy_claim(token, key, true, parent)
+    let saved = fingerprint("$dir/claim.json")?
+    let large = saved == hash(std.bytes.of_str(claim))
+    if !large {
+        if !parent.is_empty() { return .None }
+        claim = copy_claim(token, key, false, "")
+        if saved != hash(std.bytes.of_str(claim)) { return .None }
+    }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/response.json", 8192)?
+    let encoded = bytes.to_str() ?? return .None
+    let raw = std.json.decode<str>(encoded) ?? return .None
+    if std.json.encode(raw) != encoded { return .None }
+    let answer = copy_answer(raw)
+    let reason = assess_copy(answer, filter_text(before), draft)
+    let check = copy_check_record(claim, raw, reason)
+    let checked = std.sys.Fs.exists("$dir/check.json")?
+    if checked && fingerprint("$dir/check.json")? != hash(std.bytes.of_str(check)) { return .None }
+    if !checked && (large || reason == "invalid_format" || reason == "unchanged") { return .None }
+    if !checked || reason == "reviewable" {
+        let .Some(p) = copy_proposal(task, before, answer) else { return .None }
+        if fingerprint("$dir/proposal.json")? != hash(std.bytes.of_str(std.json.encode(p))) { return .None }
+    } else if std.sys.Fs.exists("$dir/proposal.json")? { return .None }
+    let retry = ""
+    if !large && reason != "reviewable" && reason != "invalid_format" {
+        retry = hash(std.bytes.of_str("one-local-1.5b-v1:$check"))
+    }
+    .Some(CopyStatus { request: token.clone(), model: if large { "qwen2.5-1.5b" } else { "qwen2.5-0.5b" },
+        reason: move reason, retry_token: move retry, attempts: if parent.is_empty() { 1 } else { 2 }, authorized: false })
+}

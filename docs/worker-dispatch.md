@@ -212,6 +212,99 @@ store. After interruption, inspect history and retry the same confirmation
 rather than editing files. Historical receipts describe what was recorded,
 not whether the checkout is still current.
 
+### Pull a requested revision
+
+Run `./satori work revision-brief STORE ID --json` locally after a
+**Request changes** decision on a current manual review. This read-only
+command returns the previous changed span, owner feedback, parent review
+and proposal fingerprints, request token and a new manual assignment.
+The assignment ID binds the request token, not any later note. It keeps
+the original base, file, objective, constraints and acceptance criteria.
+The command rejects stale, deferred, invalid or unrequested work.
+
+The brief is private: it contains source and feedback. It does not include
+other notes, pinned paths or the workspace location. Inspect it before
+sharing. Keep the entire brief with the assignment: extracting only the
+`assignment` field loses the feedback and previous change. Use that field
+for a fresh manual job against the original checkout, and return the new
+proposal through the usual collection workflow. Register under a new
+review ID. The previous decision remains historical.
+
+This is a pull handoff, **not** a background worker. It grants no permission,
+sends nothing and does not prevent two callers from reading the same brief.
+Production Codex dispatch is still blocked; do not use the offline driver
+or a manual receipt as evidence of a live launch.
+
+### Local wording pilot
+
+One explicitly selected local inference route exists for the single
+empty-filter line in `src/terminal.blood`. It is not a general coding
+adapter, an automatic consequence of Request changes or a fallback from
+Codex. A revision request is data, not permission. Only invoke this command
+as the owner when deliberately spending the one local attempt:
+
+```sh
+./satori work local-copy STORE ID REQUEST TRUSTED_RUNTIME --json
+```
+
+Use the full request digest from a fresh revision brief. Inspect the
+objective and draft first. The narrow prompt supplies the previous
+message and short feedback with fixed instructions about the filter
+and A key. It does not infer arbitrary constraints from the order.
+No manual collection, publication, or code execution is implied by a
+successful return. Standard output contains the complete private proposal.
+
+**Linux only.** Use the [verified local runtime](../experiments/local-trial/README.md)
+in a private owner-controlled directory, separate from the job and workspace.
+The controller checks the pinned weights and executable, not dynamically
+loaded libraries. Trust the entire installation. This is a trusted native
+process, not filesystem isolation. Never select a path from worker content.
+Use the host resource guard. The pilot uses one CPU thread, a 60-second
+inference deadline, a minimal environment, offline mode and the existing
+socket/connect/io_uring_setup denial. No tools, account or cloud route.
+The workspace is locked during this short synchronous experiment.
+
+A reservation under `.history/.local-copy-REQUEST` precedes inference.
+An existing directory blocks reuse even after interruption. A successful
+process leaves its raw response there; the controller accepts bounded
+plain text, reconstructs a single exact line and rechecks source freshness
+before writing a proposal. The model cannot supply paths or program syntax.
+Format acceptance is **not** semantic acceptance. Review against the order.
+The first real local run produced two sentences but omitted the required
+A key. The proposal passed structural collection and failed human criteria.
+No automatic retries or provider changes.
+
+#### Wording checks and one explicit correction
+
+For the filter pilot only, `filter-en-v1` checks for filter/review wording
+in the explanation and an instruction beginning with **Press A to** or
+**Hit A to** followed by a recognized recovery action. This English
+pattern check can reject useful alternatives and miss misleading prose.
+It is not a general evaluator. Passing means ready for human judgment,
+not acceptance. Failure retains the response and a linked check rather
+than publishing a new proposal. Older 0.5B proposals are checked on read
+against their recorded response; the original is never removed.
+
+- `work local-copy` selects the original 0.5B model. Use
+  `work local-copy-large` with the same arguments to select the
+  [1.5B Q4_K_M weights](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/blob/main/qwen2.5-1.5b-instruct-q4_k_m.gguf)
+  in a separate runtime using the same verified runner. They share one
+  initial slot, so changing model does not reset the budget.
+- `work copy-status STORE ID --json` inspects the current request and
+  complete evidence without launching anything. A nonempty `retry_token`
+  previews one specific correction for a failed 0.5B check. The token is
+  not authorization or a secret.
+- The owner's explicit `work retry-copy STORE ID TOKEN TRUSTED_LARGE_RUNTIME --json`
+  authorizes one 1.5B turn with the failure reason and correction guidance.
+  A durable continuation directory consumes that slot before inference.
+  No provider fallback, automatic launch or third attempt. Stale, incomplete
+  or inconsistent records stop the operation. Reviewable answers cannot retry.
+
+As before, choose a trusted native runtime and use the host's resource
+guard. The opt-in `tests/qualify_copy.py --run-four-local-turns SMALL LARGE`
+compares two matched prompts on disposable jobs, without owner records.
+Use Python to run this test harness, not the Blood application itself.
+
 ### Complete owner loop
 
 For a fresh, collected manual review, use **V** to find the original

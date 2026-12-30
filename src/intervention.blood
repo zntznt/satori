@@ -188,7 +188,8 @@ fn owner_command(store: str, entry: Registration, args: Vec<str>, n: u64, json: 
         return 0
     }
     let commit = args[1] == "intervene"
-    let inspecting = args[1] == "eligibility"
+    let revising = args[1] == "revision-brief"
+    let inspecting = args[1] == "eligibility" || revising
     let kind = if inspecting { "" } else { args[4].clone() }
     let end = if commit { n - 1 } else { n }
     let text = if end == 6 { args[5].clone() } else { "" }
@@ -203,13 +204,15 @@ fn owner_command(store: str, entry: Registration, args: Vec<str>, n: u64, json: 
     let fd = std.sys.Fs.open(entry.job, .Read)?
     defer std.sys.Fs.close_quiet(move fd)
     std.sys.Fs.lock(fd, .Shared)?
-    let inspected = inspect_locked(store, entry.job, 4096) ?? .None
+    let limit: u64 = if revising { 131072 } else { 4096 }
+    let inspected = inspect_locked(store, entry.job, limit) ?? .None
     let .Some(item) = inspected else { return invalid("cannot validate registered review", json)? }
     if item.revision != entry.revision { return invalid("registered review changed", json)? }
-    if inspecting { return show_eligibility(store, entry, item.view, state, json)? }
+    if !revising && inspecting { return show_eligibility(store, entry, item.view, state, json)? }
     if has_followup(state) && checked_followup(store, entry, item.view, state)? is .None {
         return invalid("invalid scope evidence; inspect history", json)?
     }
+    if revising { return revision_brief(entry, state, item.view, json)? }
     if kind == "plan_scope_check" && !scope_fits(entry.job, item.view.review.file, text)? {
         return invalid("expected FIRST:LAST within the frozen file", json)?
     }
