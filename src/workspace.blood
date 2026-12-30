@@ -21,6 +21,7 @@ struct Situation {
     eligible: Vec<str>,
     followup: Option<Eligibility>,
     progress: Option<RevisionProgress>,
+    execution: Option<Execution>,
 }
 
 struct Inspection {
@@ -92,7 +93,7 @@ fn inspect_locked(store: str, job: str, limit: u64) -> Option<Inspection>
 fn situation_row(entry: Registration, inspected: Option<Inspection>) -> Situation {
     let row = Situation { id: entry.id.clone(), revision: entry.revision.clone(),
         health: "invalid", attention: "inspect", objective: "",
-        next: "Cannot validate the registered job. Check its location, permissions and evidence.", eligible: [], followup: .None, progress: .None }
+        next: "Cannot validate the registered job. Check its location, permissions and evidence.", eligible: [], followup: .None, progress: .None, execution: .None }
     let .Some(item) = inspected else { return row.clone() }
     if item.revision == entry.revision {
         row.health = item.view.base_state.clone()
@@ -268,5 +269,7 @@ fn project_item(store: str, e: Registration, move inspected: Option<Inspection>)
             if !progress.assignment.is_empty() { row.next = progress.next.clone() }
         }
     }
+    // Diagnostics are not authority. A failed read must not change eligibility.
+    let observed = try observe_execution(store, e, state, mut row)
     .Some(WorkspaceItem { row: move row, inspected: move inspected, state: state.clone() })
 }

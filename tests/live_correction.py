@@ -59,6 +59,9 @@ def trial(small, large, recovery):
             c.assertEqual(worker.returncode, 2, errors[:250])
             c.assertIn("unverified", json.loads(output)["error"])
             progress = c.row()["progress"]
+            execution = c.row()["execution"]
+            c.assertEqual((execution["controller"], execution["issue"]), ("stopped", "runtime_unverified"))
+            c.assertIn("Cannot verify qwen2.5-1.5b", c.session("b\n1\nq\n"))
             c.assertEqual((progress["status"], progress["attempts_used"]), ("correction_pending", 1))
             c.assertFalse((root / "correction").exists())
             before = snapshot(root)

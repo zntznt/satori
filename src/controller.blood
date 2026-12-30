@@ -160,6 +160,7 @@ fn attempt_progress(store: str, r: OwnerReceipt, p: PolicyReceipt, dir: str, key
     let .Ok(end) = parsed else { return false }
     if end.claim != key || end.finished <= 0 ||
         hash(raw.view_of()) != hash(std.bytes.of_str(std.json.encode(end))) { return false }
+    progress.finished_unix = end.finished
     if end.state == "response_ready" {
         if end.finished >= p.binding.expires_unix || !digest(end.response) ||
             fingerprint("$dir/response.json")? != end.response { return false }
@@ -175,7 +176,7 @@ fn attempt_progress(store: str, r: OwnerReceipt, p: PolicyReceipt, dir: str, key
     true
 }
 
-// Only the per-attempt directory lease survives inference. The durable
+// The controller and attempt leases survive inference. The durable
 // directory itself burns the slot even if the process dies before linking.
 fn controller_turn(store: str, t: ControllerTarget, runtime: str, second: bool, lock: std.os.Fd) -> u8
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
@@ -211,6 +212,7 @@ fn controller_turn(store: str, t: ControllerTarget, runtime: str, second: bool, 
     save_event(dir, "claim", claim)?
     let end = TurnEnd { claim: hash(std.bytes.of_str(claim)), state: "withheld", finished: now_s(), response: "" }
     if now_s() + 61 < p.binding.expires_unix {
+        let marked = try note_activity(store, p, version, b.request, if second { 2 } else { 1 }, "reserved")
         std.sys.Fs.lock(lock, .Unlock)?
         let run = try std.sys.Process.run_status(cmd)
         std.sys.Fs.lock(lock, .Exclusive)?
@@ -249,7 +251,19 @@ fn controller(store: str, id: str, runtime: str, wait: str, correction: str) -> 
     }
     let lock = std.sys.Fs.open(store, .Read)?
     defer std.sys.Fs.close_quiet(move lock)
+    // The immutable arm doubles as a per-review process lease. Never
+    // block on it under the workspace lock, including on duplicate starts.
+    std.sys.Fs.lock(lock, .Exclusive)?
+    let arm = "$store/.history/.arm-$id.json"
+    if !std.sys.Fs.exists(arm)? || !owner_dir("$store/.history")? || !plain_file(arm)? {
+        return invalid("controller requires separate arming", true)?
+    }
+    let lease = std.sys.Fs.open(arm, .Read)?
+    defer std.sys.Fs.close_quiet(move lease)
+    let acquired = try std.sys.Fs.lock(lease, .ExclusiveNonBlocking)
+    if acquired is .Err(_) { return invalid("controller already claimed or lease unavailable", true)? }
     let began = std.sys.Clock.now()
+    let waiting = false
     let checked = ""
     // A local code of 4 signals a persisted first miss, never an exit code.
     // Permit exactly one such transition even if evidence changes on disk.
@@ -299,18 +313,26 @@ fn controller(store: str, id: str, runtime: str, wait: str, correction: str) -> 
                 continue
             }
             checked = target.clone()
+            note_activity(store, t.policy, version, request.token, slot + 1, "checking_runtime")?
             std.sys.Fs.lock(lock, .Unlock)?
             if !(copy_runtime(path, t.policy.binding.policy.attempts[slot] == "qwen2.5-1.5b") ?? false) {
+                std.sys.Fs.lock(lock, .Exclusive)?
+                note_activity(store, t.policy, version, request.token, slot + 1, "runtime_unverified")?
                 return invalid("wrong or unverified local runtime; no attempt spent for this slot", true)?
             }
             continue
         }
         if advanced || !t.item.state.disposition.is_empty() || !checked.is_empty() { return invalid("not an armed request", true)? }
-        std.sys.Fs.lock(lock, .Unlock)?
         if std.sys.Clock.now() - began >= seconds * 1000000000 {
+            note_activity(store, t.policy, version, "", 0, "idle")?
             send("{\"status\":\"idle\",\"attempts_used\":0}")?
             return 0
         }
+        if !waiting {
+            note_activity(store, t.policy, version, "", 0, "waiting")?
+            waiting = true
+        }
+        std.sys.Fs.lock(lock, .Unlock)?
         std.sys.Clock.sleep(std.time.millis(1000))
     }
 }

@@ -144,8 +144,10 @@ of general model suitability or correctness. Hosted dispatch remains closed.
 - **D.3 · [Live correction and recovery](worker-dispatch.md#live-correction-and-recovery) (demonstrated):**
   two disposable reviews, four native turns. One corrected draft reached
   review; the other stopped on unchanged wording after a controller restart.
-- **E · Next:** progress and cancellation. Distinguish a waiting correction
-  from a controller that has exited because a runtime is unavailable.
+- **E.1 · [Owner-visible progress](worker-dispatch.md#inspect-controller-progress) (implemented):**
+  separate saved work, controller presence and intervention needs. Persist
+  runtime refusal without spending a slot or granting work.
+- **E.2–3 · Next:** owner cancellation, then live boundary and recovery tests.
 - **F · Not implemented:** unattended human owner trial.
 
 ## Work loop constraints

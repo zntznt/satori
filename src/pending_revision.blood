@@ -16,6 +16,7 @@ struct RevisionProgress {
     assignment: str,
     request: str,
     policy: str,
+    finished_unix: i64,
     attempts_used: u64,
     attempts_limit: u64,
     blocker: str,
@@ -158,7 +159,7 @@ fn revision_progress(store: str, e: Registration, state: OwnerState, view: Manua
         let progress = RevisionProgress {
             status: if pending { "revision_pending" } else { "blocked" },
             request: r.token.clone(), assignment: move assignment, policy: move binding,
-            attempts_used: 0, attempts_limit: limit, blocker: move reason, next: move next, runnable: false,
+            finished_unix: 0, attempts_used: 0, attempts_limit: limit, blocker: move reason, next: move next, runnable: false,
         }
         if controller_version(r.action.version) {
             let valid = controller_progress(store, r, make_revision(e, state, view), mut progress) ?? false
@@ -173,7 +174,11 @@ fn revision_progress(store: str, e: Registration, state: OwnerState, view: Manua
     .None
 }
 
-fn progress_line(row: Situation) -> str {
+fn progress_line(row: Situation) -> str needs { std.sys.Clock } {
+    "${work_line(row)}${execution_line(row)}"
+}
+
+fn work_line(row: Situation) -> str {
     let .Some(p) = row.progress else { return "" }
     if p.status == "blocked" { return "\n  Revision blocked | ${p.next}" }
     if p.status != "revision_pending" {
@@ -183,6 +188,7 @@ fn progress_line(row: Situation) -> str {
 }
 
 fn revision_blocked(row: Situation) -> bool {
+    if row.execution is .Some(x) { if x.attention == "intervention_required" { return true } }
     if row.progress is .Some(p) { if p.status == "blocked" { return true } }
     row.health != "current"
 }

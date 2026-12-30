@@ -348,6 +348,36 @@ runs a real 1.5B turn in a disposable workspace using a separate operator
 session and no hosted provider. It also checks duplicate prevention,
 evidence integrity and unchanged source.
 
+### Inspect controller progress
+
+Open the owner workspace and refresh with **R**, or use
+`work situation STORE ID --json`. This is a snapshot, not a live feed.
+Use **B** to find interrupted turns and pending work that needs an operator.
+
+- `attention` describes the original owner decision. It stays `answered`
+  even when the revision needs intervention.
+- `progress.status` describes durable work. For example, a missing second
+  runtime leaves `correction_pending`, with one of two attempts spent.
+- `execution` describes an armed local controller. Its `controller` field
+  reports waiting, active, interrupted, stopped or unknown. A nonblocking
+  lock check on the immutable arm distinguishes a live process from old
+  activity. Only one controller can wait on the same review. A lock proves
+  attachment, not model health or forward progress.
+- `execution.phase`, `model`, `attempt` and `remaining` describe the current
+  or next slot (last slot on completion). Remaining is an upper bound, not
+  permission to retry. `last_activity_unix` is the last recorded event or turn
+  completion, zero when unknown. The terminal shows its age on refresh.
+- `execution.attention: intervention_required` puts the row under **Blocked**.
+  For `runtime_unverified`, check the indicated trusted runtime and its
+  pinned files. Restart with the same grant and both paths for a correction.
+  An interrupted **reserved** slot is spent; do not clear it to retry.
+
+The private `.history/.activity-ID.json` snapshot is replaced on transitions,
+not on every poll. It records no paths, prompts, or raw errors. Old or
+invalid diagnostics cannot authorize a turn or override the checked result.
+Reading progress never launches work. There is no automatic restart.
+Offline process checks: `python3 -B tests/activity.py`.
+
 ### Return a checked draft
 
 On an unanswered, policy-bound review, use **instead of** `arm-controller`:
@@ -442,7 +472,8 @@ The recovery run deliberately supplied an unavailable second runtime.
 The controller refused it before reserving attempt two. A new controller
 with **only** the second runtime available resumed the same request.
 The first attempt's files were byte-identical afterwards. The operator saw
-the runtime error, but the owner view only said `correction_pending`.
+the runtime error, but the owner view at that revision only said
+`correction_pending`. E.1 now surfaces the refusal separately.
 A pending slot is not evidence that a controller is running.
 
 For the published review the harness also simulated the instant before the
