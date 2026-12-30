@@ -7,6 +7,42 @@ both the original input and a copy with a newline appended. This catches a
 missing, incorrect or hard-coded digest. Passing does not mean the entire
 project works or the change is approved.
 
+## Prepare a coding order
+
+Use `work assign-coding` for a single existing text file in any project.
+The example below targets this README. To change projects, set `root` to
+the absolute project directory and point `order` to your own four-field
+JSON file. No Satori sources, Git metadata or build files are required there.
+
+```sh
+# From the Satori checkout, with a built release
+root="$PWD"
+order="$PWD/examples/work/coding.json"
+private=$(mktemp -d)
+mkdir -m 700 "$private/job"
+./satori work assign-coding "$root" intro "$order" --json > "$private/task.json" &&
+./satori work prepare "$root" "$private/task.json" "$private/job" native "$(( $(date +%s) + 600 ))" --json &&
+./satori work adapter-preview "$private/job" codex --json
+```
+
+Stop at preview. This prepares a local packet and displays its fingerprints;
+it does **not** send a prompt, run a tool or authorize a change. Inspect
+`delivery/assignment.json` and `delivery/source/target.txt` inside the job.
+Review the actual contents for sensitive data before considering disclosure.
+
+- `file` is relative (up to 512 bytes). Each component uses 1–96 ASCII
+  letters, digits, underscores, hyphens or dots and cannot start with a dot.
+  Select a nonblank UTF-8 regular file up to 65,536 bytes without NULs,
+  symbolic links or hard links. Use a trusted, stable local directory.
+- `objective`, `constraints` and `acceptance` are required single-line text
+  (up to 1,536 bytes each). They describe the task, not commands or permissions.
+- Version 3 binds the relative path and exact file bytes, **not** a repository
+  revision. A changed target requires a new assignment; sibling changes
+  are out of scope. Only the assignment and target text form the task payload.
+- The adapter requests one exact substitution. Offline tests exercise the
+  return into private review. There is no automatic verifier for these
+  orders. The Candidate verifier and fixture launcher remain unavailable.
+
 ## Define a manual work order
 
 For a new objective, use a small owner-authored JSON file such as

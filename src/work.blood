@@ -271,7 +271,9 @@ fn work(args: Vec<str>, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std
     if n == 3 && (args[1] == "collect" || args[1] == "dispatch-status") {
         return dispatch_job(args[2], args, json)?
     }
-    if n == 5 && args[1] == "assign" { return assign_order(args[2], args[3], args[4], json)? }
+    if n == 5 && (args[1] == "assign" || args[1] == "assign-coding") {
+        return assign_order(args[2], args[3], args[4], args[1] == "assign-coding", json)?
+    }
     if n == 4 && args[1] == "assign" { return assign_work(args[2], args[3], json)? }
     if n == 7 && args[1] == "propose" { return propose_work(args, json)? }
     if n == 6 && args[1] == "import" { return import_work(args, json)? }

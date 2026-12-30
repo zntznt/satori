@@ -387,6 +387,77 @@ class Adapter(unittest.TestCase):
         self.prepare("native")
         self.preview = self.call("adapter-preview", self.job, "codex")
 
+    def coding_project(self, target, source, objective, acceptance):
+        self.base = self.tmp / ("outside project " + Path(target).name)
+        self.file = self.base / target
+        self.file.parent.mkdir(parents=True)
+        self.file.write_text(source)
+        self.order = self.tmp / "order.json"
+        self.spec = dict(file=target, objective=objective, constraints="Keep the public API.",
+                         acceptance=acceptance)
+        self.order.write_text(json.dumps(self.spec))
+        self.task = self.call("assign-coding", self.base, "external-task", self.order)
+        self.assertEqual(self.task["version"], "satori-assignment-v3")
+        self.assertEqual(self.task["check"], "manual-review-only-v1")
+        self.assignment.write_text(json.dumps(self.task))
+
+    def test_coding_orders(self):
+        cases = [
+            ("lib/math/mean.py", "def mean(xs):\n    return sum(xs)/len(xs)\n",
+             "Handle an empty sample.", "An empty sample returns None.",
+             "sum(xs)/len(xs)", "sum(xs)/len(xs) if xs else None"),
+            ("label.js", "export const label = n => n + ' items';\n",
+             "Use singular for one item.", "Keep plural for zero and two.",
+             "' items'", "(n === 1 ? ' item' : ' items')"),
+        ]
+        self.attested = True
+        for target, source, objective, acceptance, before, after in cases:
+            with self.subTest(target=target):
+                self.coding_project(target, source, objective, acceptance)
+                (self.base / "private.txt").write_text("not in scope")
+                self.fresh_job()
+                packet = self.job / "delivery"
+                self.assertEqual({str(f.relative_to(packet)) for f in packet.rglob("*")},
+                                 {"assignment.json", "instructions.txt", "source", "source/target.txt"})
+                self.assertNotIn("Blood", self.preview["instructions"])
+                self.answer = dict(id=self.task["id"], before=before, after=after, evidence="Not run.")
+                self.run_session(success=True)
+                self.collect_sim()
+                self.assertEqual(self.status()["collection"], "review")
+                data = (self.inbox / "proposal.json").read_bytes()
+                self.assertEqual(json.loads(data)["file"], target)
+                self.assertEqual(json.loads(data)["replacement"], source.replace(before, after))
+                error = self.call("authorize", self.base, self.assignment, sha256(data).hexdigest(),
+                                  str(self.deadline), self.inbox, code=2)
+                self.assertIn("manual review only", error["error"])
+                self.assertEqual(self.file.read_text(), source)
+
+    def test_coding_scope(self):
+        self.coding_project("lib/x.rs", "fn x() {}", "Document x", "Explain x")
+        (self.base / "linked").symlink_to(self.file.parent)
+        (self.base / "alias").symlink_to(self.file)
+        for name in ["../order.json", str(self.file), "lib//x.rs", "lib/./x.rs",
+                     ".env", "linked/x.rs", "alias", "lib/../lib/x.rs"]:
+            self.order.write_text(json.dumps(dict(self.spec, file=name)))
+            self.call("assign-coding", self.base, "bad", self.order, code=2)
+        self.order.write_text(json.dumps(dict(self.spec, check="run")))
+        self.call("assign-coding", self.base, "bad", self.order, code=2)
+        self.order.write_text(json.dumps(self.spec))
+        self.job = self.tmp / "unused"
+        self.job.mkdir(mode=0o700)
+        self.prepare("manual", code=2)
+        self.fresh_job()
+        self.call("dispatch", self.job, "fixture-v1", code=2)
+        extra = self.job / "delivery/source/extra"
+        extra.write_text("unlisted")
+        self.call("adapter-preview", self.job, "codex", code=2)
+        extra.unlink()
+        self.file.write_text("changed")
+        self.call("adapter-preview", self.job, "codex", code=2)
+        for bad in [b" ", b"a\0b", b"\xff", b"a" * 65537]:
+            self.file.write_bytes(bad)
+            self.call("assign-coding", self.base, "bad", self.order, code=2)
+
     def test_release_hold(self):
         self.assertFalse(self.preview["authorized"])
         self.assertEqual(self.preview["source_digest"], sha256(self.file.read_bytes()).hexdigest())

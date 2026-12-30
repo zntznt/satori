@@ -147,7 +147,7 @@ fn collect_simulated(d: Delivery, policy: str) -> u8 needs { std.sys.Fs, std.sys
     let .Ok(p) = decoded else { return 3 }
     let state = coding_collection(dir, policy)?
     if state == "inspect" || std.sys.Fs.exists("$dir/cancelled.json")? ||
-        !std.sys.Fs.list("$dir/drop")?.is_empty() || work_revision(d.root, "")? != d.assignment.base { return 3 }
+        !std.sys.Fs.list("$dir/drop")?.is_empty() || !assignment_current(d.root, d.assignment)? { return 3 }
     if state == "review" { return 0 }
     let proposal = hash(std.bytes.of_str(body))
     let record = review_record(dir, policy, proposal)?

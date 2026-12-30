@@ -85,7 +85,7 @@ fn coding_terms(d: Delivery, packet: str, model: str, harness: str, expires: i64
     .Some(CodingTerms {
         policy: policy.clone(), packet: packet.clone(), assignment: d.assignment.id.clone(),
         source: hash(std.bytes.of_str(task.source)), payload: hash(std.bytes.of_str(std.json.encode(task))),
-        instructions: coding_instructions(), rules: coding_rules(), schema: hash(std.bytes.of_str(edit_schema())),
+        instructions: task_instructions(d.assignment), rules: coding_rules(), schema: hash(std.bytes.of_str(edit_schema())),
         model: model.clone(), route: "codex-app-server/chatgpt/subscription-only/no-fallback",
         harness: harness.clone(), harness_digest: move binary, supervisor: verifier_id()?,
         expires: expires, turns: 1, timeout_seconds: 80, answer_bytes: 4096, resources: resources.clone(),
@@ -156,7 +156,7 @@ fn coding_approval(d: Delivery, packet: str, args: Vec<str>, json: bool) -> u8
     let stamp = now_s()
     if stamp < now || stamp >= expires || !coding_unused(d)? || std.sys.Fs.exists("$dir/cancelled.json")? ||
         fingerprint("$dir/packet.json")? != packet || packet_inventory("$dir/delivery", d.assignment)? != d.manifest ||
-        work_revision(d.root, "")? != d.assignment.base { return invalid("approval inputs changed", json)? }
+        !assignment_current(d.root, d.assignment)? { return invalid("approval inputs changed", json)? }
     let record = std.json.encode(CodingConsent { terms: move t, reviewed: reviewed.clone(), approved_at: stamp })
     save_event(dir, "coding-consent", record)?
     let key = hash(std.bytes.of_str(record))

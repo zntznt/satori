@@ -1,10 +1,10 @@
 namespace satori
 
 // Owner-authored content, not a recipe. A review-only order never supplies
-// its own execution permissions, program, paths outside src/ or check.
+// its own execution permissions, program or check.
 @derive(std.Json)
 @std.Json(deny_unknown_fields: true)
-struct ManualOrder {
+struct OwnerOrder {
     file: str,
     objective: str,
     constraints: str,
@@ -23,6 +23,11 @@ fn order_text(value: str) -> bool {
 
 fn valid_assignment(a: WorkAssignment) -> bool {
     if !identifier(a.id) || !digest(a.base) { return false }
+    if coding_order(a) {
+        return a.check == "manual-review-only-v1" && coding_file(a.file) &&
+            order_text(a.objective) && order_text(a.constraints) && order_text(a.acceptance) &&
+            std.json.encode(a).len() <= 8192
+    }
     if !manual_order(a) {
         return std.json.encode(a) == std.json.encode(assignment_for(a.id, a.base))
     }
@@ -41,20 +46,28 @@ fn order_target(root: str, a: WorkAssignment) -> bool needs { std.sys.Fs } fails
     decoded is .Ok(_)
 }
 
-fn assign_order(root: str, id: str, order: str, json: bool) -> u8
+fn assign_order(root: str, id: str, order: str, coding: bool, json: bool) -> u8
     needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     if !root.starts_with("/") || !identifier(id) || !plain_file(order)? {
         return invalid("expected absolute root, assignment ID and regular work order", json)?
     }
     let bytes = std.sys.Fs.read_regular_bounded_nofollow(order, 8192)?
-    let parsed = try std.json.decode_bytes<ManualOrder>(bytes.view_of())
+    let parsed = try std.json.decode_bytes<OwnerOrder>(bytes.view_of())
     let .Ok(o) = parsed else { return invalid("expected file, objective, constraints and acceptance only", json)? }
+    let base = if coding {
+        let .Some(source) = (coding_source(root, o.file) ?? .None) else {
+            return invalid("expected one regular UTF-8 file under the project root (max 65536 bytes)", json)?
+        }
+        file_revision(o.file, hash(std.bytes.of_str(source)))
+    } else { work_revision(root, "")? }
     let a = WorkAssignment {
-        version: "satori-assignment-v2", id: id.clone(), base: work_revision(root, "")?,
+        version: if coding { "satori-assignment-v3" } else { "satori-assignment-v2" },
+        id: id.clone(), base: move base,
         objective: o.objective.clone(), file: o.file.clone(), constraints: o.constraints.clone(),
         acceptance: o.acceptance.clone(), check: "manual-review-only-v1",
     }
-    if !order_target(root, a)? { return invalid("expected a bounded manual order for one existing src/*.blood file", json)? }
+    if !valid_assignment(a) { return invalid("invalid owner order", json)? }
+    if !coding && !order_target(root, a)? { return invalid("expected a bounded manual order for one existing src/*.blood file", json)? }
     send(std.json.encode(a))?
     0
 }
@@ -62,6 +75,10 @@ fn assign_order(root: str, id: str, order: str, json: bool) -> u8
 // Import and manual collection must compute exactly the same tree digest.
 fn proposed_revision(root: str, a: WorkAssignment, replacement: str) -> str
     needs { std.sys.Fs } fails { std.sys.IoError } {
+    if coding_order(a) {
+        if !assignment_current(root, a)? { return "" }
+        return file_revision(a.file, replacement)
+    }
     if manual_order(a) && !order_target(root, a)? { return "" }
     target_manifest(root, "", a.base, replacement, a.file)?
 }

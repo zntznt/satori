@@ -19,9 +19,14 @@ struct WorkerEdit {
 
 fn adapter_task(d: Delivery) -> Option<AdapterTask> needs { std.sys.Fs } fails { std.sys.IoError } {
     let a = d.assignment
-    if !identifier(a.id) || std.json.encode(a) != std.json.encode(assignment_for(a.id, a.base)) ||
-        work_revision(d.root, "")? != a.base { return .None }
+    if d.mode != "native" || manual_order(a) || !valid_assignment(a) ||
+        !assignment_current(d.root, a)? { return .None }
     let root = "${d.job}/delivery/source"
+    if coding_order(a) {
+        let .Some(source) = coding_source(root, "target.txt")? else { return .None }
+        if file_revision(a.file, hash(std.bytes.of_str(source))) != a.base { return .None }
+        return .Some(AdapterTask { assignment: a.clone(), source: move source })
+    }
     let bytes = std.sys.Fs.read_regular_bounded_nofollow("$root/src/satori.blood", 65536)?
     let source = bytes.to_str() ?? ""
     if source.is_empty() || work_manifest(root, "", a.base, hash(bytes.view_of()))? != a.base { return .None }

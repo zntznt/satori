@@ -68,7 +68,7 @@ turn. No production switch converts this rehearsal into a submission.
 | Decision | Where it currently lives | Disposition |
 |---|---|---|
 | Resource thresholds and setup timeout | src/resources.blood | Existing reusable profile, frozen at approval. Keep independent of provider choice. |
-| Task and verification | src/assignment.blood: assignment_for; src/adapter.blood: adapter_task | **Next blocker:** only the Candidate-line task is accepted. Separate task projection from its verifier before a useful live assignment. Do not silently enable arbitrary paths. |
+| Task and verification | src/assignment.blood: assignment_for; src/adapter.blood: adapter_task | 5D.5C.3 adds [explicit single-file orders](work.md#prepare-a-coding-order) for review only. Only the original Candidate task has a verifier. |
 | Native implementation and packaging | scripts/codex-box | Trusted Linux/amd64 adapter, not a universal worker assumption. Keep pin and mount policy out of job input. |
 | Protocol and model listing | src/supervisor.blood, src/codex_connection.blood | Provider-specific. Do not bake Codex thread or plan names into general work records. |
 | Response size and execution time | src/admission.blood, src/codex_adapter.blood, src/supervisor.blood, src/coding_process.blood | 4096 bytes and 80 seconds are coupled across terms, parser and supervisor. Future profiles may tighten them only once all enforcement points consume the same values. |

@@ -86,7 +86,7 @@ fn coding_child(dir: str, claim: str, owner: str) -> u8
     let expected = label(field(field(v, "session"), "thread"), "id")
     save_event(dir, "coding-worker", std.json.encode(claim))?
     std.sys.Fs.lock(lock, .Unlock)?
-    let thread = coding_setup(label(v, "workspace"), c.terms.model, plan)?
+    let thread = coding_setup(d.assignment, label(v, "workspace"), c.terms.model, plan)?
     if !identifier(thread) || thread != expected { return 3 }
 
     std.sys.Fs.lock(lock, .Exclusive)?

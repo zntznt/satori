@@ -157,6 +157,9 @@ fn native_dispatch(d: Delivery, packet: str, args: Vec<str>, lock: std.os.Fd, js
     if !reserved {
         if std.sys.Fs.exists("$dir/cancelled.json")? { return dispatch_state(d, "cancelled", "Launch cancelled.", json)? }
         if now_s() >= d.deadline { return dispatch_state(d, "expired", "Deadline passed. No launch.", json)? }
+        if !dispatch && coding_order(d.assignment) {
+            return dispatch_state(d, "prepared", "Use work adapter-preview JOB codex.", json)?
+        }
         if !dispatch { return dispatch_state(d, "prepared", "Use work dispatch JOB fixture-v1.", json)? }
         if work_revision(d.root, "")? != d.assignment.base { return invalid("base changed before dispatch", json)? }
         let c = LaunchClaim { packet: packet.clone(), adapter: args[3].clone(), binary: verifier_id()?,

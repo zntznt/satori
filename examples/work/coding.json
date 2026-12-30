@@ -1,0 +1,6 @@
+{
+  "file": "README.md",
+  "objective": "Clarify which overnight workflow in the introduction is a future scenario.",
+  "constraints": "Change only the heading above the overnight example. Keep it a question.",
+  "acceptance": "The heading signals that the example is a goal, not an available feature."
+}

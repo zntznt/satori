@@ -36,7 +36,7 @@ fn authorize_proposal(dir: str, args: Vec<str>, json: bool) -> u8
         return invalid("expected original source, reviewed digest, future deadline and unused proposal inbox", json)?
     }
     let .Some(a) = read_assignment(args[3])? else { return invalid("invalid assignment", json)? }
-    if manual_order(a) { return invalid("manual review only; no matching verification recipe", json)? }
+    if manual_order(a) || coding_order(a) { return invalid("manual review only; no matching verification recipe", json)? }
     let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/proposal.json", 1048576)?
     if hash(raw.view_of()) != key { return invalid("reviewed proposal digest mismatch", json)? }
     let decoded = try std.json.decode_bytes<WorkProposal>(raw.view_of())
