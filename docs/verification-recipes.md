@@ -340,3 +340,54 @@ does not poll Git. Read three separate facts:
 
 Merged reviews offer no new decisions, verification runs or revision
 requests. Inspect recorded evidence or start a new assignment instead.
+
+## Automatic verification of reviewed drafts (Codeboy)
+
+The automatic worker is opt-in. **Keep draft is not execution permission.**
+Only an explicit queue confirmation authorizes one isolated before/after
+comparison. Neither creating a job nor opening the workspace starts a worker.
+
+Use a stable trusted checkout, the installed release and trusted local account
+described above. Read the proposal and the selected tests before confirming.
+From that checkout, start a bounded watcher in one terminal:
+
+```sh
+scripts/auto-verify watch "$store" 300
+```
+
+From another terminal, or before starting the watcher:
+
+```sh
+./satori work verification-plan "$store" "$id" examples/verification/terminal.json
+scripts/auto-verify queue "$store" "$id"
+# Inspect the quoted change, exact plan, limits and expiry, then type verify ID.
+```
+
+The watcher checks only explicitly queued tickets for this checkout. It waits
+0–900 seconds for a ticket (0 = one scan), claims at most one, waits for
+Codeboy's heavy slot, runs the same terminal-linux-v3 adapter and exits.
+The wait limit governs pickup, not completion. No service is installed.
+The 15-minute grant still gates each launch. No provider, checkout writes
+or merge. Read the result in `work briefing` or `work verification-evidence`.
+
+```sh
+scripts/auto-verify status "$store" "$plan"
+scripts/auto-verify cancel "$store" "$plan"
+```
+
+Use the full plan digest printed at queue time. Cancellation requests a stop
+at the next gate; it does not kill a running side. A claimed ticket remains
+spent on interruption, expiry, changed inputs, account limits or cancellation.
+A recorded result can include failed checks (exit 1). If status says
+`claimed_check_evidence`, the worker is running or stopped without publishing
+its final marker. Check evidence and the private run directory in the ticket;
+never delete claims to force a retry. The manual route remains separate.
+
+Blood checks a current, registered contained review with a complete change,
+no deferral, rejection or integration observation, and no recorded comparison
+of this exact plan. The queue binds the owner history as well as the existing
+adapter grant (tools, plan, directory and expiry). Changes invalidate the
+queued work. The worker checks before staging, before each side and before
+publication. Local files in `STORE.verify-queue` are trusted owner records,
+not authenticated messages. Don't edit them, run the manual route concurrently
+or replace installed tools while a watcher is active.

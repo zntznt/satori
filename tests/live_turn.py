@@ -53,13 +53,13 @@ class Live(unittest.TestCase):
         self.assertEqual(self.cmd[-1], consent)
         self.fake_peer(mode)
 
-    def fake_peer(self, mode, task_id="label", after="pending"):
+    def fake_peer(self, mode, task_id="label", after="pending", before="draft"):
         setup = connection.replies("/work")
         if mode == "quota":
             setup[3]["rateLimits"]["primary"]["usedPercent"] = 97
         frames = connection.frames(connection.replies("/work") + setup[2:4])
         tags = dict(threadId="private-thread", turnId="t1")
-        edit = dict(id=task_id, before="draft", after=after, evidence="Not run")
+        edit = dict(id=task_id, before=before, after=after, evidence="Not run")
         if mode == "invalid":
             edit["before"] = "missing"
         item = dict(type="agentMessage", text=json.dumps(edit), id="m")
@@ -246,6 +246,11 @@ if {mode!r} == "unclean": sys.exit(1)
         show = ("verification-evidence", *args)
         self.assertEqual(self.call(*show), [])
         preview = self.call("verification-plan", *args, recipe)
+        auto = ("verification-eligibility", *args, recipe)
+        eligible = self.call(*auto)
+        self.assertFalse(eligible["authorized"])
+        self.assertEqual(eligible["plan"], preview["digest"])
+        self.assertEqual(eligible["history"], sha256(b"[]").hexdigest())
         run = self.tmp / "verification"
         run.mkdir(mode=0o700)
         stage = (*args, recipe, preview["digest"], run)
@@ -277,6 +282,7 @@ if {mode!r} == "unclean": sys.exit(1)
         target.write_bytes(original)
         self.assertEqual(self.call(*show), [])
         receipt = self.call(*record)
+        self.call(*auto, code=2)
         self.call(*record, code=2)
         shutil.rmtree(run)
         history = self.call(*show)

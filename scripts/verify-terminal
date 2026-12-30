@@ -6,7 +6,7 @@ export PATH=/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/$(id -u)
 cd "$(dirname "$(realpath -e "$0")")/.."
 die() { echo "verify-terminal: $*" >&2; exit 2; }
 sha() { sha256sum | cut -d' ' -f1; }
-[[ ($# == 5 && $1 == resolve) || ($# == 6 && $1 == run) ]] ||
+[[ ($# == 5 && $1 == resolve) || ($# == 6 && $1 == run) || ($# == 7 && $1 == queued) ]] ||
     die 'resolve STORE ID EMPTY_DIR EXPIRY | run STORE ID EMPTY_DIR EXPIRY GRANT_SHA'
 store=$2 id=$3 dir=$4 expiry=$5
 [[ $dir == "$HOME/.cache/"* && $dir == "$(realpath -e "$dir")" &&
@@ -49,6 +49,16 @@ if [[ $1 == resolve ]]; then
     exit
 fi
 [[ $6 == "$grant" ]] || die 'grant mismatch'
+mode=$1 owner=${7:-}
+eligible() {
+    [[ $mode == queued ]] || return 0
+    local queue="$store.verify-queue"
+    [[ -f "$queue/$pin.claimed" && ! -e "$queue/$pin.cancel" && ! -e "$queue/$pin.finished" ]] || die 'queue closed'
+    ./satori work verification-eligibility "$store" "$id" "$recipe" --json |
+        jq -e --arg p "$pin" --arg h "$owner" '.plan==$p and .history==$h' >/dev/null ||
+        die 'automatic verification no longer eligible'
+}
+eligible
 ./satori work verification-stage "$store" "$id" "$recipe" "$pin" "$dir" --json
 [[ $(sha < "$dir/plan.json") == "$pin" ]] || die 'stage mismatch'
 # Trust only local companion files, even if another project presents the same target name.
@@ -99,6 +109,7 @@ failed=0
 for side in before after; do
     [[ $(identity) == "$tools" && $(preview | jq -er .digest) == "$pin" &&
        $(date +%s) -lt $expiry ]] || die 'expired or changed before launch'
+    eligible
     echo "$side: starting isolated release build and checks"
     set +e
     scoped "$side" 2>&1 | head -c "$cap" > "$dir/$side.log"
@@ -126,5 +137,6 @@ for side in before after; do
     if (( code != 30 )); then failed=1; fi
 done
 [[ $(identity) == "$tools" ]] || die 'tools changed'
+eligible
 ./satori work verification-record "$store" "$id" "$recipe" "$pin" "$dir" "$grant" "$tools" --json
 exit "$failed"

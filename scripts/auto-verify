@@ -1,0 +1,116 @@
+#!/bin/bash
+# Trusted owner-side Linux adapter. Poll only explicitly queued comparisons.
+set -euo pipefail
+umask 077
+export PATH=/usr/bin:/bin LC_ALL=C
+cd "$(dirname "$(realpath -e "$0")")/.."
+die() { echo "auto-verify: $*" >&2; exit 2; }
+[[ $# == 3 ]] || die 'queue STORE ID | watch STORE WAIT_SECONDS | cancel STORE PLAN | status STORE PLAN'
+mode=$1 store=$2 arg=$3
+private() { [[ -d $1 && ! -L $1 && $(realpath -e "$1") == "$1" && $(stat -c %u:%a "$1") == "$UID:700" ]]; }
+private "$store" || die 'expected canonical private workspace'
+q="$store.verify-queue"
+if [[ $mode == queue || $mode == watch ]]; then
+    mkdir -m700 -- "$q" 2>/dev/null || private "$q" || die 'invalid queue'
+fi
+private "$q" || die 'no private queue'
+recipe=examples/verification/terminal.json
+adapter=scripts/verify-terminal
+check() { ./satori work verification-eligibility "$store" "$id" "$recipe" --json; }
+stamp() { sha256sum scripts/auto-verify "$adapter" satori | sha256sum | cut -d' ' -f1; }
+ticket() {
+    [[ $pin =~ ^[a-f0-9]{64}$ ]] || die 'invalid plan'
+    file="$q/$pin.json"
+    [[ -f $file && ! -L $file && $(stat -c %u:%a:%h "$file") == "$UID:600:1" &&
+       $(stat -c %s "$file") -le 16384 ]] || die 'invalid ticket'
+    jq -e --arg p "$pin" --arg root "$PWD" --arg s "$store" '
+        .plan==$p and .root==$root and .store==$s and (.id|test("^[a-zA-Z0-9_.-]+$"))
+        and (.expires|test("^[0-9]{10}$")) and (.history|test("^[0-9a-f]{64}$"))
+        and (.grant|test("^[0-9a-f]{64}$")) and (.dir|type=="string")' "$file" >/dev/null || die 'wrong checkout or malformed ticket'
+    id=$(jq -r .id "$file")
+    expiry=$(jq -r .expires "$file")
+}
+state() {
+    if [[ -e $q/$pin.finished ]]; then echo recorded
+    elif [[ -e $q/$pin.cancel ]]; then echo cancellation_requested
+    elif [[ -e $q/$pin.claimed ]]; then echo claimed_check_evidence
+    elif (( $(date +%s) >= expiry )); then echo expired
+    else echo queued; fi
+}
+case $mode in
+queue)
+    id=$arg
+    eligible=$(check)
+    pin=$(jq -er .plan <<<"$eligible")
+    [[ $pin =~ ^[0-9a-f]{64}$ && ! -e $q/$pin.json ]] || die 'plan already queued or spent'
+    history=$(jq -er .history <<<"$eligible")
+    dir=$(mktemp -d "$HOME/.cache/satori-check.XXXXXXXX")
+    expiry=$(($(date +%s)+900))
+    release=$(stamp)
+    resolved=$("$adapter" resolve "$store" "$id" "$dir" "$expiry")
+    grant=$(jq -er --arg p "$pin" 'select(.plan==$p)|.grant_digest' <<<"$resolved")
+    jq -a '.change' <<<"$eligible"
+    jq -a . <<<"$resolved"
+    echo "One automatic isolated comparison for $id. No inference, checkout edits, retries or merge."
+    printf 'Type verify %s to queue, otherwise cancel > ' "$id"
+    IFS= read -r answer && [[ $answer == "verify $id" ]] || die 'not queued'
+    [[ $(check) == "$eligible" && $(stamp) == "$release" && $(date +%s) -lt $expiry ]] || die 'preview changed or expired'
+    tmp=$(mktemp "$q/.ticket.XXXXXXXX")
+    jq -cn --arg root "$PWD" --arg store "$store" --arg id "$id" --arg plan "$pin" \
+        --arg dir "$dir" --arg grant "$grant" --arg history "$history" --arg expires "$expiry" \
+        --arg release "$release" '{$root,$store,$id,$plan,$dir,$grant,$history,$expires,$release}' > "$tmp"
+    sync -f "$tmp"
+    # Atomic no-replace publication. Watchers only see complete tickets.
+    mv -nT "$tmp" "$q/$pin.json"
+    [[ ! -e $tmp ]] || die 'already queued'
+    sync -f "$q"
+    echo "Queued $id | plan $pin | expires $expiry | wait for a watcher"
+    ;;
+cancel|status)
+    pin=$arg
+    ticket
+    if [[ $mode == cancel ]]; then
+        [[ ! -e $q/$pin.finished ]] || die 'already recorded'
+        mkdir "$q/$pin.cancel" && sync -f "$q"
+    fi
+    echo "$id | $(state) | plan $pin | expires $expiry"
+    ;;
+watch)
+    [[ $arg =~ ^(0|[1-9][0-9]{0,2})$ && $arg -le 900 ]] || die 'wait must be 0..900 seconds'
+    end=$((SECONDS+arg))
+    shopt -s nullglob
+    while :; do
+        for file in "$q"/*.json; do
+            [[ -f $file && ! -L $file && $(stat -c %s "$file") -le 16384 ]] || die 'invalid ticket'
+            jq -e --arg root "$PWD" '.root==$root' "$file" >/dev/null || continue
+            pin=${file##*/}; pin=${pin%.json}
+            ticket
+            [[ $(state) == queued ]] || continue
+            # Never retry a reservation, even after a crash or capacity timeout.
+            mkdir "$q/$pin.claimed" 2>/dev/null || continue
+            sync -f "$q"
+            echo "Claimed $id | plan $pin | waiting for Codeboy capacity"
+            [[ $(stamp) == "$(jq -r .release "$file")" ]] || die 'release changed'
+            dir=$(jq -r .dir "$file")
+            grant=$(jq -r .grant "$file")
+            history=$(jq -r .history "$file")
+            [[ $(check | jq -er '.plan+":"+.history') == "$pin:$history" ]] || die 'review changed'
+            # The runner independently re-resolves tools, consumes the exact
+            # grant and checks eligibility before each side and publication.
+            unset CODEBOY_HEAVY_SCOPE
+            rc=0
+            "$HOME/.local/bin/heavy" "$PWD/$adapter" queued "$store" "$id" "$dir" "$expiry" "$grant" "$history" </dev/null || rc=$?
+            ./satori work verification-evidence "$store" "$id" --json |
+                jq -e --arg g "$grant" --arg p "$pin" '.[]|select(.grant==$g and .plan==$p)|{before,after}' ||
+                die "no confirmed result (exit $rc); inspect $dir, do not retry"
+            mkdir "$q/$pin.finished"
+            sync -f "$q"
+            echo "Recorded $id | inspect work briefing; no approval or merge"
+            exit "$rc"
+        done
+        (( SECONDS < end )) || { echo 'No queued work.'; exit 0; }
+        sleep 1
+    done
+    ;;
+*) die 'expected queue, watch, status or cancel' ;;
+esac

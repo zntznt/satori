@@ -169,7 +169,7 @@ fn recipe_plan(d: Delivery, review: str, proposal: str, recipe: VerificationReci
 
 // No Process capability, no store writes and no grant. The registered
 // review is the only source of project/target and replacement identity.
-fn preview_verification(store: str, id: str, path: str, expected: str, dest: str, grant: str, tools: str, json: bool) -> u8
+fn preview_verification(store: str, id: str, path: str, expected: str, dest: str, grant: str, tools: str, automatic: bool, json: bool) -> u8
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     if !identifier(id) || !plain_file(path)? { return invalid("expected review ID and regular owner recipe", json)? }
     let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 16384)?
@@ -201,6 +201,24 @@ fn preview_verification(store: str, id: str, path: str, expected: str, dest: str
     }
     let body = std.json.encode(plan)
     let pin = hash(std.bytes.of_str(body))
+    if automatic {
+        // This is a read-only scheduling check, not an execution grant.
+        if item.state.deferred || item.state.disposition == "request_changes" ||
+            item.row.integration is .Some(_) || check.view.change.truncated {
+            return invalid("review deferred, rejected, tracked or too large to preview", json)?
+        }
+        let .Some(records) = review_comparisons(store, entry.revision, plan.proposal)? else {
+            return invalid("comparison history unavailable", json)?
+        }
+        if records.len() >= 32 { return invalid("comparison history full", json)? }
+        for record in records {
+            if record.plan == pin { return invalid("already compared; inspect saved evidence", json)? }
+        }
+        let history = hash(std.bytes.of_str(history_json(item.state)))
+        let change = std.json.encode(check.view.change)
+        send("{\"plan\":\"$pin\",\"history\":\"$history\",\"change\":$change,\"authorized\":false}")?
+        return 0
+    }
     if dest != "" {
         if expected != pin || !owner_dir(dest)? || !separate_paths(dest, store) ||
             !separate_paths(dest, job) || !separate_paths(dest, d.root) {

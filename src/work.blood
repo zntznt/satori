@@ -237,15 +237,19 @@ fn work(args: Vec<str>, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std
         if n != 9 || args[6] == "" || !digest(args[7]) || !digest(args[8]) {
             return invalid("work verification-record STORE ID RECIPE PLAN_SHA RUN GRANT_SHA TOOLS_SHA [--json]", json)?
         }
-        return preview_verification(args[2], args[3], args[4], args[5], args[6], args[7], args[8], json) ?? invalid("cannot record comparison", json)?
+        return preview_verification(args[2], args[3], args[4], args[5], args[6], args[7], args[8], false, json) ?? invalid("cannot record comparison", json)?
     }
     if n >= 2 && args[1] == "verification-stage" {
         if n != 7 || args[6] == "" { return invalid("work verification-stage STORE ID RECIPE PLAN_SHA EMPTY_DIR [--json]", json)? }
-        return preview_verification(args[2], args[3], args[4], args[5], args[6], "", "", json) ?? invalid("cannot stage verification inputs", json)?
+        return preview_verification(args[2], args[3], args[4], args[5], args[6], "", "", false, json) ?? invalid("cannot stage verification inputs", json)?
+    }
+    if n >= 2 && args[1] == "verification-eligibility" {
+        if n != 5 || !json { return invalid("work verification-eligibility STORE ID RECIPE --json", json)? }
+        return preview_verification(args[2], args[3], args[4], "", "", "", "", true, json) ?? invalid("verification eligibility unavailable", json)?
     }
     if n >= 2 && args[1] == "verification-plan" {
         if n != 5 { return invalid("work verification-plan STORE ID RECIPE [--json]", json)? }
-        return preview_verification(args[2], args[3], args[4], "", "", "", "", json) ?? invalid("verification inputs unavailable", json)?
+        return preview_verification(args[2], args[3], args[4], "", "", "", "", false, json) ?? invalid("verification inputs unavailable", json)?
     }
     if n >= 2 && (args[1] == "arm-controller" || args[1] == "arm-review" || args[1] == "arm-correction") {
         if !json || (n != 4 && n != 5) { return invalid("work arm-controller|arm-review|arm-correction STORE ID [TOKEN] --json", json)? }
