@@ -287,7 +287,7 @@ previously recorded request cannot be enrolled by adding a policy later.
 
 ### Run the headless controller
 
-This is an opt-in, single-review process for the **first local turn only**.
+The default arm below permits the **first local turn only** for one review.
 No daemon is installed. Use a trusted private copy of the pinned runtime
 for the policy's first model (see [local wording pilot](#local-wording-pilot)).
 The process uses the same native trust boundary and offline restrictions.
@@ -319,7 +319,7 @@ closing the controller's own terminal may stop it.
 In the owner workspace, preview **Request changes**. Confirm only if
 the preview explicitly permits one headless local turn. Arming invalidates
 a previous queue-only preview. It never upgrades existing decisions.
-Without a matching receipt (v3 for response only, v4 for evaluated return) and the matching arm and policy, the controller cannot
+Without a matching receipt (v3 for response only, v4 for evaluated return, v5 for conditional correction) and the matching arm and policy, the controller cannot
 launch. Revoking the policy also blocks the controller. A turn already
 reserved may still run; revocation before settlement withholds its output.
 There is no active process cancellation in this increment.
@@ -385,6 +385,45 @@ assignment, parent revision and proposal. Never edit these private files.
 
 Offline: `python3 -B tests/collection.py` exercises saved-turn recovery,
 concurrent publication, owner decisions and failure paths without inference.
+
+### Allow one conditional correction
+
+Choose this **instead of** the other two arms, before answering a fresh
+review. Bind the two-slot policy from `examples/work/revision-local.json`.
+Policy alone never grants a second turn. Preview and confirm the exact
+**arm token**, then run the independent controller with **both** dedicated
+trusted local runtimes (same resource guard and trust boundary as above):
+
+```sh
+./satori work arm-correction "$store" draft --json
+./satori work arm-correction "$store" draft ARM_TOKEN --json
+./satori work controller "$store" draft "$small_runtime" 30 "$large_runtime" --json
+```
+
+In the owner workspace, **Request changes** must explicitly show the two
+local models, deadline, and conditional handoff before confirmation.
+Existing v3/v4 decisions do not upgrade. No paid fallback or daemon.
+
+1. Qwen 0.5B drafts. A passing answer publishes directly; no second launch.
+2. Only a completed `filter-en-v1` miss (unchanged text, missing explanation,
+   instruction, A key or restore action) can enter `correction_pending`.
+   Satori rechecks the request, policy, first result, feedback, workspace
+   capacity, source, remaining time and 1.5B runtime. A missing or invalid
+   runtime refuses launch without spending that slot. Restore the trusted
+   runtime and resume the same controller command with wait 0. Allow more
+   than 61 seconds remaining for **each** turn.
+3. Qwen 1.5B receives the original wording task, first answer as data and
+   criterion-specific feedback. Its reservation in
+   `.history/.turn-REQUEST/correction/claim.json` binds the first evaluation.
+   The same evaluator checks the new response. Only one review can be
+   registered. No permission transfers to that review.
+4. A second miss stops under **Blocked** with advice. Invalid format,
+   process failure, interruption without a completed result, changed
+   evidence, revocation or an expired policy never trigger another model.
+   Inspect progress before resuming. Never remove a reservation.
+
+Offline: `python3 -B tests/correction.py` exercises saved responses and
+claims without invoking inference. This does not qualify either model.
 
 ### Pull a requested revision
 

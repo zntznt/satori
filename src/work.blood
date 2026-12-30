@@ -229,13 +229,15 @@ fn work_status(dir: str, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } f
 
 fn work(args: Vec<str>, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
     let n = if json { args.len() - 1 } else { args.len() }
-    if n >= 2 && (args[1] == "arm-controller" || args[1] == "arm-review") {
-        if !json || (n != 4 && n != 5) { return invalid("work arm-controller STORE ID [TOKEN] --json", json)? }
-        return arm_controller(args[2], args[3], args[1] == "arm-review", if n == 5 { args[4].clone() } else { "" })?
+    if n >= 2 && (args[1] == "arm-controller" || args[1] == "arm-review" || args[1] == "arm-correction") {
+        if !json || (n != 4 && n != 5) { return invalid("work arm-controller|arm-review|arm-correction STORE ID [TOKEN] --json", json)? }
+        let version = if args[1] == "arm-correction" { "owner-intervention-v5" }
+            else if args[1] == "arm-review" { "owner-intervention-v4" } else { "owner-intervention-v3" }
+        return arm_controller(args[2], args[3], version, if n == 5 { args[4].clone() } else { "" })?
     }
     if n >= 2 && args[1] == "controller" {
-        if !json || n != 6 { return invalid("work controller STORE ID TRUSTED_RUNTIME WAIT_SECONDS --json", json)? }
-        return controller(args[2], args[3], args[4], args[5])?
+        if !json || (n != 6 && n != 7) { return invalid("work controller STORE ID TRUSTED_RUNTIME WAIT_SECONDS [CORRECTION_RUNTIME] --json", json)? }
+        return controller(args[2], args[3], args[4], args[5], if n == 7 { args[6].clone() } else { "" })?
     }
     if n >= 2 && args[1] == "copy-status" {
         if n != 4 || !json { return invalid("work copy-status STORE ID --json", json)? }

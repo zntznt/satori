@@ -33,7 +33,7 @@ fn revision_help(reason: str) -> str {
     "Policy evidence is missing or inconsistent. Inspect the binding and history."
 }
 
-fn revision_transition(base: OwnerReceipt, intent: RevisionIntent, armed: bool, collect: bool) -> Option<OwnerReceipt> {
+fn revision_transition(base: OwnerReceipt, intent: RevisionIntent, version: str) -> Option<OwnerReceipt> {
     if base.action.kind != "request_changes" { return .None }
     let a = base.action.clone()
     a.version = "owner-intervention-v2"
@@ -47,13 +47,19 @@ fn revision_transition(base: OwnerReceipt, intent: RevisionIntent, armed: bool, 
         } else if why != "expired" && why != "revoked" && why != "unsupported" { return .None }
     } else if why != "unbound" { return .None }
     if !why.is_empty() { a.effect = "Record changes requested, without queueing work. ${revision_help(why)}" }
-    if armed || collect {
+    if controller_version(version) {
         if !why.is_empty() { return .None }
         let .Some(policy) = intent.policy else { return .None }
         a.version = "owner-intervention-v3"
         a.effect = "Queue revision and permit one headless local turn on ${policy.binding.policy.attempts[0]} before Unix ${policy.binding.expires_unix}. A waiting controller may start immediately. No retry, merge or external service."
     }
-    if collect {
+    if version == "owner-intervention-v5" {
+        let .Some(policy) = intent.policy else { return .None }
+        if policy.binding.policy.attempts.len() != 2 { return .None }
+        a.version = version.clone()
+        a.effect = correction_effect(policy)
+    }
+    if version == "owner-intervention-v4" {
         a.version = "owner-intervention-v4"
         a.effect.push(" Automatically evaluate filter-en-v1 and register a passing draft for owner review. No approval.")
     }
@@ -104,15 +110,13 @@ fn live_decision(store: str, e: Registration, state: OwnerState, view: ManualDec
     let .Some(base) = plan_owner(review_target(e), view.base_state, state, kind, text) else { return .None }
     if kind != "request_changes" { return .Some(base.clone()) }
     let .Some(intent) = revision_intent(store, e, state, view, text)? else { return .None }
-    let armed = false
-    let collect = false
+    let version = "owner-intervention-v2"
     if intent.blocker.is_empty() {
         let .Some(p) = intent.policy else { return .None }
-        armed = controller_armed(store, p, false)?
-        collect = controller_armed(store, p, true)?
-        if !armed && !collect && std.sys.Fs.exists("$store/.history/.arm-${e.id}.json")? { return .None }
+        let .Some(selected) = armed_version(store, p)? else { return .None }
+        version = selected.clone()
     }
-    revision_transition(base, intent, armed, collect)
+    revision_transition(base, intent, version)
 }
 
 fn queue_request(state: OwnerState) -> Option<OwnerReceipt> {
@@ -156,7 +160,7 @@ fn revision_progress(store: str, e: Registration, state: OwnerState, view: Manua
             request: r.token.clone(), assignment: move assignment, policy: move binding,
             attempts_used: 0, attempts_limit: limit, blocker: move reason, next: move next, runnable: false,
         }
-        if r.action.version == "owner-intervention-v3" || r.action.version == "owner-intervention-v4" {
+        if controller_version(r.action.version) {
             let valid = controller_progress(store, r, make_revision(e, state, view), mut progress) ?? false
             if !valid {
                 progress.status = "blocked"

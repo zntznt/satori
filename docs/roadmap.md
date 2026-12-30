@@ -138,8 +138,11 @@ of general model suitability or correctness. Hosted dispatch remains closed.
 - **D.1 · [Evaluated collection](worker-dispatch.md#return-a-checked-draft) (implemented):**
   one fresh review grant returns one linked draft or a blocker. Offline
   tests start at saved response; no automatic correction.
-- **D.2–3 · Next:** separately authorized correction, then a disposable
-  live controller trial including interruption and recovery.
+- **D.2 · [Bounded correction](worker-dispatch.md#allow-one-conditional-correction) (implemented):**
+  a separate grant permits one corrective turn for an evaluated miss.
+  Offline fixtures cover both saved turns and their evidence chain.
+- **D.3 · Next:** disposable live controller trial including interruption
+  and recovery. Verify real model handoff and owner-visible outcomes.
 - **E–F · Not implemented:** progress and cancellation, unattended owner trial.
 
 ## Work loop constraints

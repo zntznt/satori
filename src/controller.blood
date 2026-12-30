@@ -1,16 +1,26 @@
 namespace satori
 
-// Arming is an owner action separate from selecting limits. Only the next
-// fresh matching v3/v4 request can exercise it. No decision upgrades.
-fn controller_token(p: PolicyReceipt, collect: bool) -> str {
-    if collect { return hash(std.bytes.of_str("one-local-review-v1:${p.token}")) }
+// Each grant has a distinct preview and receipt. Never upgrade a recorded
+// decision because a template happens to list a second model.
+fn controller_version(v: str) -> bool {
+    v == "owner-intervention-v3" || v == "owner-intervention-v4" || v == "owner-intervention-v5"
+}
+
+fn controller_token(p: PolicyReceipt, version: str) -> str {
+    if version == "owner-intervention-v5" { return hash(std.bytes.of_str("bounded-local-review-v1:${p.token}")) }
+    if version == "owner-intervention-v4" { return hash(std.bytes.of_str("one-local-review-v1:${p.token}")) }
     hash(std.bytes.of_str("one-local-first-turn-v1:${p.token}"))
 }
 
-fn controller_armed(store: str, p: PolicyReceipt, collect: bool) -> bool
+fn armed_version(store: str, p: PolicyReceipt) -> Option<str>
     needs { std.sys.Fs } fails { std.sys.IoError } {
     let path = "$store/.history/.arm-${p.binding.review}.json"
-    std.sys.Fs.exists(path)? && fingerprint(path)? == hash(std.bytes.of_str(std.json.encode(controller_token(p, collect))))
+    if !std.sys.Fs.exists(path)? { return .Some("owner-intervention-v2") }
+    let key = fingerprint(path)?
+    for v in ["owner-intervention-v3", "owner-intervention-v4", "owner-intervention-v5"] {
+        if key == hash(std.bytes.of_str(std.json.encode(controller_token(p, v)))) { return .Some(v.clone()) }
+    }
+    .None
 }
 
 struct ControllerTarget {
@@ -37,7 +47,7 @@ fn controller_target(store: str, id: str) -> Option<ControllerTarget>
     .None
 }
 
-fn arm_controller(store: str, id: str, collect: bool, token: str) -> u8
+fn arm_controller(store: str, id: str, version: str, token: str) -> u8
     needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     if !identifier(id) || !owner_dir(store)? { return invalid("invalid workspace", true)? }
     let lock = std.sys.Fs.open(store, .Read)?
@@ -47,18 +57,24 @@ fn arm_controller(store: str, id: str, collect: bool, token: str) -> u8
     if !t.item.state.disposition.is_empty() { return invalid("cannot arm an answered review", true)? }
     let p = t.policy
     if now_s() + 61 >= p.binding.expires_unix { return invalid("insufficient deadline for a bounded turn", true)? }
-    let key = controller_token(p, collect)
+    if version == "owner-intervention-v5" && p.binding.policy.attempts.len() != 2 {
+        return invalid("correction requires a two-model policy", true)?
+    }
+    let key = controller_token(p, version)
     let status = "preview"
     if !token.is_empty() && token != key { return invalid("wrong controller confirmation", true)? }
-    if controller_armed(store, p, collect)? { status = "armed" }
+    let .Some(current) = armed_version(store, p)? else { return invalid("invalid controller grant", true)? }
+    if current == version { status = "armed" }
     else if std.sys.Fs.exists("$store/.history/.arm-$id.json")? { return invalid("different or invalid controller grant", true)? }
     else if !token.is_empty() {
         if now_s() >= p.binding.expires_unix { return invalid("deadline passed", true)? }
         save_event("$store/.history", ".arm-$id", std.json.encode(key))?
         status = "armed"
     }
-    let extra = if collect { " Evaluate filter-en-v1 and register a passing draft for owner review." } else { "" }
-    send("{\"status\":\"$status\",\"token\":\"$key\",\"policy\":${std.json.encode(p)},\"model\":${std.json.encode(p.binding.policy.attempts[0])},\"effect\":\"Allow one local turn only after a new confirmed request.$extra No retry, upload, code execution or merge. Revoke via revision-policy.\"}")?
+    let extra = if version == "owner-intervention-v4" { " Evaluate filter-en-v1 and register a passing draft for owner review." } else { "" }
+    let effect = if version == "owner-intervention-v5" { correction_effect(p) }
+        else { "Allow one local turn only after a new confirmed request.$extra No retry, upload, code execution or merge. Revoke via revision-policy." }
+    send("{\"status\":\"$status\",\"token\":\"$key\",\"policy\":${std.json.encode(p)},\"model\":${std.json.encode(p.binding.policy.attempts[0])},\"effect\":${std.json.encode(effect)}}")?
     0
 }
 
@@ -71,31 +87,50 @@ struct TurnEnd {
     response: str,
 }
 
-fn turn_claim(p: PolicyReceipt, request: str, collect: bool) -> str {
-    std.json.encode(hash(std.bytes.of_str("controller-v1:${controller_token(p, collect)}:$request")))
+fn turn_claim(p: PolicyReceipt, request: str, version: str) -> str {
+    std.json.encode(hash(std.bytes.of_str("controller-v1:${controller_token(p, version)}:$request")))
 }
 
 fn controller_progress(store: str, r: OwnerReceipt, brief: Option<RevisionBrief>, mut progress: RevisionProgress) -> bool
     needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let .Some(intent) = r.intent else { return false }
     let .Some(p) = intent.policy else { return false }
-    let collect = r.action.version == "owner-intervention-v4"
-    progress.attempts_limit = 1
+    let version = r.action.version
+    let .Some(armed) = armed_version(store, p)? else { return false }
+    if version != armed { return false }
+    let bounded = version == "owner-intervention-v5"
+    progress.attempts_limit = if bounded { 2 } else { 1 }
     let dir = "$store/.history/.turn-${r.token}"
     if !std.sys.Fs.exists(dir)? {
-        if !controller_armed(store, p, collect)? { return false }
         if progress.blocker.is_empty() {
             if now_s() + 61 >= p.binding.expires_unix {
                 progress.status = "blocked"
                 progress.blocker = "insufficient_time"
                 progress.next = "Insufficient time for the bounded turn. Start a fresh review with a longer deadline."
-            } else { progress.next = "Awaiting the headless controller. One local turn permitted." }
+            } else if bounded { progress.next = "Awaiting controller. One draft and one conditional correction permitted." }
+            else { progress.next = "Awaiting the headless controller. One local turn permitted." }
         }
         return true
     }
     progress.attempts_used = 1
-    if !owner_dir(dir)? || !controller_armed(store, p, collect)? { return false }
-    let key = hash(std.bytes.of_str(turn_claim(p, r.token, collect)))
+    if !owner_dir(dir)? { return false }
+    let second = std.sys.Fs.exists("$dir/correction")?
+    if second { progress.attempts_used = 2 }
+    if second && !bounded { return false }
+    let key = hash(std.bytes.of_str(turn_claim(p, r.token, version)))
+    let inactive = !progress.blocker.is_empty()
+    if !attempt_progress(store, r, p, dir, key, false, brief, mut progress)? { return false }
+    if !second || (progress.status == "blocked" && inactive) { return true }
+    if progress.status != "correction_pending" || !owner_dir("$dir/correction")? { return false }
+    let .Some(c) = correction_record(dir, r.token)? else { return false }
+    let claim = hash(std.bytes.of_str(std.json.encode(c)))
+    attempt_progress(store, r, p, "$dir/correction", claim, true, brief, mut progress)?
+}
+
+fn attempt_progress(store: str, r: OwnerReceipt, p: PolicyReceipt, dir: str, key: str, second: bool,
+    brief: Option<RevisionBrief>, mut progress: RevisionProgress) -> bool
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let collect = r.action.version != "owner-intervention-v3"
     if fingerprint("$dir/claim.json")? != key { return false }
     // Expiry or revocation prevents new work, not inspection of a completed publication.
     let published = collect && std.sys.Fs.exists("$store/rev-${r.token}.json")?
@@ -128,7 +163,7 @@ fn controller_progress(store: str, r: OwnerReceipt, brief: Option<RevisionBrief>
     if end.state == "response_ready" {
         if end.finished >= p.binding.expires_unix || !digest(end.response) ||
             fingerprint("$dir/response.json")? != end.response { return false }
-        if collect { return collection_progress(store, r, end, brief, mut progress)? }
+        if collect { return collection_progress(store, r, end, brief, second, mut progress)? }
         progress.status = "response_ready"
         progress.next = "Local response saved. Evaluation and collection pending; not approved."
         return true
@@ -142,24 +177,37 @@ fn controller_progress(store: str, r: OwnerReceipt, brief: Option<RevisionBrief>
 
 // Only the per-attempt directory lease survives inference. The durable
 // directory itself burns the slot even if the process dies before linking.
-fn controller_turn(store: str, t: ControllerTarget, runtime: str, lock: std.os.Fd) -> u8
+fn controller_turn(store: str, t: ControllerTarget, runtime: str, second: bool, lock: std.os.Fd) -> u8
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let .Some(info) = t.item.inspected else { return invalid("review unavailable", true)? }
     let .Some(b) = make_revision(t.entry, t.item.state, info.view) else { return invalid("no revision", true)? }
     let p = t.policy
     let dir = "$store/.history/.turn-${b.request}"
-    let cmd = wording_command(runtime, wording_prompt(b))
+    let .Some(request) = queue_request(t.item.state) else { return invalid("missing request", true)? }
+    let version = request.action.version
+    let collect = version != "owner-intervention-v3"
+    let claim = turn_claim(p, b.request, version)
+    let prompt = wording_prompt(b)
+    let parent = "$store/.history"
+    if second {
+        if version != "owner-intervention-v5" { return invalid("no correction grant", true)? }
+        let .Some(c) = correction_record(dir, b.request)? else { return invalid("missing correction evidence", true)? }
+        if c.model != p.binding.policy.attempts[1] { return invalid("wrong correction model", true)? }
+        claim = std.json.encode(c)
+        prompt = corrected_wording_prompt(b, c)
+        if prompt.is_empty() { return invalid("invalid correction prompt", true)? }
+        parent = dir.clone()
+        dir = "$parent/correction"
+    }
+    let cmd = wording_command(runtime, prompt)
     if std.sys.Fs.exists(dir)? || now_s() + 61 >= p.binding.expires_unix {
         return invalid("attempt spent or insufficient deadline for a bounded turn", true)?
     }
     std.sys.Fs.create_dir_mode(dir, 448)?
-    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str("$store/.history"))?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(parent))?
     let lease = std.sys.Fs.open(dir, .Read)?
     defer std.sys.Fs.close_quiet(move lease)
     std.sys.Fs.lock(lease, .Exclusive)?
-    let .Some(request) = queue_request(t.item.state) else { return invalid("missing request", true)? }
-    let collect = request.action.version == "owner-intervention-v4"
-    let claim = turn_claim(p, b.request, collect)
     save_event(dir, "claim", claim)?
     let end = TurnEnd { claim: hash(std.bytes.of_str(claim)), state: "withheld", finished: now_s(), response: "" }
     if now_s() + 61 < p.binding.expires_unix {
@@ -192,8 +240,8 @@ fn controller_turn(store: str, t: ControllerTarget, runtime: str, lock: std.os.F
 }
 
 // A single, operator-started headless process. No implicit daemon, background
-// install, model discovery, correction, provider fallback or unbounded polling.
-fn controller(store: str, id: str, runtime: str, wait: str) -> u8
+// install, model discovery, provider fallback or unbounded polling.
+fn controller(store: str, id: str, runtime: str, wait: str, correction: str) -> u8
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let seconds = std.json.decode<u64>(wait) ?? return invalid("expected wait seconds 0..300", true)?
     if seconds > 300 || wait != "$seconds" || !identifier(id) || !owner_dir(store)? || !separate_paths(runtime, store) {
@@ -203,35 +251,61 @@ fn controller(store: str, id: str, runtime: str, wait: str) -> u8
     defer std.sys.Fs.close_quiet(move lock)
     let began = std.sys.Clock.now()
     let checked = ""
+    // A local code of 4 signals a persisted first miss, never an exit code.
+    // Permit exactly one such transition even if evidence changes on disk.
+    let advanced = false
     loop {
         std.sys.Fs.lock(lock, .Exclusive)?
         let .Some(t) = controller_target(store, id)? else { return invalid("missing, stale or inactive controller target", true)? }
-        let collect = controller_armed(store, t.policy, true)?
-        if (!collect && !controller_armed(store, t.policy, false)?) || !separate_paths(runtime, t.entry.job) {
+        let .Some(version) = armed_version(store, t.policy)? else { return invalid("invalid grant", true)? }
+        if !controller_version(version) || !separate_paths(runtime, t.entry.job) {
             return invalid("controller requires separate arming and a dedicated runtime", true)?
+        }
+        let bounded = version == "owner-intervention-v5"
+        if bounded == correction.is_empty() || (bounded && (!clean_location(correction) ||
+            !separate_paths(correction, store) || !separate_paths(correction, t.entry.job) || !separate_paths(correction, runtime))) {
+            return invalid("provide a separate correction runtime only with arm-correction", true)?
         }
         if t.item.row.progress is .Some(progress) {
             let .Some(request) = queue_request(t.item.state) else { return invalid("blocked decision", true)? }
-            if collect && request.action.version == "owner-intervention-v4" && progress.status == "response_ready" {
-                return collect_turn(store, id, request.token)?
+            if request.action.version != version || progress.policy != t.policy.token {
+                return invalid("grant mismatch", true)?
             }
-            let version = if collect { "owner-intervention-v4" } else { "owner-intervention-v3" }
-            if request.action.version != version || progress.status != "revision_pending" ||
-                progress.policy != t.policy.token || progress.attempts_used != 0 {
+            // Only an evaluated first miss can advance the loop. The saved
+            // second result goes through collection, never back to dispatch.
+            if version != "owner-intervention-v3" && progress.status == "response_ready" {
+                let code = collect_turn(store, id, request.token)?
+                if code != 4 { return code }
+                if advanced { return invalid("unexpected second continuation", true)? }
+                advanced = true
+                checked = ""
+                continue
+            }
+            let second = bounded && progress.status == "correction_pending" && progress.attempts_used == 1
+            if !second && (progress.status != "revision_pending" || progress.attempts_used != 0) {
                 return invalid("request blocked or already claimed; no launch", true)?
             }
+            if advanced && !second { return invalid("correction evidence changed", true)? }
+            let path = if second { correction.clone() } else { runtime.clone() }
+            let slot: u64 = if second { 1 } else { 0 }
+            let target = "${request.token}:$slot"
             if !checked.is_empty() {
-                if checked != request.token { return invalid("request changed", true)? }
-                return controller_turn(store, t, runtime, lock)?
+                if checked != target { return invalid("request or attempt changed", true)? }
+                let code = controller_turn(store, t, path, second, lock)?
+                if code != 4 { return code }
+                if advanced { return invalid("unexpected second continuation", true)? }
+                advanced = true
+                checked = ""
+                continue
             }
-            checked = request.token.clone()
+            checked = target.clone()
             std.sys.Fs.lock(lock, .Unlock)?
-            if !(copy_runtime(runtime, t.policy.binding.policy.attempts[0] == "qwen2.5-1.5b") ?? false) {
-                return invalid("wrong or unverified local runtime; no attempt spent", true)?
+            if !(copy_runtime(path, t.policy.binding.policy.attempts[slot] == "qwen2.5-1.5b") ?? false) {
+                return invalid("wrong or unverified local runtime; no attempt spent for this slot", true)?
             }
             continue
         }
-        if !t.item.state.disposition.is_empty() || !checked.is_empty() { return invalid("not an armed request", true)? }
+        if advanced || !t.item.state.disposition.is_empty() || !checked.is_empty() { return invalid("not an armed request", true)? }
         std.sys.Fs.lock(lock, .Unlock)?
         if std.sys.Clock.now() - began >= seconds * 1000000000 {
             send("{\"status\":\"idle\",\"attempts_used\":0}")?

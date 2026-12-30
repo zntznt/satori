@@ -1,0 +1,56 @@
+namespace satori
+
+fn correction_effect(p: PolicyReceipt) -> str {
+    let b = p.binding
+    "On a new confirmed request, permit up to two local turns before Unix ${b.expires_unix}: ${b.policy.attempts[0]}, then ${b.policy.attempts[1]} only for a verified wording miss. Send the original task, first answer and feedback to the second model. Evaluate filter-en-v1 and register one passing draft for review. A waiting controller may start immediately. No approval, code execution, upload or merge."
+}
+
+// Positive allowlist: transport errors, malformed replies and unknown
+// evaluator outcomes must not be interpreted as instructions to retry.
+fn wording_feedback(reason: str) -> str {
+    if reason == "missing_instruction" { return "Add a second sentence telling the user how to restore the reviews." }
+    if reason == "missing_press_A" { return "Start the second sentence with Press A to." }
+    if reason == "missing_restore_action" { return "Say that pressing A will show all reviews." }
+    if reason == "missing_filter_reason" { return "Explain in the first sentence that the filter hides all reviews." }
+    if reason == "unchanged" { return "Rewrite the message rather than repeating the source or draft." }
+    ""
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Correction {
+    request: str,
+    first_claim: str,
+    evaluation: str,
+    model: str,
+    previous: str,
+    feedback: str,
+}
+
+// Recreate the handoff from immutable evidence for launch and every replay.
+// An assessment alone is not authorization: the caller checks the v5 grant.
+fn correction_record(root: str, request: str) -> Option<Correction>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(a) = read_assessment(root)? else { return .None }
+    let feedback = wording_feedback(a.reason)
+    if a.request != request || a.verdict != "correctable" || !a.proposal.is_empty() || feedback.is_empty() { return .None }
+    let data = std.sys.Fs.read_regular_bounded_nofollow("$root/result.json", 2048)?
+    let decoded = try std.json.decode_bytes<TurnEnd>(data.view_of())
+    let .Ok(end) = decoded else { return .None }
+    if end.state != "response_ready" || fingerprint("$root/claim.json")? != end.claim { return .None }
+    let .Some(raw) = saved_response(root, end)? else { return .None }
+    let answer = copy_answer(raw)
+    if !safe_copy(answer) { return .None }
+    .Some(Correction { request: request.clone(), first_claim: end.claim.clone(),
+        evaluation: hash(std.bytes.of_str(std.json.encode(a))), model: "qwen2.5-1.5b",
+        previous: move answer, feedback: move feedback })
+}
+
+fn corrected_wording_prompt(b: RevisionBrief, c: Correction) -> str {
+    let prompt = wording_prompt(b)
+    let cut = prompt.find("<|im_end|>\n<|im_start|>assistant") ?? return ""
+    let text = prompt[0..cut].clone()
+    text.push("\nPrevious answer (text only): ${c.previous}\nCorrection: ${c.feedback} Return only the two revised sentences.")
+    text.push(prompt[cut..prompt.len()])
+    text
+}

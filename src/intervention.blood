@@ -175,7 +175,7 @@ fn replay_owner(store: str, entry: OwnerTarget) -> Option<OwnerState>
         let .Some(base) = plan_owner(entry, a.health, state, a.kind, a.text) else { return .None }
         let expected = base.clone()
         if saved.intent is .Some(intent) {
-            let .Some(v2) = revision_transition(base, intent, a.version == "owner-intervention-v3", a.version == "owner-intervention-v4") else { return .None }
+            let .Some(v2) = revision_transition(base, intent, a.version) else { return .None }
             expected = v2.clone()
         }
         if hash(bytes.view_of()) != hash(std.bytes.of_str(receipt_json(expected))) { return .None }
@@ -310,6 +310,7 @@ fn confirmed_owner(store: str, planned: Option<Registration>, receipt: OwnerRece
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     let status = if retry { "already_recorded" } else { "recorded" }
     let message = if retry { "Already recorded. No duplicate action." }
+        else if receipt.action.version == "owner-intervention-v5" { "Recorded. One local attempt and at most one conditional correction permitted." }
         else if receipt.action.version == "owner-intervention-v3" || receipt.action.version == "owner-intervention-v4" { "Recorded. A waiting controller may now start one local turn." }
         else { "Recorded. No worker contacted." }
     let .Some(entry) = planned else {
