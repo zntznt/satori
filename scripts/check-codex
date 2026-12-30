@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Transport only. Never route task input, raw peer frames or server logs to the terminal.
+set -eu
+umask 077
+[[ $# == 2 && $1 =~ ^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,95}$ && $2 == /* && -x $2 && -f $2 && ! -L $2 ]] ||
+    { echo 'usage: scripts/check-codex MODEL /absolute/path/to/native/codex' >&2; exit 2; }
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+[[ -x $root/satori ]] || { echo 'Build Satori first.' >&2; exit 2; }
+fleet admit codex || { echo 'Fleet did not admit the connection check.' >&2; exit 75; }
+workspace=$(mktemp -d /tmp/satori-connect.XXXXXXXX)
+cleanup() {
+    for pid in "${client:-}" "${server:-}"; do
+        if [[ -n $pid ]]; then
+            kill -TERM "$pid" 2>/dev/null || :
+            wait "$pid" 2>/dev/null || :
+        fi
+    done
+    rmdir "$workspace" || { echo 'Inspect nonempty probe workspace.' >&2; exit 3; }
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+echo 'Checking Codex initialization (no turn).' >&2
+coproc PEER {
+    cd "$workspace"
+    exec env -i HOME="$HOME" PATH=/usr/bin:/bin timeout -k 2 35 "$2" app-server \
+        --forced-login-method chatgpt --listen stdio:// 2>/dev/null
+}
+server=$PEER_PID
+reader=${PEER[0]}
+writer=${PEER[1]}
+exec 3<&"$reader" 4>&"$writer"
+env -i PATH=/usr/bin:/bin timeout -k 2 30 "$root/satori" check-codex "$1" "$workspace" <&3 >&4 3<&- 4>&- &
+client=$!
+exec 3<&- 4>&- {writer}>&- {reader}<&-
+rc=0
+wait "$client" || rc=$?
+client=
+if ((rc)); then
+    echo "Connection failed or interrupted (client exit $rc)." >&2
+    exit 3
+fi
+rc=0
+wait "$server" || rc=$?
+server=
+if ((rc)); then
+    echo "Server did not close normally (exit $rc)." >&2
+    exit 3
+fi
+echo 'App-server closed normally.' >&2

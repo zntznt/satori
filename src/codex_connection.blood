@@ -1,0 +1,32 @@
+namespace satori
+
+// A visible entry is evidence of listing, not proof that inference will work.
+// This stdio path has neither a task argument nor filesystem capability.
+fn probe_catalog(requested: str, bucket: std.json.Value) -> bool
+    needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let primary = number(field(bucket, "primary"), "usedPercent")
+    let secondary = number(field(bucket, "secondary"), "usedPercent")
+    let used = if secondary > primary { secondary } else { primary }
+    std.sys.Stdio.write_err_bytes("Most used provider window: $used%. Checking visible OpenAI models.\n")?
+    send("{\"id\":5,\"method\":\"model/list\",\"params\":{\"modelProvider\":\"openai\",\"includeHidden\":false,\"limit\":100}}")?
+    let catalog = response(5)?
+    let models = field(catalog, "data")
+    if !models.is_array() || models.len() > 100 { return false }
+    for i in 0..models.len() {
+        let item = models.at(i) ?? .Null
+        if label(item, "model") == requested && flag(item, "hidden", false) { return true }
+    }
+    false
+}
+
+fn check_codex(model: str, workspace: str) -> u8
+    needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    if !identifier(model) || !workspace.starts_with("/") || workspace == "/" { return 2 }
+    let thread = session_handshake(model, workspace, coding_instructions(), coding_rules(), "", true)?
+    if !identifier(thread) {
+        std.sys.Stdio.write_err_bytes("Connection held. Check the last stage or transport. No fallback.\n")?
+        return 3
+    }
+    std.sys.Stdio.write_err_bytes("Codex connected: $model listed. No task sent. Dispatch remains disabled.\n")?
+    0
+}

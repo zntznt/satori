@@ -138,9 +138,15 @@ fn setup(p: Permit, workspace: str) -> str needs { std.sys.Stdio, std.sys.Clock 
 
 fn setup_session(requested: str, workspace: str, instructions: str, rules: str, expected_plan: str) -> str
     needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    session_handshake(requested, workspace, instructions, rules, expected_plan, false)?
+}
+
+fn session_handshake(requested: str, workspace: str, instructions: str, rules: str, expected_plan: str, probe_only: bool) -> str
+    needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     send("{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"satori_pilot\",\"version\":\"0.1.0\"},\"capabilities\":{\"experimentalApi\":true}}}")?
     if label(response(1)?, "userAgent").is_empty() { return "" }
     send("{\"method\":\"initialized\",\"params\":{}}")?
+    if probe_only { std.sys.Stdio.write_err_bytes("Initialized. Checking ephemeral workspace and requested model.\n")? }
     let model = std.json.encode(requested)
     let base = std.json.encode(instructions)
     let developer = std.json.encode(rules)
@@ -149,13 +155,22 @@ fn setup_session(requested: str, workspace: str, instructions: str, rules: str, 
     if !isolated(thread, requested, workspace) { return "" }
     let history = field(field(thread, "thread"), "turns")
     if !history.is_array() || history.len() != 0 { return "" }
+    if probe_only {
+        let session = field(thread, "thread")
+        if !identifier(label(session, "id")) || label(session, "cwd") != workspace ||
+            label(session, "modelProvider") != "openai" { return "" }
+        std.sys.Stdio.write_err_bytes("Empty read-only thread. Checking ChatGPT subscription.\n")?
+    }
     send("{\"id\":3,\"method\":\"account/read\",\"params\":{\"refreshToken\":false}}")?
     let account = field(response(3)?, "account")
     let plan = label(account, "planType")
     if !expected_plan.is_empty() && plan != expected_plan { return "" }
     if label(account, "type") != "chatgpt" || !(plan == "prolite" || plan == "pro" || plan == "plus") { return "" }
+    if probe_only { std.sys.Stdio.write_err_bytes("ChatGPT subscription. Checking usage windows and credit controls.\n")? }
     send("{\"id\":4,\"method\":\"account/rateLimits/read\",\"params\":{}}")?
-    if !included(response(4)?, plan, std.sys.Clock.wall().ns / 1000000000) { return "" }
+    let limits = response(4)?
+    if !included(limits, plan, std.sys.Clock.wall().ns / 1000000000) { return "" }
+    if probe_only && !probe_catalog(requested, field(limits, "rateLimits"))? { return "" }
     label(field(thread, "thread"), "id")
 }
 

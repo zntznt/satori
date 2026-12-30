@@ -69,8 +69,13 @@ records exact offline coding consent and evaluates admission holds.
 [Included-only private review](subscription-policy-proposal.md) is approved
 and implemented offline. Strict v1 remains the default.
 **[5D.5A: owner-attested Codex review](worker-dispatch.md#owner-attested-codex-review-5d5a)**
-is implemented offline. Next: 5D.5B, connect and verify the subscription
-harness without sending a coding assignment. Live dispatch remains blocked. [5E.1 manual work orders](work.md#define-a-manual-work-order)
+is implemented offline.
+**[5D.5B: Codex connection](worker-dispatch.md#codex-connection-check-5d5b)**
+demonstrated a real subscription handshake and clean shutdown without a
+turn. Next: 5D.5C, enforce runtime controls before sending any work.
+Live dispatch remains blocked.
+
+[5E.1 manual work orders](work.md#define-a-manual-work-order)
 now accept owner-defined single-file tasks without execution authority.
 [5E.2 owner decision view](worker-dispatch.md#read-a-manual-decision-view)
 shows the frozen work order, proposed change, worker claims, base freshness

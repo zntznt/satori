@@ -1117,6 +1117,39 @@ The offline driver uses the same completion-bound private review rules
 as v2, including unresolved accounting, quarantine and no retry. No live
 turn, source disclosure or standing account permission follows from this.
 
+### Codex connection check (5D.5B)
+
+On Linux, use a trusted native Codex executable, **not** the npm wrapper,
+with a trusted PATH and an existing ChatGPT login. No job or grant required.
+
+```sh
+scripts/check-codex gpt-6.3-astra /absolute/path/to/native/codex
+```
+
+Fleet must admit the check before the server starts. The launcher passes
+only HOME and a system PATH to the server, forces ChatGPT authentication
+and uses a fresh empty temporary directory. The Blood client sends only
+initialization, ephemeral thread setup with fixed coding rules, account
+and rate-limit reads and a visible model listing. No assignment, source
+or turn request. A successful check confirms the requested model was
+listed among the first 100 entries, not that inference will succeed.
+
+Look at the last stage on failure: check the native path and version,
+thread policy and directory, subscription login, usage and credit controls,
+or the exact visible model name. Do not substitute another model. The
+launcher reports 75 for a Fleet hold and 3 for a failed handshake or
+abnormal peer shutdown. Ctrl-C interrupts the check. Client and server
+timeouts are 30 and 35 seconds with two seconds of termination grace.
+The launcher suppresses raw server diagnostics; Satori writes no account
+or thread records. Codex itself still has access to its own configuration,
+authentication and network. The read-only, no-network policy applies to
+the model workspace, **not** an OS sandbox around the trusted app-server.
+
+On Codeboy, the 0.180.0 check listed `gpt-6.3-astra`, reported 22% in
+the most-used window and closed normally. This historical snapshot is
+not an admission record. Offline tests in `tests/connection.py` cover
+protocol shape, rejection, disconnect, cancellation and cleanup.
+
 ### Diagnosing a hold
 
 ```sh

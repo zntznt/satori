@@ -174,7 +174,11 @@ dispatch, admission, adapter and verification regressions under native locks.
 is implemented for offline rehearsal. Unlike v2, v3 relies on the owner's
 statement about extra charges. It is not provider evidence.
 
-**Live 5D.5 remains closed.** Require a verified subscription route, current
+**5D.5B:** The [connection check](worker-dispatch.md#codex-connection-check-5d5b)
+can contact a real Codex app-server. It cannot submit a turn, consume a
+coding approval, establish isolation of the server itself or clear a hold.
+
+**Live 5D.5 dispatch remains closed.** Require a verified subscription route, current
 Fleet and provider limits, cross-job holds, isolation, bounded termination
 and explicit new approval for the exact live assignment. Strict settlement
 remains the default. The alternatives are enforced included-only use (v2)
