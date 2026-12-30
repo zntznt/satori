@@ -53,7 +53,7 @@ mode=$1 owner=${7:-}
 eligible() {
     [[ $mode == queued ]] || return 0
     local queue="$store.verify-queue"
-    [[ -f "$queue/$pin.claimed" && ! -e "$queue/$pin.cancel" && ! -e "$queue/$pin.finished" ]] || die 'queue closed'
+    [[ -d "$queue/$pin.claimed" && ! -L "$queue/$pin.claimed" && ! -e "$queue/$pin.cancel" && ! -e "$queue/$pin.finished" ]] || die 'queue closed'
     ./satori work verification-eligibility "$store" "$id" "$recipe" --json |
         jq -e --arg p "$pin" --arg h "$owner" '.plan==$p and .history==$h' >/dev/null ||
         die 'automatic verification no longer eligible'

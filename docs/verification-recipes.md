@@ -391,3 +391,9 @@ queued work. The worker checks before staging, before each side and before
 publication. Local files in `STORE.verify-queue` are trusted owner records,
 not authenticated messages. Don't edit them, run the manual route concurrently
 or replace installed tools while a watcher is active.
+
+For an opt-in native rehearsal on Codeboy, run
+`python3 -B tests/auto_verify_native.py` **outside** the heavy lock.
+It uses a disposable simulated provider and two competing watchers. The
+winning watcher acquires the lock and runs two real isolated builds. The
+test expects one recorded regression, no duplicate run and no owner action.
