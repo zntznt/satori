@@ -1,0 +1,79 @@
+namespace satori
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct FrameSeal {
+    claim: str, payload: str, request: str,
+}
+
+fn sealed_guard(dir: str, key: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/guard-seal.json", 4096)?
+    let parsed = try std.json.decode_bytes<FrameSeal>(raw.view_of())
+    let .Ok(s) = parsed else { return false }
+    s.claim == key && digest(s.payload) && digest(s.request)
+}
+
+// No second setup session. Recheck the account and both windows over the
+// same pipe after the owner-side capacity gate. ID 5 belongs to turn/start.
+fn refresh_route(plan: str, cutoff: i64) -> bool
+    needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    send("{\"id\":6,\"method\":\"account/read\",\"params\":{\"refreshToken\":false}}")?
+    let account = field(response(6)?, "account")
+    if label(account, "type") != "chatgpt" || label(account, "planType") != plan { return false }
+    send("{\"id\":7,\"method\":\"account/rateLimits/read\",\"params\":{}}")?
+    let limits = response(7)?
+    included(limits, plan, now_s(), cutoff) && no_credit_balance(field(limits, "rateLimits"))
+}
+
+// No authority to send. Bind an exact candidate frame to a supervised
+// rehearsal and return it only once. Protocol I/O never holds the job lock.
+fn seal_codex(args: Vec<str>) -> Option<str>
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let dir = args[1]
+    let key = args[2]
+    if !owner_dir(dir)? || !digest(key) { return .None }
+    let lock = std.sys.Fs.open(dir, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    let claim = std.sys.Fs.read_regular_bounded_nofollow("$dir/coding-guard.json", 16384)?
+    let record = try std.json.decode_bytes<GuardClaim>(claim.view_of())
+    let .Ok(g) = record else { return .None }
+    if hash(claim.view_of()) != key || g.workspace != args[5] || guard_state(dir, g.packet)? != "checking" ||
+        std.sys.Fs.exists("$dir/guard-session.json")? { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/packet.json", 32768)?
+    let packet = try std.json.decode_bytes<Delivery>(raw.view_of())
+    let .Ok(d) = packet else { return .None }
+    if d.job != dir || hash(raw.view_of()) != g.packet { return .None }
+    let cutoff = guard_inputs(d, g, args[3], args[4])?
+    if cutoff < 1 { return .None }
+    std.sys.Fs.lock(lock, .Unlock)?
+    let .Some(session) = checked_session(args[3], "/work", coding_instructions(), coding_rules(), "", true, cutoff)? else { return .None }
+    std.sys.Fs.lock(lock, .Exclusive)?
+    if guard_state(dir, g.packet)? != "checking" { return .None }
+    save_event(dir, "guard-session", std.json.encode(key))?
+    std.sys.Fs.lock(lock, .Unlock)?
+    let began = std.sys.Clock.now()
+    while !std.sys.Fs.exists("$dir/guard-boundary.json")? {
+        if std.sys.Fs.exists("$dir/cancelled.json")? || std.sys.Fs.exists("$dir/guard-end.json")? ||
+            std.sys.Clock.now() - began > 15000000000 { return .None }
+        std.sys.Clock.sleep(std.time.millis(25))
+    }
+    if !refresh_route(session.plan, cutoff)? { return .None }
+    std.sys.Fs.lock(lock, .Exclusive)?
+    if guard_state(dir, g.packet)? != "closing" || fingerprint("$dir/coding-guard.json")? != key ||
+        fingerprint("$dir/packet.json")? != g.packet || packet_inventory("$dir/delivery", d.assignment)? != d.manifest ||
+        guard_inputs(d, g, args[3], args[4])? != cutoff || std.sys.Fs.exists("$dir/guard-seal.json")? { return .None }
+    let .Some(task) = adapter_task(d)? else { return .None }
+    let payload = hash(std.bytes.of_str(std.json.encode(task)))
+    let consent = std.sys.Fs.read_regular_bounded_nofollow("$dir/coding-consent.json", 32768)?
+    let decoded = try std.json.decode_bytes<CodingConsent>(consent.view_of())
+    let .Ok(c) = decoded else { return .None }
+    if hash(consent.view_of()) != g.consent || payload != c.terms.payload { return .None }
+    let request = coding_request(session.id, task)
+    let seal = FrameSeal { claim: key.clone(), payload: payload.clone(), request: hash(std.bytes.of_str(request)) }
+    save_event(dir, "guard-seal", std.json.encode(seal))?
+    let now = now_s()
+    if now < g.started || now >= g.started + 80 || now >= c.terms.expires ||
+        std.sys.Fs.exists("$dir/cancelled.json")? { return .None }
+    .Some(move request)
+}

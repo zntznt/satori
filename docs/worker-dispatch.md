@@ -1152,6 +1152,9 @@ protocol shape, rejection, disconnect, cancellation and cleanup.
 
 ### Runtime rehearsal and resource profiles (5D.5C)
 
+For filesystem and process isolation use the [contained rehearsal](contained-codex.md)
+with `--contained`. The older diagnostic below does not isolate the server.
+
 Use a **disposable** private native job, not a job you want to submit.
 A rehearsal spends the setup reservation and cannot be promoted to a live
 turn. The app-server receives the normal connection probe only.

@@ -9,6 +9,7 @@ struct GuardClaim {
 }
 
 fn guarded(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.exists("$dir/guard-session.json")? || std.sys.Fs.exists("$dir/guard-seal.json")? ||
     std.sys.Fs.exists("$dir/coding-guard.json")? ||
         std.sys.Fs.exists("$dir/guard-boundary.json")? || std.sys.Fs.exists("$dir/guard-end.json")?
 }
@@ -33,6 +34,18 @@ fn guard_inputs(d: Delivery, g: GuardClaim, model: str, harness: str) -> i64
     if std.json.encode(current) != std.json.encode(t) || now < g.started || now >= g.started + 80 ||
         now >= t.expires || t.expires < g.started + 80 { return 0 }
     resource_policy(t.resources).stop_at_percent
+}
+
+// Preserve older receipts byte for byte. For a sealed rehearsal the final
+// receipt also pins the exact frame seal; losing it must not look like a
+// successful pre-seal diagnostic.
+fn guard_receipt(dir: str, key: str, state: str) -> str
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists("$dir/guard-seal.json")? {
+        let seal = fingerprint("$dir/guard-seal.json")?
+        return "{\"claim\":\"$key\",\"state\":\"$state\",\"seal\":\"$seal\"}"
+    }
+    "{\"claim\":\"$key\",\"state\":\"$state\"}"
 }
 
 fn guard_step(d: Delivery, packet: str, args: Vec<str>) -> u8
@@ -76,11 +89,12 @@ fn guard_step(d: Delivery, packet: str, args: Vec<str>) -> u8
     }
     let state = args[4]
     if state == "checked" {
+        if std.sys.Fs.exists("$dir/guard-session.json")? && !sealed_guard(dir, key)? { return 3 }
         if prior != "closing" || fingerprint("$dir/guard-boundary.json")? != hash(std.bytes.of_str(std.json.encode(key))) ||
             now_s() < g.started || now_s() >= g.started + 80 ||
             std.sys.Fs.exists("$dir/cancelled.json")? { return 3 }
     } else if state != "failed" && state != "timeout" && state != "cancelled" { return 2 }
-    save_event(dir, "guard-end", "{\"claim\":\"$key\",\"state\":\"$state\"}")?
+    save_event(dir, "guard-end", guard_receipt(dir, key, state)?)?
     0
 }
 
@@ -93,10 +107,14 @@ fn guard_state(dir: str, packet: str) -> str needs { std.sys.Fs } fails { std.sy
     let key = hash(raw.view_of())
     let boundary = std.sys.Fs.exists("$dir/guard-boundary.json")?
     if boundary && fingerprint("$dir/guard-boundary.json")? != hash(std.bytes.of_str(std.json.encode(key))) { return "inspect" }
+    let session = std.sys.Fs.exists("$dir/guard-session.json")?
+    let sealed = std.sys.Fs.exists("$dir/guard-seal.json")?
+    if session && fingerprint("$dir/guard-session.json")? != hash(std.bytes.of_str(std.json.encode(key))) { return "inspect" }
+    if sealed && (!session || !boundary || !sealed_guard(dir, key)?) { return "inspect" }
     if std.sys.Fs.exists("$dir/guard-end.json")? {
         for state in ["checked", "failed", "timeout", "cancelled"] {
-            if state == "checked" && (!boundary || std.sys.Fs.exists("$dir/cancelled.json")?) { continue }
-            let expected = "{\"claim\":\"$key\",\"state\":\"$state\"}"
+            if state == "checked" && ((session && !sealed) || !boundary || std.sys.Fs.exists("$dir/cancelled.json")?) { continue }
+            let expected = guard_receipt(dir, key, state)?
             if fingerprint("$dir/guard-end.json")? == hash(std.bytes.of_str(expected)) { return state.clone() }
         }
         return "inspect"

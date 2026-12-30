@@ -14,8 +14,8 @@ fn probe_catalog(requested: str, bucket: std.json.Value) -> bool
     let secondary = number(field(bucket, "secondary"), "usedPercent")
     let used = if secondary > primary { secondary } else { primary }
     std.sys.Stdio.write_err_bytes("Most used provider window: $used%. Checking visible OpenAI models.\n")?
-    send("{\"id\":5,\"method\":\"model/list\",\"params\":{\"modelProvider\":\"openai\",\"includeHidden\":false,\"limit\":100}}")?
-    let catalog = response(5)?
+    send("{\"id\":8,\"method\":\"model/list\",\"params\":{\"modelProvider\":\"openai\",\"includeHidden\":false,\"limit\":100}}")?
+    let catalog = response(8)?
     let models = field(catalog, "data")
     if !models.is_array() || models.len() > 100 { return false }
     for i in 0..models.len() {

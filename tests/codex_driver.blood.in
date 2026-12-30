@@ -15,7 +15,13 @@ fn parent_alive(expected: str) -> bool needs { ParentGuard } {
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, ParentGuard } {
         let args = std.os.args()
-        if args.len() >= 2 && args[0] == "work" && (args[1] == "coding-plan" || args[1] == "approve-coding") {
+        if args.len() == 6 && args[0] == "seal-codex" {
+            // Only the synthetic peer test consumes the reserved frame.
+            let .Some(frame) = seal_codex(args)? else { return 3 }
+            send(frame)?
+            return 0
+        }
+        if args.len() >= 2 && args[0] == "work" && (args[1] == "coding-plan" || args[1] == "approve-coding" || args[1] == "guard-claim" || args[1] == "guard-boundary") {
             return work(args, true)?
         }
         if args.len() == 4 && args[0] == "offline-child" {

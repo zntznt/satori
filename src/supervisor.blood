@@ -143,8 +143,18 @@ fn setup_session(requested: str, workspace: str, instructions: str, rules: str, 
 
 fn session_handshake(requested: str, workspace: str, instructions: str, rules: str, expected_plan: str, probe_only: bool, cutoff: i64) -> str
     needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(session) = checked_session(requested, workspace, instructions, rules, expected_plan, probe_only, cutoff)? else { return "" }
+    session.id.clone()
+}
+
+struct CheckedSession {
+    id: str, plan: str,
+}
+
+fn checked_session(requested: str, workspace: str, instructions: str, rules: str, expected_plan: str, probe_only: bool, cutoff: i64) -> Option<CheckedSession>
+    needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     send("{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"satori_pilot\",\"version\":\"0.1.0\"},\"capabilities\":{\"experimentalApi\":true}}}")?
-    if label(response(1)?, "userAgent").is_empty() { return "" }
+    if label(response(1)?, "userAgent").is_empty() { return .None }
     send("{\"method\":\"initialized\",\"params\":{}}")?
     if probe_only { std.sys.Stdio.write_err_bytes("Initialized. Checking ephemeral workspace and requested model.\n")? }
     let model = std.json.encode(requested)
@@ -152,26 +162,26 @@ fn session_handshake(requested: str, workspace: str, instructions: str, rules: s
     let developer = std.json.encode(rules)
     send("{\"id\":2,\"method\":\"thread/start\",\"params\":{\"ephemeral\":true,\"isolatedDynamicTools\":true,\"environments\":[],\"dynamicTools\":[],\"allowProviderModelFallback\":false,\"approvalPolicy\":\"never\",\"sandbox\":\"read-only\",\"modelProvider\":\"openai\",\"model\":$model,\"baseInstructions\":$base,\"developerInstructions\":$developer}}")?
     let thread = response(2)?
-    if !isolated(thread, requested, workspace) { return "" }
+    if !isolated(thread, requested, workspace) { return .None }
     let history = field(field(thread, "thread"), "turns")
-    if !history.is_array() || history.len() != 0 { return "" }
+    if !history.is_array() || history.len() != 0 { return .None }
     if probe_only {
         let session = field(thread, "thread")
         if !identifier(label(session, "id")) || label(session, "cwd") != workspace ||
-            label(session, "modelProvider") != "openai" { return "" }
+            label(session, "modelProvider") != "openai" { return .None }
         std.sys.Stdio.write_err_bytes("Empty read-only thread. Checking ChatGPT subscription.\n")?
     }
     send("{\"id\":3,\"method\":\"account/read\",\"params\":{\"refreshToken\":false}}")?
     let account = field(response(3)?, "account")
     let plan = label(account, "planType")
-    if !expected_plan.is_empty() && plan != expected_plan { return "" }
-    if label(account, "type") != "chatgpt" || !(plan == "prolite" || plan == "pro" || plan == "plus") { return "" }
+    if !expected_plan.is_empty() && plan != expected_plan { return .None }
+    if label(account, "type") != "chatgpt" || !(plan == "prolite" || plan == "pro" || plan == "plus") { return .None }
     if probe_only { std.sys.Stdio.write_err_bytes("ChatGPT subscription. Checking usage windows and credit controls.\n")? }
     send("{\"id\":4,\"method\":\"account/rateLimits/read\",\"params\":{}}")?
     let limits = response(4)?
-    if !included(limits, plan, std.sys.Clock.wall().ns / 1000000000, cutoff) { return "" }
-    if probe_only && !probe_catalog(requested, field(limits, "rateLimits"))? { return "" }
-    label(field(thread, "thread"), "id")
+    if !included(limits, plan, std.sys.Clock.wall().ns / 1000000000, cutoff) { return .None }
+    if probe_only && !probe_catalog(requested, field(limits, "rateLimits"))? { return .None }
+    .Some(CheckedSession { id: label(field(thread, "thread"), "id"), plan: plan.clone() })
 }
 
 fn supported(p: Proposal, brief: Brief) -> bool {

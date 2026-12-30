@@ -74,9 +74,11 @@ is implemented offline.
 demonstrated a real subscription handshake and clean shutdown without a
 turn. **[5D.5C: runtime rehearsal](worker-dispatch.md#runtime-rehearsal-and-resource-profiles-5d5c)**
 adds approval-bound resource profiles, shared admission, cancellation
-and one-shot setup recovery. This is not a live submission path. Before
-dispatch, demonstrate server containment, recheck the actual sending
-session and bind a new live approval to a single durable reservation.
+and one-shot setup recovery. **[5D.5C.2: contained rehearsal](contained-codex.md)**
+demonstrated isolated server setup, same-session rechecks and a locally
+sealed request. The release sends no turn. Live submission requires
+separate approval and a durable send path; the current adapter still
+accepts only the original Candidate task.
 
 [5E.1 manual work orders](work.md#define-a-manual-work-order)
 now accept owner-defined single-file tasks without execution authority.

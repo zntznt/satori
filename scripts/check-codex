@@ -2,8 +2,14 @@
 # The optional job mode rehearses the guarded boundary. No turn transport.
 set -eu
 umask 077
+contained=no
+if [[ ${1:-} == --contained ]]; then
+    contained=yes
+    shift
+    command -v bwrap >/dev/null || { echo 'Missing Bubblewrap. No fallback.' >&2; exit 3; }
+fi
 [[ ($# == 2 || $# == 4) && $1 =~ ^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,95}$ && $2 == /* && -x $2 && -f $2 && ! -L $2 ]] ||
-    { echo 'usage: scripts/check-codex MODEL /absolute/path/to/native/codex [JOB CONSENT_SHA]' >&2; exit 2; }
+    { echo 'usage: scripts/check-codex [--contained] MODEL /absolute/path/to/native/codex [JOB CONSENT_SHA]' >&2; exit 2; }
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 cli=$root/satori
 [[ -x $cli ]] || { echo 'Build Satori first.' >&2; exit 2; }
@@ -65,6 +71,10 @@ fi
 echo 'Checking Codex initialization (no turn).' >&2
 coproc PEER {
     cd "$workspace"
+    if [[ $contained == yes ]]; then
+        exec env -i HOME="$HOME" PATH="$HOME/.local/bin:/usr/bin:/bin" /usr/bin/timeout -k 2 35 \
+            "$root/scripts/codex-box" --subscription "$2" 8<&- 9<&- 2>/dev/null
+    fi
     exec env -i HOME="$HOME" PATH=/usr/bin:/bin timeout -k 2 35 "$2" app-server \
         --forced-login-method chatgpt --listen stdio:// 8<&- 9<&- 2>/dev/null
 }
@@ -72,12 +82,25 @@ server=$PEER_PID
 reader=${PEER[0]}
 writer=${PEER[1]}
 exec 3<&"$reader" 4>&"$writer"
-env -i PATH=/usr/bin:/bin timeout -k 2 "$setup_timeout" "$cli" check-codex "$1" "$workspace" "${limits[@]}" <&3 >&4 3<&- 4>&- 8<&- 9<&- &
+command=(check-codex "$1" "$workspace" "${limits[@]}")
+if [[ $contained == yes ]]; then
+    command=(check-codex "$1" /work)
+    if [[ -n $job ]]; then command=(seal-codex "$job" "$claim" "$1" "$2" "$workspace"); fi
+fi
+env -i PATH=/usr/bin:/bin timeout -k 2 "$setup_timeout" "$cli" "${command[@]}" <&3 >&4 3<&- 4>&- 8<&- 9<&- &
 client=$!
 exec 3<&- {writer}>&- {reader}<&-
+boundary() {
+    capacity 4>&-
+    kill -0 "$server" 2>/dev/null || exit 3
+    timeout -k 1 10 "$cli" work guard-boundary "$job" "$claim" "$1" "$2" "$workspace" --json 4>&- || exit 3
+}
 if [[ -n $job ]]; then
     while kill -0 "$client" 2>/dev/null; do
         [[ ! -e $job/cancelled.json ]] || exit 3
+        if [[ $contained == yes && -e $job/guard-session.json && ! -e $job/guard-boundary.json ]]; then
+            boundary "$1" "$2"
+        fi
         sleep .1
     done
 fi
@@ -90,9 +113,12 @@ if ((rc)); then
     exit 3
 fi
 if [[ -n $job ]]; then
-    capacity 4>&-
-    kill -0 "$server" 2>/dev/null || exit 3
-    timeout -k 1 10 "$cli" work guard-boundary "$job" "$claim" "$1" "$2" "$workspace" --json 4>&- || exit 3
+    if [[ $contained == yes ]]; then
+        [[ -f $job/guard-seal.json ]] || exit 3
+        echo 'Exact request sealed locally. No turn sent.' >&2
+    else
+        boundary "$1" "$2"
+    fi
 fi
 exec 4>&-
 rc=0

@@ -27,7 +27,7 @@ def replies(cwd):
 
 
 def frames(values):
-    return "".join(json.dumps(dict(id=i, result=v))+"\n" for i, v in enumerate(values, 1))
+    return "".join(json.dumps(dict(id=8 if i == 5 else i, result=v))+"\n" for i, v in enumerate(values, 1))
 
 
 class Connection(unittest.TestCase):
