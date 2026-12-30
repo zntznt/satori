@@ -1,0 +1,106 @@
+#!/bin/bash
+# Local observation only. Never check out a branch, modify a ref or grant approval.
+set -euo pipefail
+umask 077
+export PATH=/usr/bin:/bin GIT_NO_REPLACE_OBJECTS=1 GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1
+cd "$(dirname "$(realpath -e "$0")")/.."
+die() { echo "track-terminal: $*" >&2; exit 2; }
+sha() { sha256sum | cut -d' ' -f1; }
+plain() { [[ -f $1 && ! -L $1 && $(stat -c %h "$1") == 1 && $(stat -c %s "$1") -le $2 ]]; }
+[[ $# == 4 ]] || die 'STORE ID PREPARED_DIR DESTINATION_BRANCH'
+store=$1 id=$2 dir=$3 dest=$4 target=src/terminal.blood
+[[ $store == /* && $store == "$(realpath -e "$store")" && -d $store &&
+   $id =~ ^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,95}$ && ${dir%/*} == "$HOME/.cache" &&
+   $dest =~ ^[A-Za-z0-9_-][A-Za-z0-9._/-]{0,239}$ ]] || die 'invalid tracking inputs'
+git check-ref-format "refs/heads/$dest" || die 'invalid destination'
+# A merged target normally makes the original review stale (exit 3).
+rc=0
+situation=$(./satori work situation "$store" "$id" --json) || rc=$?
+[[ $rc == 0 || $rc == 3 ]] || die 'cannot identify review'
+review=$(jq -er '.situation.revision' <<<"$situation")
+proposal=$(jq -er '.decision.review.proposal' <<<"$situation")
+[[ $review =~ ^[a-f0-9]{64}$ && $proposal =~ ^[a-f0-9]{64}$ ]] || die 'invalid review identity'
+branch="satori/$id-${review:0:12}"
+[[ $branch != "$dest" ]] || die 'destination must be independent of the candidate branch'
+parent="$store.integration"
+if [[ ! -e $parent ]]; then mkdir -m700 "$parent"; fi
+[[ -d $parent && ! -L $parent && $(stat -c '%u:%a' "$parent") == "$UID:700" ]] ||
+    die 'invalid integration directory'
+exec 7<"$parent"
+flock -n 7 || die 'refresh already active'
+observe() {
+    local file plan before after tip tree base oid decision receipt subject
+    [[ -d $dir && $(realpath -e "$dir") == "$dir" && $(stat -c '%u:%a' "$dir") == "$UID:700" &&
+       ! -L $dir/inputs && $(git rev-parse --show-toplevel) == "$PWD" ]] || return 1
+    file="$dir/inputs/plan.json"
+    plain "$file" 262144 && plain "$dir/prepared" 128 || return 1
+    [[ $(<"$dir/prepared") =~ ^[0-9a-f]{64}$ ]] || return 1
+    plan=$(sha < "$file") || return 1
+    jq -e --arg r "$review" --arg p "$proposal" --arg t "$target" \
+        '.review==$r and .proposal==$p and .target==$t' "$file" >/dev/null || return 1
+    before=$(jq -er --arg t "$target" '.inputs[]|select(.file==$t)|.before' "$file") || return 1
+    after=$(jq -er --arg t "$target" '.inputs[]|select(.file==$t)|.after' "$file") || return 1
+    ./satori work verification-evidence "$store" "$id" --json |
+        jq -e --arg plan "$plan" --arg r "$review" --arg p "$proposal" '
+        [.[] | select(.adapter=="terminal-linux-v3" and .plan==$plan and .review==$r and .proposal==$p)]
+        | length>0 and all(.[]; .after|.build=="passed" and .terminal=="passed"
+            and .manual=="passed" and .hosted=="passed")' >/dev/null || return 1
+    tip=$(git rev-parse --verify "refs/heads/$dest^{commit}") || return 11
+    decision="$dir/decision.json" receipt="$dir/committed.json"
+    if [[ ! -e $decision && ! -L $decision && ! -e $receipt && ! -L $receipt ]]; then
+        tree="$dir/tree"
+        [[ $(realpath -e "$tree") == "$tree" && $(git -C "$tree" rev-parse --show-toplevel) == "$tree" &&
+           $(git -C "$tree" rev-parse --path-format=absolute --git-common-dir) == "$(git rev-parse --path-format=absolute --git-common-dir)" &&
+           $(git -C "$tree" rev-parse --abbrev-ref HEAD) == HEAD &&
+           $(git -C "$tree" rev-parse HEAD) == "$tip" &&
+           $(git -C "$tree" status --porcelain --untracked-files=all) == " M $target" &&
+           $(git show "$tip:$target" | sha) == "$before" &&
+           ! -L $tree/$target && -f $tree/$target && $(sha < "$tree/$target") == "$after" ]] || return 12
+        if git show-ref --verify --quiet "refs/heads/$branch"; then return 13; fi
+        echo prepared
+        return
+    fi
+    plain "$decision" 4096 && plain "$receipt" 2048 || return 14
+    jq -se --arg id "$id" --arg review "$review" --arg branch "$branch" --arg target "$target" \
+        --arg plan "$plan" --arg before "$before" --arg after "$after" '
+        length==2 and .[0].action=="commit-local-v1" and .[0].id==$id and .[0].review==$review
+        and .[0].plan==$plan and .[0].target==$target and .[0].before==$before and .[0].after==$after
+        and .[0].branch==$branch and .[1].branch==$branch and .[0].permit==.[1].permit
+        and (.[0].permit|test("^[0-9a-f]{64}$"))' "$decision" "$receipt" >/dev/null || return 1
+    base=$(jq -er .base "$decision") || return 1
+    oid=$(jq -er .commit "$receipt") || return 1
+    subject=$(jq -er .subject "$decision") || return 1
+    [[ $oid =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ && $base =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ &&
+       $(git rev-list --parents -1 "$oid") == "$oid $base" &&
+       $(git log -1 --format=%B "$oid") == "$subject" &&
+       $(git diff --name-only --no-renames "$base" "$oid") == "$target" &&
+       $(git ls-tree "$oid" -- "$target") == "100644 blob "* &&
+       $(git show "$base:$target" | sha) == "$before" &&
+       $(git show "$oid:$target" | sha) == "$after" ]] || return 15
+    if git merge-base --is-ancestor "$oid" "$tip"; then
+        echo "merged $oid"
+    else
+        [[ $? == 1 && $(git rev-parse --verify "refs/heads/$branch") == "$oid" ]] || return 13
+        echo "committed $oid"
+    fi
+}
+reason=""
+result=$(observe) || {
+    case $? in
+        11) reason=destination_unavailable ;;
+        12) reason=worktree_drift ;;
+        13) reason=branch_mismatch ;;
+        14) reason=incomplete_receipts ;;
+        15) reason=commit_mismatch ;;
+        *) reason=invalid_evidence ;;
+    esac
+    result=blocked
+}
+read -r state commit <<<"$result"
+tmp=$(mktemp "$parent/.observation.XXXXXXXX")
+jq -cn --arg reason "$reason" --arg review "$review" --arg proposal "$proposal" --arg state "$state" --arg branch "$branch" \
+    --arg destination "$dest" --arg commit "$commit" --argjson observed_unix "$(date +%s)" \
+    '{$review,$proposal,$state,$reason,$branch,$destination,$commit,$observed_unix}' > "$tmp"
+mv -T "$tmp" "$parent/$review.json"
+cat "$parent/$review.json"
+[[ $state != blocked ]] || exit 3

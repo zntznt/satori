@@ -112,6 +112,9 @@ changing the active checkout or recording a decision.
 **[Local commit decision](verification-recipes.md#committing-to-a-new-local-branch)**
 requires separate confirmation of a reviewed diff and publishes only to
 a new local branch. It does not merge or push.
+**[Local integration tracking](verification-recipes.md#tracking-local-integration)**
+shows prepared, committed, merged or blocked separately from the owner
+decision and identifies which destination was checked.
 
 [5E.1 manual work orders](work.md#define-a-manual-work-order)
 now accept owner-defined single-file tasks without execution authority.

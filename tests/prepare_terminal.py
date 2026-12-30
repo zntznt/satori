@@ -25,11 +25,14 @@ class Prepare(unittest.TestCase):
         self.target = self.repo / TARGET
         self.target.write_text("old")
         shutil.copy(SCRIPT, self.repo / "scripts")
+        shutil.copy(SCRIPT.with_name("track-terminal"), self.repo / "scripts")
+        (self.home / "store").mkdir(mode=0o700)
         cli = self.repo / "satori"
         cli.write_text("""#!/bin/sh
 if [ "$2" = verification-stage ]; then
     mkdir -p "$7/after/src"
     printf new > "$7/after/src/terminal.blood"
+    cp "$HOME/plan.json" "$7/plan.json"
 else
     cat "$HOME/$2"
 fi
@@ -39,13 +42,18 @@ fi
         self.git("add", ".")
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                  "commit", "-qm", "test: fixture")
-        self.save("situation", dict(situation=dict(health="current", attention="needs_review")))
+        self.destination = self.git("branch", "--show-current").strip().decode()
+        self.save("situation", dict(situation=dict(health="current", attention="needs_review", revision="a"*64),
+                                    decision=dict(review=dict(proposal="b"*64))))
         self.save("history", [])
         item = dict(file=TARGET, before=hashlib.sha256(b"old").hexdigest(),
                     after=hashlib.sha256(b"new").hexdigest())
-        pins = dict(review="r", proposal="p", before_tree="b", after_tree="a")
-        self.save("verification-plan", dict(digest="plan", plan=dict(pins, inputs=[item])))
-        self.result = dict(pins, plan="plan", target=TARGET, adapter="terminal-linux-v3",
+        pins = dict(review="a"*64, proposal="b"*64, before_tree="b", after_tree="a")
+        plan = dict(pins, inputs=[item], target=TARGET)
+        self.save("plan.json", plan)
+        key = hashlib.sha256((self.home / "plan.json").read_bytes()).hexdigest()
+        self.save("verification-plan", dict(digest=key, plan=plan))
+        self.result = dict(pins, plan=key, target=TARGET, adapter="terminal-linux-v3",
                            after=dict.fromkeys(["build", "terminal", "manual", "hosted"], "passed"))
         self.save("verification-evidence", [self.result])
 
@@ -57,7 +65,7 @@ fi
 
     def check(self, *token, ok=False):
         result = sp.run(["scripts/prepare-terminal", "prepare" if token else "preview",
-                         "store", "id", self.out, *token], cwd=self.repo, env=self.env,
+                         self.home / "store", "id", self.out, *token], cwd=self.repo, env=self.env,
                         capture_output=True, timeout=10)
         self.assertEqual(result.returncode == 0, ok, result.stderr)
         return result.stdout
@@ -100,13 +108,52 @@ fi
 
     def integrate(self, permit=None, answer="", ok=False):
         cmd = ["scripts/prepare-terminal", "commit" if permit else "commit-preview",
-               "store", "id", self.out, self.subject]
+               self.home / "store", "id", self.out, self.subject]
         if permit:
             cmd.append(permit)
         result = sp.run(cmd, cwd=self.repo, env=self.env, text=True, input=answer,
                         capture_output=True, timeout=12)
         self.assertEqual(result.returncode == 0, ok, (result.stdout, result.stderr))
         return result.stdout
+
+    def observation(self):
+        return json.loads((self.home / "store.integration" / ("a"*64 + ".json")).read_text())
+
+    def refresh(self, code=0):
+        result = sp.run(["scripts/track-terminal", self.home / "store", "id", self.out,
+                         self.destination], cwd=self.repo, env=self.env, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, code, result.stderr)
+        return self.observation()["state"]
+
+    def test_track_local_and_merged(self):
+        self.prepared()
+        self.assertEqual(self.observation()["state"], "prepared")
+        self.integrate(self.permit, "commit id\n", ok=True)
+        status = self.observation()
+        self.assertEqual(status["state"], "committed")
+        self.assertEqual(status["destination"], self.destination)
+        self.assertEqual(status["branch"], self.preview["branch"])
+        self.git("merge", "--ff-only", status["branch"])
+        self.assertEqual(self.refresh(), "merged")
+        self.assertEqual(self.git("status", "--porcelain"), b"")
+
+    def test_track_drift(self):
+        self.prepared()
+        changed = self.tree / TARGET
+        changed.write_text("other")
+        self.assertEqual(self.refresh(3), "blocked")
+        self.assertEqual(self.observation()["reason"], "worktree_drift")
+        changed.write_text("new")
+        self.integrate(self.permit, "commit id\n", ok=True)
+        receipt = self.out / "committed.json"
+        saved = receipt.read_bytes()
+        receipt.write_text("{}")
+        self.assertEqual(self.refresh(3), "blocked")
+        receipt.write_bytes(saved)
+        self.git("branch", "-f", self.preview["branch"], self.base)
+        self.assertEqual(self.refresh(3), "blocked")
+        self.assertEqual(self.observation()["reason"], "branch_mismatch")
+        self.assertEqual(self.target.read_text(), "old")
 
     def test_commit_requires_exact_approval(self):
         self.prepared()
@@ -187,6 +234,7 @@ fi
         self.integrate(self.permit, "commit id\n")
         self.assertTrue((self.out / "decision.json").exists())
         self.assertFalse((self.out / "committed.json").exists())
+        self.assertEqual(self.observation()["reason"], "incomplete_receipts")
         hook.unlink()
         self.integrate(self.permit, "commit id\n")
         self.assertFalse(self.git("branch", "--list", self.preview["branch"]))

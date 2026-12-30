@@ -183,7 +183,7 @@ fn revision_progress(store: str, e: Registration, state: OwnerState, view: Manua
 }
 
 fn progress_line(row: Situation) -> str needs { std.sys.Clock } {
-    "${work_line(row)}${execution_line(row)}"
+    "${work_line(row)}${execution_line(row)}${integration_line(row)}"
 }
 
 fn work_line(row: Situation) -> str {
@@ -196,6 +196,7 @@ fn work_line(row: Situation) -> str {
 }
 
 fn revision_blocked(row: Situation) -> bool {
+    if row.integration is .Some(i) { if i.state == "blocked" { return true } }
     if row.execution is .Some(x) { if x.attention == "intervention_required" { return true } }
     if row.progress is .Some(p) { if p.status == "blocked" { return true } }
     row.health != "current"

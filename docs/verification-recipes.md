@@ -237,3 +237,40 @@ that Git made no change. Inspect both files, `git -C "$dir/tree" status`,
 the draft unchanged; a post-commit mismatch can leave a detached commit.
 Never delete the decision or reset/replay the attempt. These are local
 receipts, not independently signed attestations.
+
+## Tracking local integration
+
+Integration is a **last-checked observation**, separate from review
+attention, owner decisions and permission. The workspace list, detail
+screen and `work situation STORE ID --json` expose it. A review can be
+both `needs_review` and `committed`. The Blocked filter includes integration
+discrepancies. Unknown or invalid observations never authorize work.
+
+The Git adapter refreshes after preparation and after a commit attempt
+that records a decision. The destination defaults to the active named
+branch at that time. After external Git activity, or for an older
+handoff, run this from the trusted checkout with the original private
+preparation directory and the local branch receiving the change:
+
+```sh
+scripts/track-terminal "$store" effect-preview "$dir" feat/investigation-handoff
+./satori work situation "$store" effect-preview --json
+```
+
+The tracker checks the original plan, corresponding runtime evidence,
+receipts, Git objects and refs. It replaces the local observation under
+STORE.integration/REVIEW_SHA.json. It does not change refs or use the
+network. The terminal rereads this file; it does not poll Git.
+
+- **prepared**: the expected single unstaged change remains in the
+  detached worktree on the destination tip.
+- **committed**: the exact verified commit is on the expected local
+  branch but not in the named destination's history.
+- **merged**: that exact commit is an ancestor of the destination,
+  including a fast-forward. This is not a claim about remote publication
+  or whether later commits reverted the change. Squash and cherry-pick
+  are not inferred from similar content.
+- **blocked** (exit 3): inspect the reported discrepancy, for example
+  branch drift, incomplete receipts or invalid evidence. Do not replay
+  an interrupted commit. If the review cannot be identified or refresh
+  cannot write, the preceding observation may remain; check its timestamp.

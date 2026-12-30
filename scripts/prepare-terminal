@@ -22,6 +22,14 @@ if [[ $1 == preview || $1 == prepare ]]; then
 fi
 [[ $(git rev-parse --show-toplevel) == "$PWD" ]] || die 'wrong checkout'
 base=$(git rev-parse --verify HEAD)
+# Tracking is diagnostic only. A failed refresh cannot roll back Git or
+# change the result of the owner's decision.
+observe_exit() {
+    local dest
+    dest=$(git symbolic-ref --quiet --short HEAD) || { echo 'No named destination; refresh tracking manually.' >&2; return; }
+    scripts/track-terminal "$store" "$id" "$dir" "$dest" >/dev/null ||
+        echo 'Integration tracking blocked or unavailable. Inspect receipts; do not replay.' >&2
+}
 clean() {
     local status
     status=$(git status --porcelain --untracked-files=normal) || die "cannot inspect checkout"
@@ -120,6 +128,7 @@ if [[ $1 == commit-preview || $1 == commit ]]; then
     set -C
     printf '%s\n' "$decision" > "$dir/decision.json"
     sync -f "$dir/decision.json"
+    trap observe_exit EXIT
     # Ordinary Git commit, with the repository's hooks. Never publish an
     # unexpected result, and never reset or retry after a partial operation.
     work commit --only -m "$subject" -- "$target"
@@ -166,4 +175,5 @@ mv -T "$dir/replacement" "$dir/tree/$target"
    $(sha < "$dir/tree/$target") == "$after" ]] || die 'inspect detached worktree'
 clean
 printf '%s\n' "$token" > "$dir/prepared"
+observe_exit
 echo "Detached change ready: $dir/tree/$target. No commit or merge."

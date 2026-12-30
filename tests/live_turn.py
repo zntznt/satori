@@ -288,6 +288,24 @@ if {mode!r} == "unclean": sys.exit(1)
         self.assertFalse(child.exists())
         self.assertEqual(self.wire.read_bytes(), sent)
         self.assertEqual(self.call("history", *args), [])
+        tracking = self.tmp / "owner workspace.integration"
+        tracking.mkdir(mode=0o700)
+        review = preview["plan"]["review"]
+        observed = tracking / (review + ".json")
+        status = dict(review=review, proposal=preview["plan"]["proposal"], state="committed", reason="",
+                      branch="satori/label-" + review[:12], destination="feat/test",
+                      commit="c"*64, observed_unix=int(time.time()))
+        observed.write_text(json.dumps(status))
+        row = self.call("situation", *args)["situation"]
+        self.assertEqual(row["integration"], status)
+        self.assertEqual(row["attention"], "needs_review")
+        self.assertIn("Integration: committed", self.drive("1\nq\n"))
+        observed.write_text(json.dumps(dict(status, proposal="f"*64)))
+        row = self.call("situation", *args)["situation"]
+        self.assertEqual(row["integration"]["state"], "blocked")
+        self.assertEqual(row["attention"], "needs_review")
+        self.assertIn("Integration: blocked", self.drive("b\nq\n"))
+        observed.unlink()
         root = self.tmp / "owner workspace.verification" / preview["plan"]["review"]
         evidence = root / (receipt["evidence"] + ".json")
         original_record = evidence.read_bytes()
