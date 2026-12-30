@@ -112,7 +112,8 @@ fn manual_decision_text(view: ManualDecision) -> str {
     } else if view.launch == "contained_codex" {
         text.push("${view.usage}\n")
     } else { text.push("Checked: frozen packet and proposal digests. Manual delivery; launch unobserved, usage unknown.\n") }
-    text.push("No verification recipe. Not verified or authorized for execution or merge.\n")
+    if view.launch == "contained_codex" { text.push("Historical checks do not authorize execution or merge.\n") }
+    else { text.push("No verification recipe. Not verified or authorized for execution or merge.\n") }
     text.push("Next: ${view.next}\n\n")
     text.push("Change against frozen source from line ${change.line} (truncated: ${change.truncated}):\n")
     text.push(review_lines("-", change.before))

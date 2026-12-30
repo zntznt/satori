@@ -135,3 +135,28 @@ This is historical, owner-controlled evidence, not a signature. It trusts
 the local runner and storage owner; a writer can fabricate or remove
 records. It does not attest to the current checkout, authorize another
 run, change attention, send feedback, apply a draft or approve a merge.
+
+## Using findings in a revision
+
+In the workspace, open a hosted review. The detail and **E** (Evidence)
+screens show original → draft results for a single comparison. A manual
+wording pass is not a hosted pass. The latter is a static check, not a
+provider session. For multiple comparisons the detail reports the count
+instead of treating an arbitrary run as the latest.
+
+To prepare feedback without sending it:
+
+1. Return to the list, choose **J**, and enter the completed job ID.
+2. If a linked revision is available and a draft check failed, choose
+   **E** (Use failed checks). Pick the comparison by number after checking
+   its plan and results. **F** still accepts your own wording. A recorded
+   owner change request takes precedence; suggestions cannot replace it.
+3. Read the proposed feedback. Cancel if a test error or historical result
+   makes it inappropriate. A lifetime and explicit confirmation save only
+   the local job. Dispatch requires its own review and confirmation.
+
+Suggestions use fixed descriptions of the terminal adapter's checks,
+not captured output. A saved suggestion is ordinary reviewer feedback,
+not a new owner decision or a live reference to mutable evidence. The
+selected record must still match before saving. Missing or damaged
+evidence cannot supply feedback and does not prevent manual review.

@@ -87,10 +87,34 @@ fn offer_revision(store: str, parent: Delivery) -> bool
         return true
     }
     let .Some(r) = (revision_input(store, parent, "") ?? .None) else { return true }
-    let .Some(choice) = menu_input("[F] Prepare a linked revision  [B] Back")? else { return false }
-    if choice != "f" && choice != "F" { return true }
-    let context = r.clone()
+    let options: Vec<ComparisonEvidence> = []
     if r.request.is_empty() {
+        if (review_comparisons(store, r.review, r.proposal) ?? .None) is .Some(records) {
+            for record in records {
+                if !comparison_feedback(record).is_empty() { options.push(record.clone()) }
+            }
+        } else { send("Comparison evidence unavailable. Only manual feedback is available.")? }
+    }
+    let prompt = "[F] Prepare a linked revision  [B] Back"
+    if !options.is_empty() {
+        prompt = "[E] Use failed checks  [F] Write feedback  [B] Back"
+    }
+    let .Some(choice) = menu_input(prompt)? else { return false }
+    let context = r.clone()
+    let selected = ""
+    if (choice == "e" || choice == "E") && !options.is_empty() {
+        for i in 0..options.len() {
+            let record = options[i]
+            send("[${i + 1}] Historical comparison | plan ${record.plan} | recorded ${record.recorded_unix}\n${comparison_line(record)}")?
+        }
+        let .Some(number) = menu_input("Comparison number (blank cancels)")? else { return false }
+        let .Some(index) = menu_index(number, options.len()) else { send("Cancelled.")?; return true }
+        let record = options[index]
+        selected = std.json.encode(record)
+        context.feedback = comparison_feedback(record)
+        send("Reviewer suggestion only. Check against the diff; test errors can also cause failures.")?
+    } else if choice != "f" && choice != "F" { return true }
+    else if r.request.is_empty() {
         let .Some(note) = menu_input("Reviewer feedback (not an owner decision; blank cancels)")? else { return false }
         if !order_text(note) { send("Cancelled. Use one line up to 1536 bytes.")?; return true }
         context.feedback = note.clone()
@@ -106,6 +130,15 @@ fn offer_revision(store: str, parent: Delivery) -> bool
         return true
     }
     if std.json.encode(current) != std.json.encode(context) { send("Review changed. Nothing submitted.")?; return true }
+    if !selected.is_empty() {
+        let found = false
+        if (review_comparisons(store, r.review, r.proposal) ?? .None) is .Some(records) {
+            for record in records {
+                if std.json.encode(record) == selected { found = true }
+            }
+        }
+        if !found { send("Comparison changed. Nothing saved.")?; return true }
+    }
     std.sys.Fs.create_dir_mode(dir, 448)?
     save_event(dir, "assignment", std.json.encode(a))?
     std.sys.Fs.create_dir_mode("$dir/job", 448)?

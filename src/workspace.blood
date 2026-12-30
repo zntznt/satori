@@ -259,7 +259,12 @@ fn project_item(store: str, e: Registration, move inspected: Option<Inspection>)
                 if action != "plan_scope_check" { allowed.push(action.clone()) }
             }
             row.eligible = move allowed
-            return .Some(WorkspaceItem { row: move row, inspected: move inspected, state: state.clone() })
+            // The existing hosted detail and E screens render this display
+            // block. Keep the frozen inspection and action inputs unchanged.
+            let display = review.clone()
+            let panel = comparison_panel(store, e, review.view.review.proposal) ?? "\nComparison evidence unavailable."
+            display.view.usage.push(panel)
+            return .Some(WorkspaceItem { row: move row, inspected: .Some(move display), state: state.clone() })
         }
     }
     if has_followup(state) {

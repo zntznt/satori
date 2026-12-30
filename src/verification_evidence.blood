@@ -136,6 +136,63 @@ fn record_comparison(store: str, plan: VerificationPlan, pin: str, run: str, gra
     0
 }
 
+// Share the checked inventory, not the CLI or menu snapshot. Never wait for
+// input with this lock held. None means unavailable, not a passing result.
+fn review_comparisons(store: str, review: str, proposal: str) -> Option<Vec<ComparisonEvidence>>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent = "$store.verification"
+    let dir = "$parent/$review"
+    let empty: Vec<ComparisonEvidence> = []
+    if !std.sys.Fs.exists(parent)? { return .Some(move empty) }
+    if !owner_dir(parent)? { return .None }
+    if !std.sys.Fs.exists(dir)? { return .Some(move empty) }
+    if !owner_dir(dir)? { return .None }
+    let lock = std.sys.Fs.open(dir, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Shared)?
+    comparison_history(dir, review, proposal)?
+}
+
+fn comparison_line(r: ComparisonEvidence) -> str {
+    "Build: ${r.before.build} -> ${r.after.build} | Terminal: ${r.before.terminal} -> ${r.after.terminal}\nManual wording: ${r.before.manual} -> ${r.after.manual} | Hosted wording (static): ${r.before.hosted} -> ${r.after.hosted}"
+}
+
+// Use only typed checks from the terminal adapter. Never send raw logs,
+// private paths, identifiers or the owner's local history to a worker.
+fn comparison_feedback(r: ComparisonEvidence) -> str {
+    let a = r.after
+    if a.build == "failed" {
+        return "The candidate did not build in the local comparison. Check the proposed edit for build errors. Tests were skipped."
+    }
+    let text = ""
+    if a.terminal == "failed" { text.push("Check the terminal regression failure; preserve existing keys, actions and confirmation gates. ") }
+    if a.manual == "failed" { text.push("Explain that keeping records a preference, not approval, and a separately armed revision may start on a manual change request. ") }
+    if a.hosted == "failed" {
+        text.push("The hosted wording check (static) did not pass. For contained_codex, explain that requesting changes records local feedback only, with no worker contact. Do not promise a scope comparison for hosted reviews. ")
+    }
+    if text.is_empty() { return "" }
+    if a.manual == "passed" { text.push("Preserve the passing manual explanation. ") }
+    text.push("Keep the original acceptance criteria and constraints.")
+    text
+}
+
+fn comparison_panel(store: str, entry: Registration, proposal: str) -> str
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(records) = review_comparisons(store, entry.revision, proposal)? else {
+        return "\nComparison evidence unavailable. Inspect the saved records."
+    }
+    if records.is_empty() { return "" }
+    if records.len() > 1 {
+        return "\n${records.len()} historical comparisons. Use work verification-evidence STORE ${entry.id} to compare runs; no single result selected."
+    }
+    let r = records[0]
+    let panel = "\nHistorical local checks | original -> draft | plan ${r.plan[0..12]} (not approval)\n${comparison_line(r)}"
+    if !comparison_feedback(r).is_empty() {
+        panel.push("\nReview failed checks under J > ${entry.id} before preparing another revision.")
+    }
+    panel
+}
+
 fn show_comparisons(store: str, id: str, json: bool) -> u8
     needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let .Some(page) = menu_snapshot(store, id)? else { return invalid("invalid workspace", json)? }
@@ -143,16 +200,7 @@ fn show_comparisons(store: str, id: str, json: bool) -> u8
     let .Some(item) = page.selected else { return invalid("missing review", json)? }
     let .Some(info) = item.inspected else { return invalid("missing proposal", json)? }
     if info.revision != entry.revision { return invalid("review changed", json)? }
-    let dir = "$store.verification/${entry.revision}"
-    if !std.sys.Fs.exists(dir)? {
-        if json { send("[]")? } else { send("No recorded comparisons.")? }
-        return 0
-    }
-    if !owner_dir("$store.verification")? || !owner_dir(dir)? { return invalid("invalid evidence directory", json)? }
-    let lock = std.sys.Fs.open(dir, .Read)?
-    defer std.sys.Fs.close_quiet(move lock)
-    std.sys.Fs.lock(lock, .Shared)?
-    let .Some(records) = comparison_history(dir, entry.revision, info.view.review.proposal)? else {
+    let .Some(records) = review_comparisons(store, entry.revision, info.view.review.proposal)? else {
         return invalid("damaged comparison history", json)?
     }
     if json { send(std.json.encode(records))? }
