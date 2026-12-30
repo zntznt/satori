@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
-# The optional job mode rehearses the guarded boundary. No turn transport.
+# Rehearsal unless explicitly invoked with a separate v4 live grant.
 set -eu
 umask 077
 contained=no
-if [[ ${1:-} == --contained ]]; then
+mode=guard
+server_limit=35
+if [[ ${1:-} == --submit-contained ]]; then
+    [[ $# == 5 ]] || exit 2
+    mode=live
+fi
+if [[ ${1:-} == --contained || $mode == live ]]; then
     contained=yes
     shift
     command -v bwrap >/dev/null || { echo 'Missing Bubblewrap. No fallback.' >&2; exit 3; }
@@ -46,7 +52,11 @@ cleanup() {
         if [[ -e $job/cancelled.json ]]; then state=cancelled; fi
         timeout -k 1 5 "$cli" work guard-end "$job" "$claim" "$state" --json || exit 3
         if [[ $dir/pending -ef $job/coding-guard.json ]]; then unlink "$dir/pending"; fi
-        echo "Rehearsal: $state. No submission or retry." >&2
+        if [[ $mode == live ]]; then
+            echo "Live job: $state. Check dispatch-status. Never retry." >&2
+        else
+            echo "Rehearsal: $state. No submission or retry." >&2
+        fi
         [[ $state != cancelled ]] || exit 3
     fi
 }
@@ -55,24 +65,34 @@ trap cleanup EXIT
 trap 'state=cancelled; exit 130' INT
 trap 'state=cancelled; exit 143' TERM HUP
 if [[ -n $job ]]; then
-    profile=$(timeout -k 1 10 "$cli" work guard-preview "$job" "$4" "$1" "$2" "$workspace" --json) ||
+    profile=$(timeout -k 1 10 "$cli" work "$mode-preview" "$job" "$4" "$1" "$2" "$workspace" --json) ||
         { echo "Guard refused: $profile" >&2; exit 3; }
     cutoff=$(jq -er '.stop_at_percent' <<<"$profile")
     setup_timeout=$(jq -er '.setup_timeout_seconds' <<<"$profile")
     limits=("$cutoff")
     capacity
-    record=$(timeout -k 1 10 "$cli" work guard-claim "$job" "$4" "$1" "$2" "$workspace" --json) ||
+    record=$(timeout -k 1 10 "$cli" work "$mode-claim" "$job" "$4" "$1" "$2" "$workspace" --json) ||
         { echo "Guard refused: $record" >&2; exit 3; }
     claim=$(jq -er '.claim' <<<"$record")
     [[ $(jq -er '.stop_at_percent' <<<"$record") == "$cutoff" ]] || exit 3
     ln "$job/coding-guard.json" "$dir/pending"
-    echo "Reserved rehearsal. Satori stops at $cutoff% used; Fleet may stop earlier." >&2
+    if [[ $mode == live ]]; then
+        started=$(jq -er '.started' "$job/coding-guard.json")
+        budget=$(jq -er '.terms.timeout_seconds' "$job/coding-consent.json")
+        server_limit=$((started + budget - $(date +%s) - 2))
+        ((server_limit > setup_timeout && server_limit <= budget)) || exit 3
+    fi
+    echo "Reserved $mode. Satori stops at $cutoff% used; Fleet may stop earlier." >&2
 fi
-echo 'Checking Codex initialization (no turn).' >&2
+if [[ $mode == live ]]; then
+    echo 'Checking subscription and capacity before one live submission.' >&2
+else
+    echo 'Checking Codex initialization (no turn).' >&2
+fi
 coproc PEER {
     cd "$workspace"
     if [[ $contained == yes ]]; then
-        exec env -i HOME="$HOME" PATH="$HOME/.local/bin:/usr/bin:/bin" /usr/bin/timeout -k 2 35 \
+        exec env -i HOME="$HOME" PATH="$HOME/.local/bin:/usr/bin:/bin" /usr/bin/timeout -k 2 "$server_limit" \
             "$root/scripts/codex-box" --subscription "$2" 8<&- 9<&- 2>/dev/null
     fi
     exec env -i HOME="$HOME" PATH=/usr/bin:/bin timeout -k 2 35 "$2" app-server \
@@ -87,7 +107,14 @@ if [[ $contained == yes ]]; then
     command=(check-codex "$1" /work)
     if [[ -n $job ]]; then command=(seal-codex "$job" "$claim" "$1" "$2" "$workspace"); fi
 fi
-env -i PATH=/usr/bin:/bin timeout -k 2 "$setup_timeout" "$cli" "${command[@]}" <&3 >&4 3<&- 4>&- 8<&- 9<&- &
+client_limit=$setup_timeout
+if [[ $mode == live ]]; then
+    command=(submit-codex "$job" "$claim" "$1" "$2" "$workspace")
+    client_limit=$((server_limit - 2))
+    cutoff_time=$((SECONDS + setup_timeout))
+    announced=no
+fi
+env -i PATH=/usr/bin:/bin timeout -k 2 "$client_limit" "$cli" "${command[@]}" <&3 >&4 3<&- 4>&- 8<&- 9<&- &
 client=$!
 exec 3<&- {writer}>&- {reader}<&-
 boundary() {
@@ -98,6 +125,15 @@ boundary() {
 if [[ -n $job ]]; then
     while kill -0 "$client" 2>/dev/null; do
         [[ ! -e $job/cancelled.json ]] || exit 3
+        if [[ $mode == live && $announced == no ]]; then
+            if [[ -f $job/live-turn.json ]]; then
+                echo 'Turn reserved. Waiting for Codex; delivery not yet confirmed.' >&2
+                announced=yes
+            elif ((SECONDS >= cutoff_time)); then
+                state=timeout
+                exit 3
+            fi
+        fi
         if [[ $contained == yes && -e $job/guard-session.json && ! -e $job/guard-boundary.json ]]; then
             boundary "$1" "$2"
         fi
@@ -115,7 +151,12 @@ fi
 if [[ -n $job ]]; then
     if [[ $contained == yes ]]; then
         [[ -f $job/guard-seal.json ]] || exit 3
-        echo 'Exact request sealed locally. No turn sent.' >&2
+        if [[ $mode == live ]]; then
+            [[ -f $job/live-ready.json ]] || exit 3
+            echo 'Draft returned. Waiting for clean shutdown.' >&2
+        else
+            echo 'Exact request sealed locally. No turn sent.' >&2
+        fi
     else
         boundary "$1" "$2"
     fi
@@ -128,5 +169,5 @@ if ((rc)); then
     echo "Server did not close normally (exit $rc)." >&2
     exit 3
 fi
-state=checked
+if [[ $mode == live ]]; then state=review; else state=checked; fi
 echo 'App-server closed normally.' >&2

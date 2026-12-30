@@ -76,11 +76,14 @@ turn. **[5D.5C: runtime rehearsal](worker-dispatch.md#runtime-rehearsal-and-reso
 adds approval-bound resource profiles, shared admission, cancellation
 and one-shot setup recovery. **[5D.5C.2: contained rehearsal](contained-codex.md)**
 demonstrated isolated server setup, same-session rechecks and a locally
-sealed request. The release sends no turn. Live submission requires
+sealed request. The rehearsal sends no turn. Live submission requires
 separate approval and a durable send path.
 **[5D.5C.3: coding orders](work.md#prepare-a-coding-order)** adds owner-defined
 single-file tasks outside Satori. Offline returns reach private review,
 not the Candidate verifier.
+**[5D.5C.4: supervised submission](live-codex.md)** adds a separately
+approved contained one-turn route to private review. Offline protocol
+tests are not evidence of live delivery or billing settlement.
 
 [5E.1 manual work orders](work.md#define-a-manual-work-order)
 now accept owner-defined single-file tasks without execution authority.

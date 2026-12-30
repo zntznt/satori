@@ -252,9 +252,9 @@ fn work(args: Vec<str>, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std
         args[1] == "revision-policy" || args[1] == "revision-brief" || args[1] == "eligibility" || args[1] == "references" || args[1] == "preference") {
         return workspace(args, n, json)?
     }
-    if json && ((n == 7 && (args[1] == "guard-preview" || args[1] == "guard-claim" || args[1] == "guard-boundary")) ||
+    if json && ((n == 7 && (args[1] == "live-preview" || args[1] == "live-claim" || args[1] == "guard-preview" || args[1] == "guard-claim" || args[1] == "guard-boundary")) ||
         (n == 5 && args[1] == "guard-end")) { return dispatch_job(args[2], args, json)? }
-    if ((n == 9 || n == 10) && args[n - 3] == "--attest-no-extra-charges" && args[n - 2] == "--resources" &&
+    if ((n == 9 || n == 10) && (args[n - 3] == "--attest-no-extra-charges" || args[n - 3] == "--live-once-no-extra-charges") && args[n - 2] == "--resources" &&
         ((n == 9 && args[1] == "coding-plan") || (n == 10 && args[1] == "approve-coding"))) {
         return dispatch_job(args[2], args, json)?
     }

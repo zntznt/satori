@@ -66,6 +66,8 @@ fn included_review(policy: str) -> bool { policy == "coding-v2-included-only-off
 // enforceable billing controls; v3 records the owner's narrower assurance.
 fn owner_attested(policy: str) -> bool { policy == "coding-v3-owner-attested-offline" }
 
+fn live_once(policy: str) -> bool { policy == "coding-v4-contained-once-no-extra-charges" }
+
 fn private_review(policy: str) -> bool { included_review(policy) || owner_attested(policy) }
 
 fn coding_option(arg: str) -> bool {
@@ -74,10 +76,11 @@ fn coding_option(arg: str) -> bool {
 
 fn coding_terms(d: Delivery, packet: str, model: str, harness: str, expires: i64, policy: str, resources: Option<ResourceProfile>) -> Option<CodingTerms>
     needs { std.sys.Fs } fails { std.sys.IoError } {
-    if policy != "coding-v1-offline" && !private_review(policy) { return .None }
+    if policy != "coding-v1-offline" && !private_review(policy) && !live_once(policy) { return .None }
     if resources is .Some(p) {
-        if !owner_attested(policy) || !valid_resources(p) { return .None }
+        if (!owner_attested(policy) && !live_once(policy)) || !valid_resources(p) { return .None }
     }
+    if live_once(policy) && (!coding_order(d.assignment) || resources is .None) { return .None }
     if !identifier(model) || harness.len() > 4096 || expires > d.deadline { return .None }
     let .Some(task) = adapter_task(d)? else { return .None }
     let binary = harness_identity(harness)?
@@ -86,7 +89,8 @@ fn coding_terms(d: Delivery, packet: str, model: str, harness: str, expires: i64
         policy: policy.clone(), packet: packet.clone(), assignment: d.assignment.id.clone(),
         source: hash(std.bytes.of_str(task.source)), payload: hash(std.bytes.of_str(std.json.encode(task))),
         instructions: task_instructions(d.assignment), rules: coding_rules(), schema: hash(std.bytes.of_str(edit_schema())),
-        model: model.clone(), route: "codex-app-server/chatgpt/subscription-only/no-fallback",
+        model: model.clone(), route: if live_once(policy) { "codex-box/linux-amd64/chatgpt/subscription-only/no-fallback" }
+            else { "codex-app-server/chatgpt/subscription-only/no-fallback" },
         harness: harness.clone(), harness_digest: move binary, supervisor: verifier_id()?,
         expires: expires, turns: 1, timeout_seconds: 80, answer_bytes: 4096, resources: resources.clone(),
     })
@@ -129,7 +133,8 @@ fn coding_approval(d: Delivery, packet: str, args: Vec<str>, json: bool) -> u8
         if !valid_resources(profile) { return invalid("unsupported resource settings", json)? }
         resources = .Some(move profile)
     }
-    let policy = if custom { "coding-v3-owner-attested-offline" }
+    let policy = if custom && args[n - 3] == "--live-once-no-extra-charges" { "coding-v4-contained-once-no-extra-charges" }
+        else if custom { "coding-v3-owner-attested-offline" }
         else if args[n - 1] == "--included-only" { "coding-v2-included-only-offline" }
         else if args[n - 1] == "--attest-no-extra-charges" { "coding-v3-owner-attested-offline" }
         else { "coding-v1-offline" }
@@ -146,7 +151,9 @@ fn coding_approval(d: Delivery, packet: str, args: Vec<str>, json: bool) -> u8
     }
     let reviewed = hash(std.bytes.of_str(std.json.encode(t)))
     if !approve {
-        let notice = if owner_attested(policy) {
+        let notice = if live_once(policy) {
+            "\"effective_resources\":${std.json.encode(resource_policy(resources))},\"attestation\":\"I authorize one live contained Codex turn with this assignment and source. My subscription cannot incur extra charges. No credits, fallback, retries, execution or merge. Usage may remain unresolved.\","
+        } else if owner_attested(policy) {
             "\"effective_resources\":${std.json.encode(resource_policy(resources))},\"attestation\":\"I confirm this Codex subscription cannot incur extra charges for this assignment. No credits, paid fallback or retry. Private review only; usage may remain unresolved.\","
         } else { "" }
         send("{\"status\":\"plan\",$notice\"terms\":${std.json.encode(t)},\"digest\":\"$reviewed\",\"authorized\":false}")?

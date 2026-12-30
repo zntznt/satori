@@ -1,0 +1,71 @@
+# 5D.5C.4 · One supervised Codex submission
+
+This is a manual, private draft route, not a queue. It requires a fresh
+[version 3 coding assignment](work.md#prepare-a-coding-order), a separate
+**v4** approval and the trusted [contained runtime](contained-codex.md).
+An offline approval, a successful connection check or a rehearsal seal
+cannot be converted. Do not run the internal guard or stdio commands
+directly: like the local job directory, the supervisor, installed scripts,
+host tools, PATH, clock and pipes are trusted owner infrastructure. The
+client checks protocol evidence, not the identity of the other end of a
+pipe. Use a trusted checkout and a stable, private local filesystem.
+The job and owner state directory must support a hard link between them.
+
+## Review, then submit
+
+From the Satori checkout set `job` to the absolute unused native job
+directory, `model` to a reviewed exact model ID and `harness` to the
+absolute pinned native binary (not the Node launcher). Set `profile` to
+your reviewed [resource profile](../examples/work/resources.json). Use
+an expiry within ten minutes and the job deadline; leave at least 80 seconds.
+
+```bash
+opts=(--live-once-no-extra-charges --resources "$profile")
+./satori work adapter-preview "$job" codex --json
+./satori work coding-plan "$job" "$model" "$harness" "$expires" "${opts[@]}" --json
+```
+
+Inspect the **entire** assignment and target file, model, resource policy,
+hashes, release, expiry and attestation. These are the source data disclosed
+to the selected subscription. Confirm the account cannot incur extra costs;
+balance and usage checks alone cannot establish this. No approval by default.
+Only after the owner authorizes these exact terms, use the plan digest:
+
+```bash
+./satori work approve-coding "$job" "$model" "$harness" "$expires" "$reviewed_digest" "${opts[@]}" --json
+```
+
+Use the **consent** digest returned above, not the plan digest. This next
+command can disclose the file and consume subscription usage:
+
+```bash
+scripts/check-codex --submit-contained "$model" "$harness" "$job" "$consent_digest"
+./satori work dispatch-status "$job" --json
+```
+
+## Interruption and review
+
+- Use `./satori work cancel "$job"` from another shell. Cancellation
+  cannot withdraw data already sent. The supervisor stops the local
+  processes; it cannot prove cancellation at the provider.
+- Fleet, quota, local capacity, account and source are checked again in
+  the same setup session. The setup timeout belongs to the resource profile;
+  the 80-second lease also bounds the turn and shutdown. Only this wrapper
+  selects the contained route. No fallback to the diagnostic route.
+- One synced live-turn.json consumes the send **before** the write.
+  This means at most one Satori turn/start, not exactly-once provider
+  processing. Unknown delivery, timeout, lost lease, malformed response,
+  or an unresolved pending marker: inspect locally; never retry the job.
+- live-usage.json records a reported token count or an unknown meter,
+  not a bill or settlement. Missing evidence never means zero cost.
+  Accounting stays unresolved. An invalid draft can still have usage.
+- Only a clean shutdown and a bound completion with status `review`
+  release a proposal for inspection at inbox/proposal.json. Treat the
+  replacement and evidence as untrusted data. A stale target, damaged
+  receipt or any other status is not a reviewable result. Nothing is
+  automatically executed, applied, verified, published or merged.
+
+Run `python3 -B tests/live_turn.py -v` with a built release for offline
+supervisor tests. These substitute a local peer in a disposable script
+directory, not the real login or service. See tests/codex_boundary.py for
+the separate namespace canary.

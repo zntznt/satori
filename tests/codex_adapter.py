@@ -103,7 +103,7 @@ class Adapter(unittest.TestCase):
             try:
                 if Path(f"/proc/{pid}/stat").read_text().split(") ")[1][0] == "Z":
                     return
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):  # exited before open or during read
                 return
             time.sleep(.01)
         self.fail("orphan still running")

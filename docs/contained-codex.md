@@ -1,8 +1,8 @@
 # 5D.5C.2 · Contained Codex rehearsal
 
 **This is not a launch permit.** The release can check a real subscription
-and seal one exact request locally. Only the separate offline test driver
-emits the frame. A seal is a digest record, not encryption, a signature,
+and seal one exact request locally. Rehearsal mode never sends the frame.
+[Live submission](live-codex.md) requires a new job and separate approval. A seal is a digest record, not encryption, a signature,
 a delivery receipt or approval to dispatch.
 
 Use the [disposable rehearsal procedure](worker-dispatch.md#runtime-rehearsal-and-resource-profiles-5d5c)
@@ -57,7 +57,7 @@ quota veto, cancellation and interruption. For reproduction, build the
 [separate driver](coding-validation.md) and run tests/codex_boundary.py
 with SATORI_TEST_DRIVER set; the namespace test needs static libc and cc.
 
-Before live use require distinct owner approval binding the actual
+The separate live route requires distinct owner approval binding the actual
 assignment, exact release, contained route and one send. Keep the
 reservation spent even on lost delivery, retain response and accounting
 evidence separately, and verify termination and cancellation during a

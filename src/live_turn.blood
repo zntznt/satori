@@ -1,0 +1,61 @@
+namespace satori
+
+@derive(std.Json)
+struct LiveUsage {
+    seal: str, turn: str, meter: str, reported_tokens: u64,
+}
+
+fn live_records(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in ["live-claim", "live-turn", "live-usage", "live-draft", "live-ready"] {
+        if std.sys.Fs.exists("$dir/$name.json")? { return true }
+    }
+    false
+}
+
+fn live_claim(dir: str, key: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    fingerprint("$dir/live-claim.json")? == hash(std.bytes.of_str(std.json.encode(key)))
+}
+
+// The client freezes the evidence before exit. Only the supervisor can
+// finish the handoff after both client and contained server have stopped.
+fn live_receipt(dir: str, key: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let seal = fingerprint("$dir/guard-seal.json")?
+    let draft = fingerprint("$dir/live-draft.json")?
+    let usage = fingerprint("$dir/live-usage.json")?
+    if !live_claim(dir, key)? || !sealed_guard(dir, key)? ||
+        fingerprint("$dir/live-turn.json")? != hash(std.bytes.of_str(std.json.encode(seal))) { return "" }
+    "{\"state\":\"review\",\"claim\":\"$key\",\"seal\":\"$seal\",\"proposal\":\"$draft\",\"usage\":\"$usage\"}"
+}
+
+fn finish_live(d: Delivery, key: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = d.job
+    if !coding_order(d.assignment) || !coding_clear(d)? || std.sys.Fs.exists("$dir/cancelled.json")? { return false }
+    let receipt = live_receipt(dir, key)?
+    if receipt.is_empty() || hash(std.bytes.of_str(receipt)) != fingerprint("$dir/live-ready.json")? { return false }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/live-draft.json", 1048576)?
+    let decoded = try std.json.decode_bytes<WorkProposal>(bytes.view_of())
+    let .Ok(p) = decoded else { return false }
+    if !proposal_ok(d.assignment, p) || hash(bytes.view_of()) != fingerprint("$dir/live-draft.json")? { return false }
+    let .Some(report) = retain_proposal(d.root, "$dir/inbox", d.assignment, p)? else { return false }
+    report.proposal == hash(bytes.view_of())
+}
+
+fn live_status(d: Delivery, state: str, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let dir = d.job
+    let spent = std.sys.Fs.exists("$dir/live-turn.json")?
+    let status = state.clone()
+    if state == "review" {
+        if !spent || (fingerprint("$dir/live-ready.json") ?? "") != fingerprint("$dir/guard-end.json")? ||
+            fingerprint("$dir/inbox/proposal.json")? != fingerprint("$dir/live-draft.json")? { status = "inspect" }
+        else if !assignment_current(d.root, d.assignment)? { status = "stale" }
+    }
+    let next = if status == "review" { "Inspect inbox/proposal.json. Not verified or applied." }
+        else if spent { "Turn spent. Delivery or result may be uncertain. Inspect; never retry." }
+        else { "Live job reserved. Do not retry." }
+    if json {
+        send("{\"mode\":\"live\",\"status\":\"$status\",\"launch_spent\":true,\"turn_spent\":${std.json.encode(spent)},\"retry\":false,\"accounting_unresolved\":true,\"authorized\":false,\"next\":${std.json.encode(next)}}")?
+    } else { send("Codex live: $status. $next")? }
+    if status == "review" { return 0 }
+    3
+}

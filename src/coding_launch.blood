@@ -6,7 +6,7 @@ fn replay_current(d: Delivery, c: CodingConsent, key: str, evidence: str, starte
     needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let dir = d.job
     let t = c.terms
-    if d.mode != "native" || !coding_clear(d)? || !real_directory("$dir/inbox")? ||
+    if live_once(t.policy) || d.mode != "native" || !coding_clear(d)? || !real_directory("$dir/inbox")? ||
         !real_directory("$dir/drop")? || std.sys.Fs.exists("$dir/cancelled.json")? ||
         fingerprint("$dir/packet.json")? != t.packet || fingerprint("$dir/coding-consent.json")? != key ||
         packet_inventory("$dir/delivery", d.assignment)? != d.manifest { return false }

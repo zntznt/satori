@@ -1,7 +1,7 @@
 namespace satori
 
-// A rehearsal consumes the disposable job, never a model turn. Nothing
-// here accepts a prompt, emits a request or upgrades consent to live use.
+// Rehearsal and live jobs share a lease, never a grant. Only a fresh
+// v4 approval can acquire the distinct live claim.
 @derive(std.Json)
 @std.Json(deny_unknown_fields: true)
 struct GuardClaim {
@@ -9,12 +9,12 @@ struct GuardClaim {
 }
 
 fn guarded(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.exists("$dir/guard-session.json")? || std.sys.Fs.exists("$dir/guard-seal.json")? ||
+    live_records(dir)? || std.sys.Fs.exists("$dir/guard-session.json")? || std.sys.Fs.exists("$dir/guard-seal.json")? ||
     std.sys.Fs.exists("$dir/coding-guard.json")? ||
         std.sys.Fs.exists("$dir/guard-boundary.json")? || std.sys.Fs.exists("$dir/guard-end.json")?
 }
 
-fn guard_inputs(d: Delivery, g: GuardClaim, model: str, harness: str) -> i64
+fn guard_inputs(d: Delivery, g: GuardClaim, model: str, harness: str, live: bool) -> i64
     needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let dir = d.job
     if d.mode != "native" || !owner_dir(dir)? || !owner_dir(g.workspace)? ||
@@ -26,7 +26,7 @@ fn guard_inputs(d: Delivery, g: GuardClaim, model: str, harness: str) -> i64
     let parsed = try std.json.decode_bytes<CodingConsent>(raw.view_of())
     let .Ok(c) = parsed else { return 0 }
     let t = c.terms
-    if !owner_attested(t.policy) || t.model != model || t.harness != harness ||
+    if live != live_once(t.policy) || (!live && !owner_attested(t.policy)) || t.model != model || t.harness != harness ||
         c.approved_at < 0 || c.approved_at > g.started || t.expires - c.approved_at > 600 ||
         c.reviewed != hash(std.bytes.of_str(std.json.encode(t))) { return 0 }
     let .Some(current) = coding_terms(d, g.packet, model, harness, t.expires, t.policy, t.resources)? else { return 0 }
@@ -41,6 +41,7 @@ fn guard_inputs(d: Delivery, g: GuardClaim, model: str, harness: str) -> i64
 // successful pre-seal diagnostic.
 fn guard_receipt(dir: str, key: str, state: str) -> str
     needs { std.sys.Fs } fails { std.sys.IoError } {
+    if state == "review" { return live_receipt(dir, key)? }
     if std.sys.Fs.exists("$dir/guard-seal.json")? {
         let seal = fingerprint("$dir/guard-seal.json")?
         return "{\"claim\":\"$key\",\"state\":\"$state\",\"seal\":\"$seal\"}"
@@ -51,14 +52,15 @@ fn guard_receipt(dir: str, key: str, state: str) -> str
 fn guard_step(d: Delivery, packet: str, args: Vec<str>) -> u8
     needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let dir = d.job
-    if args[1] == "guard-claim" || args[1] == "guard-preview" {
+    let live = args[1] == "live-claim" || args[1] == "live-preview"
+    if live || args[1] == "guard-claim" || args[1] == "guard-preview" {
         let g = GuardClaim { consent: args[3].clone(), packet: packet.clone(),
             started: now_s(), workspace: args[6].clone() }
-        let cutoff = guard_inputs(d, g, args[4], args[5])?
+        let cutoff = guard_inputs(d, g, args[4], args[5], live)?
         if guarded(dir)? || cutoff == 0 {
-            return invalid("need unused v3 consent, matching inputs, empty workspace and 80 seconds remaining", true)?
+            return invalid("need matching unused consent, matching inputs, empty workspace and 80 seconds remaining", true)?
         }
-        if args[1] == "guard-preview" {
+        if args[1] == "guard-preview" || args[1] == "live-preview" {
             let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/coding-consent.json", 32768)?
             if hash(raw.view_of()) != g.consent { return 3 }
             let parsed = try std.json.decode_bytes<CodingConsent>(raw.view_of())
@@ -68,6 +70,7 @@ fn guard_step(d: Delivery, packet: str, args: Vec<str>) -> u8
         }
         let record = std.json.encode(g)
         let key = hash(std.bytes.of_str(record))
+        if live { save_event(dir, "live-claim", std.json.encode(key))? }
         save_event(dir, "coding-guard", record)?
         send("{\"claim\":\"$key\",\"stop_at_percent\":$cutoff,\"admitted\":false}")?
         return 0
@@ -83,12 +86,16 @@ fn guard_step(d: Delivery, packet: str, args: Vec<str>) -> u8
     }
     if args[1] == "guard-boundary" {
         if std.sys.Fs.exists("$dir/guard-boundary.json")? || g.workspace != args[6] ||
-            guard_inputs(d, g, args[4], args[5])? == 0 { return 3 }
+            guard_inputs(d, g, args[4], args[5], live_records(dir)?)? == 0 { return 3 }
         save_event(dir, "guard-boundary", std.json.encode(key))?
         return 0
     }
     let state = args[4]
-    if state == "checked" {
+    if state == "review" {
+        if prior != "closing" || now_s() < g.started || now_s() >= g.started + 80 ||
+            !finish_live(d, key)? { return 3 }
+    } else if state == "checked" {
+        if live_records(dir)? { return 3 }
         if std.sys.Fs.exists("$dir/guard-session.json")? && !sealed_guard(dir, key)? { return 3 }
         if prior != "closing" || fingerprint("$dir/guard-boundary.json")? != hash(std.bytes.of_str(std.json.encode(key))) ||
             now_s() < g.started || now_s() >= g.started + 80 ||
@@ -112,7 +119,9 @@ fn guard_state(dir: str, packet: str) -> str needs { std.sys.Fs } fails { std.sy
     if session && fingerprint("$dir/guard-session.json")? != hash(std.bytes.of_str(std.json.encode(key))) { return "inspect" }
     if sealed && (!session || !boundary || !sealed_guard(dir, key)?) { return "inspect" }
     if std.sys.Fs.exists("$dir/guard-end.json")? {
-        for state in ["checked", "failed", "timeout", "cancelled"] {
+        for state in ["review", "checked", "failed", "timeout", "cancelled"] {
+            if state == "review" && (!sealed || !live_records(dir)? || !std.sys.Fs.exists("$dir/inbox/proposal.json")? ||
+                std.sys.Fs.exists("$dir/cancelled.json")?) { continue }
             if state == "checked" && ((session && !sealed) || !boundary || std.sys.Fs.exists("$dir/cancelled.json")?) { continue }
             let expected = guard_receipt(dir, key, state)?
             if fingerprint("$dir/guard-end.json")? == hash(std.bytes.of_str(expected)) { return state.clone() }

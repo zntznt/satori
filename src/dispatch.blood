@@ -238,11 +238,12 @@ fn dispatch_job(dir: str, args: Vec<str>, json: bool) -> u8
         !real_directory("$dir/drop")? || !real_directory("$dir/inbox")? {
         return invalid("packet or directory changed; inspect job", json)?
     }
-    if args[1] == "guard-preview" || args[1] == "guard-claim" || args[1] == "guard-boundary" || args[1] == "guard-end" {
+    if args[1] == "live-preview" || args[1] == "live-claim" || args[1] == "guard-preview" || args[1] == "guard-claim" || args[1] == "guard-boundary" || args[1] == "guard-end" {
         return guard_step(d, packet, args)?
     }
     if guarded(dir)? {
         let state = guard_state(dir, packet) ?? "inspect"
+        if live_records(dir)? { return live_status(d, state, json)? }
         if json {
             send("{\"mode\":\"rehearsal\",\"status\":\"$state\",\"launch_spent\":true,\"turn_spent\":false,\"admitted\":false,\"retry\":false,\"holds\":[\"job_already_used\",\"live_admission_not_connected\"]}")?
         } else { send("Codex rehearsal: $state. No task sent. Do not retry.")? }
