@@ -110,7 +110,7 @@ fn revision_intent(store: str, entry: Registration, state: OwnerState, view: Man
 fn live_decision(store: str, e: Registration, state: OwnerState, view: ManualDecision, kind: str, text: str) -> Option<OwnerReceipt>
     needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let .Some(base) = plan_owner(review_target(e), view.base_state, state, kind, text) else { return .None }
-    if kind != "request_changes" { return .Some(base.clone()) }
+    if kind != "request_changes" || view.launch == "contained_codex" { return .Some(base.clone()) }
     let .Some(intent) = revision_intent(store, e, state, view, text)? else { return .None }
     let version = "owner-intervention-v2"
     if intent.blocker.is_empty() {

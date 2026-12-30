@@ -77,9 +77,9 @@ fn menu_list(rows: Vec<Situation>, filter: str) -> Vec<Situation>
         shown.push(row.clone())
         send("[${shown.len()}] ${row.id}  |  ${row.health}  |  ${row.attention}\n    ${review_quote(row.objective)}${followup_line(row.followup)}${progress_line(row)}")?
     }
-    if rows.is_empty() { send("No situations yet. Register a collected manual job with +.")? }
+    if rows.is_empty() { send("No situations yet. Register a collected manual job or completed live draft with +.")? }
     else if shown.is_empty() { send("No matches. Choose A for all situations.")? }
-    send("[N] Needs review  [B] Blocked  [D] Deferred  [A] All  [S] Answered\n[+] Register job  [P] Preferences  [R] Refresh  [Q] Quit")?
+    send("[N] Needs review  [B] Blocked  [D] Deferred  [A] All  [S] Answered\n[+] Register job  [L] Live status  [P] Preferences  [R] Refresh  [Q] Quit")?
     shown
 }
 
@@ -235,6 +235,7 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     }
     send("Objective: ${review_quote(row.objective)}\nNext: $next\nFile: ${view.review.file}\nAcceptance: ${review_quote(view.acceptance)}\nConstraints: ${review_quote(view.constraints)}")?
     send("Worker claim (unverified): ${review_quote(view.unverified_evidence)}\nPacket and proposal integrity checked. No code execution or merge authorized.")?
+    if view.launch == "contained_codex" { send(view.usage)? }
     if row.followup is .Some(_) { send(followup_line(row.followup))? }
     if row.progress is .Some(_) || row.execution is .Some(_) { send(progress_line(row))? }
     if row.eligible.is_empty() { send("No actions available for this review.")? }
@@ -259,6 +260,7 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
         let r = view.review
         if row.followup is .Some(report) { send(scope_evidence_text(report))? }
         let launch = if view.launch == "local_controller" { "Local controller; filter-en-v1 wording check only." }
+            else if view.launch == "contained_codex" { view.usage.clone() }
             else { "Launch unobserved; usage unknown." }
         send("Declared by ${r.author} (${r.origin}). $launch\nBase: ${r.base}\nCandidate: ${r.candidate}\nProposal: ${r.proposal}\nReview: ${entry.revision}")?
     } else if choice != "r" && choice != "R" {
@@ -307,6 +309,9 @@ fn terminal_workspace(store: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.s
         else if choice == "s" || choice == "S" { filter = "Answered" }
         else if choice == "p" || choice == "P" {
             if !menu_preferences(store, page.preferences)? { break }
+        }
+        else if choice == "l" || choice == "L" {
+            if !menu_live()? { break }
         }
         else if choice == "+" {
             if !menu_register(store)? { break }

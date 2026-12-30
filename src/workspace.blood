@@ -69,6 +69,7 @@ fn inspect_locked(store: str, job: str, limit: u64) -> Option<Inspection>
     let parsed = try std.json.decode_bytes<Delivery>(bytes.view_of())
     let .Ok(d) = parsed else { return .None }
     if d.job != job { return .None }
+    if d.mode == "native" && coding_order(d.assignment) { return inspect_live(store, d, packet, limit)? }
     if d.mode == "controller" { return inspect_collected(store, d, packet, limit)? }
     if !separate_paths(store, job) || d.mode != "manual" || !manual_order(d.assignment) ||
         !clean_location(d.root) || !separate_paths(store, d.root) ||
@@ -179,9 +180,9 @@ fn workspace(args: Vec<str>, n: u64, json: bool) -> u8
     }
     if !writing { return invalid("unknown situation ID", json)? }
     let job = args[4]
-    if !separate_paths(store, job) { return invalid("registration requires an external manual job", json)? }
+    if !separate_paths(store, job) { return invalid("registration requires an external job", json)? }
     let result = inspect_manual(store, job, 4096) ?? .None
-    let .Some(item) = result else { return invalid("expected a collected manual order outside the workspace", json)? }
+    let .Some(item) = result else { return invalid("expected a collected manual or completed live order outside the workspace", json)? }
     let entry = Registration { id: id.clone(), job: job.clone(), revision: item.revision.clone() }
     let encoded = std.json.encode(entry)
     if jobs.contains(job) {
@@ -251,6 +252,16 @@ fn project_item(store: str, e: Registration, move inspected: Option<Inspection>)
     let history = replay_owner(store, review_target(e)) ?? .None
     let .Some(state) = history else { return .None }
     owner_summary(mut row, state)
+    if inspected is .Some(review) {
+        if review.view.launch == "contained_codex" {
+            let allowed: Vec<str> = []
+            for action in row.eligible {
+                if action != "plan_scope_check" { allowed.push(action.clone()) }
+            }
+            row.eligible = move allowed
+            return .Some(WorkspaceItem { row: move row, inspected: move inspected, state: state.clone() })
+        }
+    }
     if has_followup(state) {
         let .Some(info) = inspected else { return .None }
         let .Some(report) = checked_followup(store, e, info.view, state)? else {

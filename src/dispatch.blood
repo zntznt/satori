@@ -170,7 +170,8 @@ struct ChangeView {
 
 fn proposal_change(d: Delivery, r: ProposalReview, p: WorkProposal, limit: u64) -> ChangeView
     needs { std.sys.Fs } fails { std.sys.IoError } {
-    let raw = std.sys.Fs.read_regular_bounded_nofollow("${d.job}/delivery/source/${r.file}", 1048576)?
+    let file = if coding_order(d.assignment) { "target.txt" } else { r.file.clone() }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("${d.job}/delivery/source/$file", 1048576)?
     let original = raw.to_str() ?? ""
     let start: u64 = 0
     let line: u64 = 1

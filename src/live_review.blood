@@ -1,0 +1,99 @@
+namespace satori
+
+// Historical consent is evidence, never a new admission. Do not require
+// today's executable, account, resource profile or an unexpired grant.
+fn live_terms(d: Delivery, packet: str) -> Option<CodingTerms>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let job = d.job
+    let a = d.assignment
+    if !coding_order(a) || d.mode != "native" || !valid_assignment(a) ||
+        !live_claim(job, fingerprint("$job/coding-guard.json")?)? { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$job/coding-consent.json", 32768)?
+    let parsed = try std.json.decode_bytes<CodingConsent>(raw.view_of())
+    let .Ok(c) = parsed else { return .None }
+    let t = c.terms
+    if !live_once(t.policy) || t.packet != packet || t.assignment != a.id || !identifier(t.model) ||
+        t.turns != 1 || c.reviewed != hash(std.bytes.of_str(std.json.encode(t))) ||
+        file_revision(a.file, t.source) != a.base { return .None }
+    .Some(t.clone())
+}
+
+fn inspect_live(store: str, d: Delivery, packet: str, limit: u64) -> Option<Inspection>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let job = d.job
+    let a = d.assignment
+    if !clean_location(d.root) || !separate_paths(store, d.root) || !separate_paths(store, job) ||
+        !owner_dir("$job/inbox")? || std.sys.Fs.list("$job/inbox")?.len() != 1 ||
+        !real_directory("$job/drop")? || !std.sys.Fs.list("$job/drop")?.is_empty() ||
+        d.manifest.is_empty() || packet_inventory("$job/delivery", a)? != d.manifest { return .None }
+    for name in ["coding-guard", "coding-consent", "guard-session", "guard-boundary", "guard-seal",
+        "live-claim", "live-turn", "live-ready", "live-draft", "live-usage", "guard-end", "inbox/proposal"] {
+        if !plain_file("$job/$name.json")? { return .None }
+    }
+    let .Some(t) = live_terms(d, packet)? else { return .None }
+    if guard_state(job, packet)? != "review" || !live_intact(job)? { return .None }
+    let receipt = fingerprint("$job/guard-end.json")?
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$job/inbox/proposal.json", 1048576)?
+    let parsed = try std.json.decode_bytes<WorkProposal>(bytes.view_of())
+    let .Ok(p) = parsed else { return .None }
+    let key = hash(bytes.view_of())
+    if !proposal_ok(a, p) || key != fingerprint("$job/live-draft.json")? { return .None }
+    let candidate = file_revision(a.file, p.digest)
+    if candidate == a.base { return .None }
+    let meter = std.sys.Fs.read_regular_bounded_nofollow("$job/live-usage.json", 4096)?
+    let decoded = try std.json.decode_bytes<LiveUsage>(meter.view_of())
+    let .Ok(u) = decoded else { return .None }
+    if u.seal != fingerprint("$job/guard-seal.json")? || !identifier(u.turn) { return .None }
+    let tokens = if u.meter == "reported" && u.reported_tokens > 0 { "${u.reported_tokens} tokens reported" }
+        else { "token usage unknown" }
+    let r = ProposalReview { status: "review", id: a.id.clone(), base: a.base.clone(),
+        candidate: move candidate, proposal: key.clone(), file: a.file.clone(), author: p.author.clone(),
+        origin: p.origin.clone(), verified: false, authorized: false }
+    let spans = proposal_change(d, r, p, limit)?
+    let view = manual_decision(a, r, p, spans.preview, spans.change, live_health(d))
+    view.launch = "contained_codex"
+    view.usage = "Codex | ${t.model} | 1 turn spent | $tokens | billing unresolved | no retry"
+    if view.base_state == "current" {
+        view.next = "Compare delivery/source/target.txt with inbox/proposal.json. Respond locally; no new turn."
+    }
+    .Some(Inspection { revision: hash(std.bytes.of_str("$packet:$receipt")), view: move view })
+}
+
+// Take a single read-only sample; release the lock before asking for input.
+fn live_activity(job: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !owner_dir(job)? || !plain_file("$job/packet.json")? { return "" }
+    let fd = std.sys.Fs.open(job, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd, .Shared)?
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$job/packet.json", 32768)?
+    let parsed = try std.json.decode_bytes<Delivery>(raw.view_of())
+    let .Ok(d) = parsed else { return "" }
+    let packet = hash(raw.view_of())
+    if d.job != job || d.manifest.is_empty() || packet_inventory("$job/delivery", d.assignment)? != d.manifest { return "" }
+    let .Some(t) = live_terms(d, packet)? else { return "" }
+    let state = guard_state(job, packet)?
+    let spent = std.sys.Fs.exists("$job/live-turn.json")?
+    let next = "Inspect the job. Do not retry."
+    if state == "review" && live_intact(job)? {
+        next = "Draft returned. Use + to register this job for review."
+    } else if state == "checking" { next = "Checking session and capacity." }
+    else if state == "closing" {
+        next = if std.sys.Fs.exists("$job/live-ready.json")? { "Draft returned; waiting for shutdown." }
+            else if spent { "Turn reserved; waiting for a result. Delivery not confirmed." }
+            else { "Rechecking the route before submission." }
+    }
+    "Codex | ${t.model} | ${d.assignment.file} | $state\n$next"
+}
+
+fn menu_live() -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(job) = menu_input("Absolute live job path (blank cancels)")? else { return false }
+    if job.is_empty() { return true }
+    loop {
+        let sample = live_activity(job) ?? ""
+        if sample.is_empty() { send("Cannot validate a live job here. Check the path and claim.")?; return true }
+        send(sample)?
+        let .Some(key) = menu_input("[R] Refresh  [B] Back  [Q] Quit")? else { return false }
+        if key == "q" || key == "Q" { return false }
+        if key != "r" && key != "R" { return true }
+    }
+}

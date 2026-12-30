@@ -40,15 +40,26 @@ fn finish_live(d: Delivery, key: str) -> bool needs { std.sys.Fs } fails { std.s
     report.proposal == hash(bytes.view_of())
 }
 
+fn live_intact(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.exists("$dir/live-turn.json")? &&
+        fingerprint("$dir/live-ready.json")? == fingerprint("$dir/guard-end.json")? &&
+        fingerprint("$dir/inbox/proposal.json")? == fingerprint("$dir/live-draft.json")?
+}
+
+fn live_health(d: Delivery) -> str needs { std.sys.Fs } {
+    let .Some(source) = (coding_source(d.root, d.assignment.file) ?? .None) else { return "unavailable" }
+    if file_revision(d.assignment.file, hash(std.bytes.of_str(source))) == d.assignment.base { "current" } else { "stale" }
+}
+
 fn live_status(d: Delivery, state: str, json: bool) -> u8
     needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let dir = d.job
     let spent = std.sys.Fs.exists("$dir/live-turn.json")?
     let status = state.clone()
     if state == "review" {
-        if !spent || (fingerprint("$dir/live-ready.json") ?? "") != fingerprint("$dir/guard-end.json")? ||
-            fingerprint("$dir/inbox/proposal.json")? != fingerprint("$dir/live-draft.json")? { status = "inspect" }
-        else if !assignment_current(d.root, d.assignment)? { status = "stale" }
+        let health = live_health(d)
+        if !(live_intact(dir) ?? false) { status = "inspect" }
+        else if health != "current" { status = health.clone() }
     }
     let next = if status == "review" { "Inspect inbox/proposal.json. Not verified or applied." }
         else if spent { "Turn spent. Delivery or result may be uncertain. Inspect; never retry." }

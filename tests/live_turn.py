@@ -97,6 +97,55 @@ if {mode!r} == "unclean": sys.exit(1)
         self.assertFalse(result["retry"])
         return result
 
+    def owner_session(self, lines):
+        result = sp.run([CLI, "workspace", self.store], input=lines.encode(), timeout=10,
+                        env={}, capture_output=True, check=True)
+        return result.stdout.decode()
+
+    def test_workspace(self):
+        self.fixture()
+        self.run_job(0)
+        self.store = self.tmp / "owner-store"
+        self.store.mkdir(mode=0o700)
+        def snapshot():
+            return {p: p.read_bytes() for p in self.job.rglob("*") if p.is_file()}
+        before = snapshot()
+        out = self.owner_session(f"l\n{self.job}\nr\nb\n+\ndraft\n{self.job}\nyes\n1\nv\ne\nq\n")
+        for text in ("Draft returned", "Registered draft", "needs_review",
+                     "Codex | fixture-model", "120 tokens reported", "billing unresolved",
+                     "export const label = 'draft'", "export const label = 'pending'"):
+            self.assertIn(text, out)
+        self.assertNotIn("Plan scope check", out)
+        self.call("preview-intervention", self.store, "draft", "plan_scope_check", "1:1", code=2)
+        self.assertIn("Recorded. No worker contacted.", self.owner_session("1\n2\nMore specific please\nyes\nq\n"))
+        again = self.owner_session("a\n1\nh\nq\n")
+        self.assertIn("answered", again)
+        self.assertIn("More specific please", again)
+        self.assertEqual(before, snapshot())
+
+    def test_workspace_evidence(self):
+        self.fixture()
+        self.run_job(0)
+        self.store = self.tmp / "owner-store"
+        self.store.mkdir(mode=0o700)
+        self.call("register", self.store, "draft", self.job)
+        args = [self.store, "draft", "keep_draft", "Clearer"]
+        receipt = self.call("preview-intervention", *args)["receipt"]
+        self.file.write_text("changed")
+        self.call("intervene", *args, receipt["token"], code=2)
+        self.assertEqual(self.call("situations", self.store)[0]["health"], "stale")
+        self.file.write_text("export const label = 'draft';\n")
+        for name in ("guard-end", "live-usage", "live-ready", "live-draft", "inbox/proposal",
+                     "coding-consent", "guard-seal", "live-turn"):
+            path = self.job / (name + ".json")
+            original = path.read_bytes()
+            path.write_bytes(original + b" ")
+            self.assertEqual(self.call("situations", self.store)[0]["health"], "invalid", name)
+            self.call("intervene", *args, receipt["token"], code=2)
+            path.write_bytes(original)
+        self.call("intervene", *args, receipt["token"])
+        self.assertEqual(self.call("situations", self.store)[0]["attention"], "answered")
+
     def test_success(self):
         self.fixture()
         self.run_job(0)
@@ -175,6 +224,10 @@ if {mode!r} == "unclean": sys.exit(1)
                         break
                     time.sleep(.025)
                 self.assertIn(b"turn/start", self.wire.read_bytes())
+                self.store = self.tmp / "monitor"
+                self.store.mkdir(mode=0o700)
+                self.assertIn("waiting for a result", self.owner_session(f"l\n{self.job}\nq\n"))
+                self.call("register", self.store, "draft", self.job, code=2)
                 self.call("cancel", self.job, code=3)
                 self.assertEqual(p.wait(timeout=6), 3)
             finally:

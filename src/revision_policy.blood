@@ -51,7 +51,7 @@ fn valid_revision_policy(p: RevisionPolicy) -> bool {
 }
 
 fn policy_fits(p: RevisionPolicy, v: ManualDecision) -> bool {
-    p.capability == "filter-en-v1" && v.review.file == "src/terminal.blood" &&
+    v.launch != "contained_codex" && p.capability == "filter-en-v1" && v.review.file == "src/terminal.blood" &&
         !v.change.truncated && !filter_text(v.change.before).is_empty() && !filter_text(v.change.after).is_empty()
 }
 

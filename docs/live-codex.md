@@ -69,3 +69,24 @@ Run `python3 -B tests/live_turn.py -v` with a built release for offline
 supervisor tests. These substitute a local peer in a disposable script
 directory, not the real login or service. See tests/codex_boundary.py for
 the separate namespace canary.
+
+## Owner workspace (5D.5C.5)
+
+Open `./satori workspace STORE` with an existing private store. **L**
+takes an absolute job path after the supervisor claims it. **R** reads
+another snapshot. This view does not hold the job lock between refreshes,
+register anything, send a turn or imply that the provider accepted it.
+A failed, interrupted or cancelled run is not a new permission.
+
+After clean completion use **+** to register the job by name and path.
+The workspace checks the receipt, usage, original packet, frozen target
+and exact inbox draft, and pins this review across restarts. The source
+may subsequently become stale or unavailable. Registration doesn't need
+the old executable or a provider connection.
+
+Select the named review. **V** shows the full changed span, **E** shows
+evidence, **H** shows decision history. Reported tokens are not a settled
+bill. Keep, request changes, defer, add context or pin a reference locally.
+The workspace rechecks evidence before confirming a decision. A request
+for changes records feedback only: no controller, retry, scope check,
+source modification, merge or additional subscription usage.
