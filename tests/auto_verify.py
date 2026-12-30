@@ -85,15 +85,40 @@ fi
         pin = self.queue()
         self.command("watch", "0", code=2)
         self.assertIn("claimed_check_evidence", self.command("status", pin))
-        self.assertEqual(self.status()[0]["status"], "claimed")
+        self.assertEqual(self.status()[0]["status"], "unconfirmed")
+        self.assertIn("Worker command returned", self.command("status", pin))
+        self.assertIn("Do not retry", self.command("status", pin))
         self.assertIn("No queued", self.command("watch", "0"))
         self.assertEqual((self.root / "launches").read_text(), "queued\n")
 
+    def test_claim_without_return(self):
+        pin = self.queue()
+        folder = self.peer.tmp / "owner workspace.verify-queue"
+        (folder / (pin + ".claimed")).mkdir()
+        self.assertEqual(self.status()[0]["status"], "claimed")
+        self.assertIn("waiting, running or interrupted", self.command("status", pin))
+        self.assertIn("No queued", self.command("watch", "0"))
+        self.assertFalse((self.root / "launches").exists())
+
+    def test_release_refusal(self):
+        pin = self.queue()
+        with (self.root / "scripts/verify-terminal").open("a") as f:
+            f.write("# release changed\n")
+        self.command("watch", "0", code=2)
+        self.assertEqual(self.status()[0]["status"], "refused")
+        result = self.command("status", pin)
+        self.assertIn("Release check failed", result)
+        self.assertIn("Reservation spent", result)
+        self.assertIn("No queued", self.command("watch", "0"))
+        self.assertFalse((self.root / "launches").exists())
+
     def test_intervening_note(self):
-        self.queue()
+        pin = self.queue()
         self.peer.drive("1\n3\nChanged context\nyes\nq\n")
         self.assertEqual(self.status()[0]["status"], "changed")
         self.command("watch", "0", code=2)
+        self.assertIn("Review eligibility or history check failed", self.command("status", pin))
+        self.assertEqual(self.status()[0]["status"], "refused")
         self.assertFalse((self.root / "launches").exists())
 
     def test_markers_are_not_evidence(self):
@@ -105,7 +130,14 @@ fi
         self.assertEqual(self.status()[0]["status"], "expired")
         (folder / (pin + ".finished")).mkdir()
         self.assertEqual(self.status()[0]["status"], "inspect")
+        result = self.command("status", pin)
+        self.assertNotIn("recorded", result)
+        self.assertIn("inspect", result)
+        self.assertIn("Do not retry", result)
         path.write_text(json.dumps(dict(ticket, review="a"*64)))
+        self.assertEqual(self.status(), [])
+        self.assertIn("No linked verification", self.command("status", pin))
+        path.write_text(json.dumps(dict(ticket, review="")))
         self.assertEqual(self.status(), [])
         path.write_text("{}")
         self.assertIsNone(self.status())

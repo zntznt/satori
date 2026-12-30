@@ -12,6 +12,8 @@ struct QueueSample {
     claimed: bool,
     cancelled: bool,
     finished: bool,
+    refusal: str,
+    unconfirmed: bool,
 }
 
 @derive(std.Json)
@@ -49,15 +51,23 @@ fn queue_samples(store: str) -> Option<Vec<QueueSample>>
         if "$plan.json" != name || label(v, "store") != store || !identifier(id) ||
             (!review.is_empty() && !digest(review)) || !digest(grant) || !digest(history) || expiry == 0 { return .None }
         let prefix = "$dir/$plan"
-        for suffix in ["claimed", "finished", "cancel"] {
+        for suffix in ["claimed", "finished", "cancel", "release_hold", "review_hold", "unconfirmed"] {
             let marker = "$prefix.$suffix"
             if std.sys.Fs.exists(marker)? && !real_directory(marker)? { return .None }
         }
         let claimed = std.sys.Fs.exists("$prefix.claimed")?
         let cancelled = std.sys.Fs.exists("$prefix.cancel")?
         let finished = std.sys.Fs.exists("$prefix.finished")?
+        let unconfirmed = std.sys.Fs.exists("$prefix.unconfirmed")?
+        if unconfirmed && (!claimed || finished) { return .None }
+        let release_hold = std.sys.Fs.exists("$prefix.release_hold")?
+        let review_hold = std.sys.Fs.exists("$prefix.review_hold")?
+        if (release_hold || review_hold) && (!claimed || finished || unconfirmed || (release_hold && review_hold)) { return .None }
+        let refusal = ""
+        if release_hold { refusal = "Release check failed." }
+        if review_hold { refusal = "Review eligibility or history check failed." }
         samples.push(QueueSample { id: move id, review: move review, plan: move plan, grant: move grant,
-            history: move history, expires: expiry, claimed: claimed, cancelled: cancelled, finished: finished })
+            history: move history, expires: expiry, claimed: claimed, cancelled: cancelled, finished: finished, refusal: move refusal, unconfirmed: unconfirmed })
     }
     .Some(move samples)
 }
@@ -84,11 +94,13 @@ fn brief_verification(store: str, item: WorkspaceItem, samples: Option<Vec<Queue
         let matched = false
         for r in records {
             if r.plan != t.plan || r.grant != t.grant || r.adapter != "terminal-linux-v3" { continue }
+            let completion = ""
+            if !t.finished { completion = " Watcher completion unconfirmed. Do not retry." }
             let a = r.after
             if a.build == "passed" && a.terminal == "passed" && a.manual == "passed" && a.hosted == "passed" {
-                out.push(verification_status(t, "candidate_passed", "Recorded candidate checks passed. Not approval."))
+                out.push(verification_status(t, "candidate_passed", "Recorded candidate checks passed. Not approval.$completion"))
             } else {
-                out.push(verification_status(t, "candidate_failed", "Recorded candidate checks failed. Inspect evidence."))
+                out.push(verification_status(t, "candidate_failed", "Recorded candidate checks failed. Inspect evidence.$completion"))
             }
             matched = true
             break
@@ -96,11 +108,18 @@ fn brief_verification(store: str, item: WorkspaceItem, samples: Option<Vec<Queue
         // Earlier tickets had no review pin. An ID alone cannot link one.
         if matched || t.review.is_empty() { continue }
         if t.finished {
-            out.push(verification_status(t, "inspect", "Finished marker without matching evidence. Do not retry."))
+            out.push(verification_status(t, "inspect", "Finished marker without matching evidence. Inspect work verification-evidence for this review. Do not retry."))
+        } else if !t.refusal.is_empty() {
+            let why = t.refusal
+            out.push(verification_status(t, "refused", "$why Watcher stopped before launch. Reservation spent. Review current inputs; do not retry."))
+        } else if t.unconfirmed {
+            out.push(verification_status(t, "unconfirmed", "Worker command returned without a confirmed comparison. Reservation spent. Inspect work verification-evidence and the run directory. Do not retry."))
+        } else if t.cancelled && t.claimed {
+            out.push(verification_status(t, "cancel_requested", "Stop requested after reservation. Execution uncertain. Inspect work verification-evidence; do not retry."))
         } else if t.cancelled {
             out.push(verification_status(t, "cancel_requested", "Stop requested. A running check may still finish."))
         } else if t.claimed {
-            out.push(verification_status(t, "claimed", "Reserved; running or interrupted. Check evidence before acting."))
+            out.push(verification_status(t, "claimed", "Reserved; waiting, running or interrupted. Inspect work verification-evidence for this review. Do not retry."))
         } else if now_s() >= t.expires {
             out.push(verification_status(t, "expired", "Expired before pickup. No launch permitted."))
         } else if history != t.history || row.health != "current" ||

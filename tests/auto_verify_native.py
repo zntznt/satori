@@ -35,7 +35,9 @@ class NativeQueue(unittest.TestCase):
             second = sp.run([cli, "watch", store, "0"])
             codes = sorted([first.wait(), second.returncode])
         self.assertEqual(codes, [0, 1])  # one idle, one recorded regression
-        self.assertIn("recorded", sp.check_output([cli, "status", store, pin], text=True))
+        status = sp.check_output([cli, "status", store, pin], text=True)
+        self.assertIn("finish_marker", status)
+        self.assertIn("candidate_failed", status)
         self.assertIn("No queued", sp.check_output([cli, "watch", store, "0"], text=True))
         record, = work("verification-evidence")
         self.assertEqual(record["plan"], pin)
@@ -49,6 +51,20 @@ class NativeQueue(unittest.TestCase):
         report = sp.check_output([auto_verify.ROOT / "satori", "work", "briefing", store], text=True)
         self.assertIn("Terminal: passed -> failed", report)
         self.assertIn("candidate_failed", report)
+
+        # Simulate interruption after publication, in this disposable queue only.
+        (store.parent / (store.name + ".verify-queue") / (pin + ".finished")).rmdir()
+        status = sp.check_output([cli, "status", store, pin], text=True)
+        self.assertIn("claimed_check_evidence", status)
+        self.assertIn("candidate_failed", status)
+        self.assertIn("Watcher completion unconfirmed", status)
+        self.assertEqual(fixture.status()[0]["status"], "candidate_failed")
+        report = sp.check_output([auto_verify.ROOT / "satori", "work", "briefing", store], text=True)
+        self.assertIn("Watcher completion unconfirmed", report)
+        self.assertIn("No queued", sp.check_output([cli, "watch", store, "0"], text=True))
+        self.assertEqual(work("verification-evidence"), [record])
+        self.assertEqual(work("history"), [])
+        self.assertEqual(fixture.peer.wire.read_bytes(), wire)
 
 
 if __name__ == "__main__":

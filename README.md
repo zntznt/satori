@@ -28,9 +28,9 @@ A new session doesn't renew a budget. A passing test on another revision doesn't
 
 **Add owner resources:** [pin a local reference and set the workspace opening view](docs/worker-dispatch.md#reference-files-and-opening-view). Files stay local; these actions grant no worker access.
 
-**Check coding admission:** [review a one-turn plan and inspect holds](docs/worker-dispatch.md#review-coding-consent-and-admission). Local consent never enables live inference in this build.
+**Check coding admission:** [review a one-turn plan and inspect holds](docs/worker-dispatch.md#review-coding-consent-and-admission). Local consent alone never starts inference.
 
-**Preview the Codex adapter:** [inspect the local payload and run an offline protocol test](docs/worker-dispatch.md#preview-the-coding-adapter). Live coding dispatch is blocked.
+**Preview the Codex adapter:** [inspect the local payload and run an offline protocol test](docs/worker-dispatch.md#preview-the-coding-adapter). Preview sends nothing. For a real assignment use the [separately confirmed supervised route](docs/live-codex.md).
 
 **Try native dispatch:** [launch a fixed local fixture](docs/worker-dispatch.md#dispatch-the-local-fixture) and collect its proposal. This tests supervision, not an AI provider.
 
@@ -48,7 +48,7 @@ A new session doesn't renew a budget. A passing test on another revision doesn't
 
 **Continue in another session:** [start a before/fix comparison](docs/work.md#resume-a-beforefix-comparison), then run `satori work resume RUN` and `satori work handoff RUN`. A fresh process can check the second revision without repeating the first.
 
-**Next contributor task:** [advance the approved pair in one bounded invocation](docs/roadmap.md#implementation-order).
+**Return to a queued terminal check:** [start a one-use watcher and explicitly queue a comparison](docs/verification-recipes.md#automatic-verification-of-reviewed-drafts-codeboy). Run `./satori work briefing STORE` on return. For one plan, `scripts/auto-verify status STORE PLAN` shows the queue marker, evidence finding and inspection command. An interrupted reservation is not permission to retry.
 
 ## Try the read-only handoff
 

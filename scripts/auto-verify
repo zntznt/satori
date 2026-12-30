@@ -31,11 +31,34 @@ ticket() {
     expiry=$(jq -r .expires "$file")
 }
 state() {
-    if [[ -e $q/$pin.finished ]]; then echo recorded
+    if [[ -e $q/$pin.finished ]]; then echo finish_marker
     elif [[ -e $q/$pin.cancel ]]; then echo cancellation_requested
     elif [[ -e $q/$pin.claimed ]]; then echo claimed_check_evidence
     elif (( $(date +%s) >= expiry )); then echo expired
     else echo queued; fi
+}
+# Only called before handing off to heavy. Missing markers never imply
+# that a launch was safe, or that a spent reservation is reusable.
+refuse() {
+    mkdir "$q/$pin.$1"
+    sync -f "$q"
+    die "$2"
+}
+report() {
+    local queue result
+    queue=$(state)
+    # Blood owns review linkage, evidence validation and outcome semantics.
+    # A marker alone must never be promoted to a recorded comparison.
+    if ! result=$(./satori work briefing "$store" --json |
+        jq -er --arg id "$id" --arg pin "$pin" '
+          [.[] | .reviews[] | select(.situation.id == $id) |
+           .verification[]? | select(.plan == $pin)] |
+          if length == 1 then .[0] | .status + ": " + .detail else empty end'); then
+        result="inspect: No linked verification or diagnostics unavailable. Check work briefing. Do not retry."
+    fi
+    echo "$id | $queue | plan $pin | expires $expiry"
+    echo "Verification $result"
+    printf 'Inspect: ./satori work verification-evidence %q %q --json\n' "$store" "$id"
 }
 case $mode in
 queue)
@@ -71,10 +94,10 @@ cancel|status)
     pin=$arg
     ticket
     if [[ $mode == cancel ]]; then
-        [[ ! -e $q/$pin.finished ]] || die 'already recorded'
+        [[ ! -e $q/$pin.finished ]] || die 'finish marker present; inspect evidence'
         mkdir "$q/$pin.cancel" && sync -f "$q"
     fi
-    echo "$id | $(state) | plan $pin | expires $expiry"
+    report
     ;;
 watch)
     [[ $arg =~ ^(0|[1-9][0-9]{0,2})$ && $arg -le 900 ]] || die 'wait must be 0..900 seconds'
@@ -91,11 +114,11 @@ watch)
             mkdir "$q/$pin.claimed" 2>/dev/null || continue
             sync -f "$q"
             echo "Claimed $id | plan $pin | waiting for Codeboy capacity"
-            [[ $(stamp) == "$(jq -r .release "$file")" ]] || die 'release changed'
+            [[ $(stamp) == "$(jq -r .release "$file")" ]] || refuse release_hold 'release changed'
             dir=$(jq -r .dir "$file")
             grant=$(jq -r .grant "$file")
             history=$(jq -r .history "$file")
-            [[ $(check | jq -er '.plan+":"+.history') == "$pin:$history" ]] || die 'review changed'
+            [[ $(check | jq -er '.plan+":"+.history') == "$pin:$history" ]] || refuse review_hold 'review changed'
             # The runner independently re-resolves tools, consumes the exact
             # grant and checks eligibility before each side and publication.
             unset CODEBOY_HEAVY_SCOPE
@@ -103,7 +126,13 @@ watch)
             "$HOME/.local/bin/heavy" "$PWD/$adapter" queued "$store" "$id" "$dir" "$expiry" "$grant" "$history" </dev/null || rc=$?
             ./satori work verification-evidence "$store" "$id" --json |
                 jq -e --arg g "$grant" --arg p "$pin" '.[]|select(.grant==$g and .plan==$p)|{before,after}' ||
-                die "no confirmed result (exit $rc); inspect $dir, do not retry"
+                {
+                    # Only the return is known. Even exit 75 cannot prove
+                    # the runner never started or restore the reservation.
+                    mkdir "$q/$pin.unconfirmed"
+                    sync -f "$q"
+                    die "no confirmed result (exit $rc); inspect $dir, do not retry"
+                }
             mkdir "$q/$pin.finished"
             sync -f "$q"
             echo "Recorded $id | inspect work briefing; no approval or merge"

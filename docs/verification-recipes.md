@@ -378,10 +378,23 @@ scripts/auto-verify cancel "$store" "$plan"
 Use the full plan digest printed at queue time. Cancellation requests a stop
 at the next gate; it does not kill a running side. A claimed ticket remains
 spent on interruption, expiry, changed inputs, account limits or cancellation.
-A recorded result can include failed checks (exit 1). If status says
-`claimed_check_evidence`, the worker is running or stopped without publishing
-its final marker. Check evidence and the private run directory in the ticket;
-never delete claims to force a retry. The manual route remains separate.
+A recorded result can include failed checks (watcher exit 1). Status and
+cancellation now print queue state first, then the same linked finding as
+the briefing and a read-only evidence command. Match the full plan in the
+output. The first line uses `finish_marker` instead of `recorded`: it is
+not a verdict. If the result is missing or cannot be linked, inspect the
+records; never delete claims to force a retry. Conversely, a recorded
+comparison stands even if the watcher stopped before publishing its final
+marker. The two reads are not atomic; refresh if a watcher is still active.
+
+A `refused` result identifies a failed release or review check after
+reservation but before handing off to the runner. Inspect the current
+release or review before planning new work. An `unconfirmed` finding means the worker command returned but the watcher
+could not confirm the result (for example, after a capacity timeout). It
+does not establish whether the runner started. Missing refusal markers do
+not prove execution or safety to retry. If `claimed_check_evidence` has
+no matching result, inspect the private run directory in the ticket and
+reconcile before acting. The manual route remains separate.
 
 Blood checks a current, registered contained review with a complete change,
 no deferral, rejection or integration observation, and no recorded comparison
