@@ -27,6 +27,7 @@ struct Situation {
 }
 
 struct Inspection {
+    candidate_present: bool,
     revision: str,
     view: ManualDecision,
 }
@@ -90,7 +91,7 @@ fn inspect_locked(store: str, job: str, limit: u64) -> Option<Inspection>
         fingerprint("$job/inbox/proposal.json")? != c.review.proposal { return .None }
     let spans = proposal_change(d, c.review, c.proposal, limit)?
     let view = manual_decision(d.assignment, c.review, c.proposal, spans.preview, spans.change, manual_base_state(d))
-    .Some(Inspection { revision: hash(std.bytes.of_str("$packet:$receipt")), view: move view })
+    .Some(Inspection { candidate_present: false, revision: hash(std.bytes.of_str("$packet:$receipt")), view: move view })
 }
 
 fn situation_row(entry: Registration, inspected: Option<Inspection>) -> Situation {
@@ -162,7 +163,7 @@ fn workspace(args: Vec<str>, n: u64, json: bool) -> u8
                     display.next = row.next.clone()
                     send("$id | ${row.attention} | eligible only: ${std.json.encode(row.eligible)}${followup_line(row.followup)}${progress_line(row)}\n${manual_decision_text(display)}")?
                 }
-                return if row.health == "current" { 0 } else { 3 }
+                return if row.attention != "resolve_blocker" && (row.health == "current" || row.health == "integrated") { 0 } else { 3 }
             }
             if !text.is_empty() { text.push("\n") }
             text.push("${row.id} | ${row.attention} | ${row.health} | ${review_quote(row.objective)}${followup_line(row.followup)}${progress_line(row)}\n  Next: ${review_quote(row.next)}")
@@ -271,7 +272,23 @@ fn project_item(store: str, e: Registration, move inspected: Option<Inspection>)
                 row.readiness = merge_assessment(store, observed, state, row.health) ?? .None
                 let advice = integration_next(observed)
                 if row.readiness is .Some(m) { advice = merge_next(m, observed) }
-                if row.attention == "needs_review" { row.next = advice.clone() }
+                // Ancestry alone survives a revert. Require the exact candidate
+                // in the same checkout sample that supplied base_state.
+                if observed.state == "merged" {
+                    row.eligible = []
+                    if review.candidate_present {
+                        row.health = "integrated"
+                        row.attention = "completed"
+                        advice = "Merged into ${observed.destination}. The checkout matches the draft. No action needed."
+                        display.view.status = "completed"
+                    } else {
+                        row.attention = "resolve_blocker"
+                        advice = "Merge recorded, but the checkout cannot be confirmed against the draft. Inspect the destination and refresh tracking."
+                        display.view.status = "blocked"
+                    }
+                    row.next = advice.clone()
+                    display.view.next = advice.clone()
+                } else if row.attention == "needs_review" { row.next = advice.clone() }
                 display.view.usage.push("${integration_line(row)}\n  Integration next: $advice")
             }
             return .Some(WorkspaceItem { row: move row, inspected: .Some(move display), state: state.clone() })

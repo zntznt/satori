@@ -189,7 +189,7 @@ fn inspect_collected(store: str, d: Delivery, packet: str, limit: u64) -> Option
     view.check = check.evaluator.clone()
     view.unverified_evidence = if second { "Corrected revision of ${check.parent} (attempt 2). ${p.evidence}" }
         else { "Revision of ${check.parent}. ${p.evidence}" }
-    .Some(Inspection { revision: packet.clone(), view: move view })
+    .Some(Inspection { candidate_present: false, revision: packet.clone(), view: move view })
 }
 
 // Build out of sight. Skip incomplete staging trees after a crash; never

@@ -46,9 +46,18 @@ fn live_intact(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } 
         fingerprint("$dir/inbox/proposal.json")? == fingerprint("$dir/live-draft.json")?
 }
 
+fn live_revision(d: Delivery) -> str needs { std.sys.Fs } {
+    let .Some(source) = (coding_source(d.root, d.assignment.file) ?? .None) else { return "" }
+    file_revision(d.assignment.file, hash(std.bytes.of_str(source)))
+}
+
+fn source_health(revision: str, base: str) -> str {
+    if revision.is_empty() { return "unavailable" }
+    if revision == base { "current" } else { "stale" }
+}
+
 fn live_health(d: Delivery) -> str needs { std.sys.Fs } {
-    let .Some(source) = (coding_source(d.root, d.assignment.file) ?? .None) else { return "unavailable" }
-    if file_revision(d.assignment.file, hash(std.bytes.of_str(source))) == d.assignment.base { "current" } else { "stale" }
+    source_health(live_revision(d), d.assignment.base)
 }
 
 fn live_status(d: Delivery, state: str, json: bool) -> u8

@@ -316,3 +316,15 @@ Readiness is suppressed after an owner history change, source drift, or
 a different integration observation. Always reassess immediately before
 acting; branch movement elsewhere is not automatically observed. Neither
 review attention nor an earlier commit confirmation is merge approval.
+
+### After a tracked merge
+
+Refresh with `scripts/track-terminal` after merging. The workspace shows
+`integrated | completed` in All only when the recorded merge and the
+checked-out target match the reviewed proposal. The original decision's
+`base_state` remains historical; the situation reports success (exit 0)
+and offers no further interventions. A matching file alone cannot close
+the review. If the file later differs, returns to its old contents or
+becomes unreadable, inspect the destination (exit 3) rather than replaying
+the decision. The workspace samples the file, not live Git refs; refresh
+tracking after branch or history changes.

@@ -56,7 +56,9 @@ fn inspect_live(store: str, d: Delivery, packet: str, limit: u64) -> Option<Insp
         candidate: move candidate, proposal: key.clone(), file: a.file.clone(), author: p.author.clone(),
         origin: p.origin.clone(), verified: false, authorized: false }
     let spans = proposal_change(d, r, p, limit)?
-    let view = manual_decision(a, r, p, spans.preview, spans.change, live_health(d))
+    let live = live_revision(d)
+    let present = live == r.candidate
+    let view = manual_decision(a, r, p, spans.preview, spans.change, source_health(live, a.base))
     view.launch = "contained_codex"
     view.usage = "Codex | ${t.model} | 1 turn spent | $tokens | billing unresolved | no retry"
     if hosted_revision(a) {
@@ -67,7 +69,7 @@ fn inspect_live(store: str, d: Delivery, packet: str, limit: u64) -> Option<Insp
     if view.base_state == "current" {
         view.next = "Compare delivery/source/target.txt with inbox/proposal.json. Respond locally; no new turn."
     }
-    .Some(Inspection { revision: hash(std.bytes.of_str("$packet:$receipt")), view: move view })
+    .Some(Inspection { candidate_present: present, revision: hash(std.bytes.of_str("$packet:$receipt")), view: move view })
 }
 
 // Take a single read-only sample; release the lock before asking for input.
