@@ -229,6 +229,10 @@ fn work_status(dir: str, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } f
 
 fn work(args: Vec<str>, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
     let n = if json { args.len() - 1 } else { args.len() }
+    if n >= 2 && args[1] == "verification-plan" {
+        if n != 5 { return invalid("work verification-plan STORE ID RECIPE [--json]", json)? }
+        return preview_verification(args[2], args[3], args[4], json) ?? invalid("verification inputs unavailable", json)?
+    }
     if n >= 2 && (args[1] == "arm-controller" || args[1] == "arm-review" || args[1] == "arm-correction") {
         if !json || (n != 4 && n != 5) { return invalid("work arm-controller|arm-review|arm-correction STORE ID [TOKEN] --json", json)? }
         let version = if args[1] == "arm-correction" { "owner-intervention-v5" }

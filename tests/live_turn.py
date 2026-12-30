@@ -192,6 +192,117 @@ if {mode!r} == "unclean": sys.exit(1)
         self.assertIn("Parent review changed", self.drive(self.revise))
         self.assertFalse((self.child / "coding-consent.json").exists())
 
+    def recipe_case(self):
+        self.wizard()
+        self.drive(self.create + self.submit)
+        self.recipe_path = self.tmp / "review.json"
+        self.recipe = dict(version="verification-recipe-v1", id="labels-v1",
+                           files=["package.blood"], groups=[],
+                           checks=[dict(kind="inspect", capability="labels-v1")],
+                           limits=dict(seconds_per_side=10, memory_mib=128,
+                                       cpu_count=1, output_bytes_per_side=2048),
+                           requested=dict(build=False, run_tests=False,
+                                          network=False, write_checkout=False))
+
+    def preview_recipe(self, code=0, **changes):
+        self.recipe_path.write_text(json.dumps(dict(self.recipe, **changes)))
+        return self.call("verification-plan", self.store, "label", self.recipe_path, code=code)
+
+    def test_recipe_plan(self):
+        self.recipe_case()
+        def snapshot():
+            return {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in self.tmp.rglob("*")
+                    if p.is_file() and p != self.recipe_path}
+        before = snapshot()
+        result = self.preview_recipe()
+        self.assertEqual(result, self.preview_recipe())
+        self.assertEqual(before, snapshot())
+        self.assertEqual(result["status"], "preview")
+        self.assertFalse(result["authorized"] or result["executed"] or result["verified"])
+        self.assertEqual(result["runner"], "unresolved")
+        plan = result["plan"]
+        self.assertEqual(plan["recipe_digest"], sha256(self.recipe_path.read_bytes()).hexdigest())
+        draft = (self.job / "inbox/proposal.json").read_bytes()
+        self.assertEqual(plan["proposal"], sha256(draft).hexdigest())
+        self.assertEqual([v["file"] for v in plan["inputs"]], ["label.js", "package.blood"])
+        for side in ("before", "after"):
+            manifest = ""
+            for v in plan["inputs"]:
+                data = (self.base / v["file"]).read_bytes()
+                if side == "after" and v["file"] == "label.js":
+                    data = json.loads(draft)["replacement"].encode()
+                self.assertEqual(v[side], sha256(data).hexdigest())
+                manifest += f"{v['file']} {v[side]}\n"
+            self.assertEqual(plan[side + "_tree"], sha256(manifest.encode()).hexdigest())
+        self.assertNotEqual(plan["before_tree"], plan["after_tree"])
+        self.assertNotEqual(self.preview_recipe(limits=dict(self.recipe["limits"], cpu_count=2))["digest"],
+                            result["digest"])
+        (self.base / "unrelated").write_text("excluded")
+        self.assertEqual(self.preview_recipe(), result)
+        (self.base / "package.blood").write_text("changed")
+        self.assertNotEqual(self.preview_recipe()["digest"], result["digest"])
+        self.file.write_text("stale")
+        self.preview_recipe(2)
+
+    def test_recipe_restrictions(self):
+        self.recipe_case()
+        effects = self.recipe["requested"]
+        limits = self.recipe["limits"]
+        for change in [dict(version="unknown"), dict(command="echo"), dict(authorized=True),
+                       dict(checks=[]), dict(checks=self.recipe["checks"] * 2),
+                       dict(checks=[dict(kind="inspect", capability="../bad")]),
+                       dict(checks=[dict(kind="inspect", capability="ok", args=[])]),
+                       dict(checks=[dict(kind="shell", capability="ok")]),
+                       dict(checks=[dict(kind="test", capability="ok")]),
+                       dict(requested=dict(effects, network=True)),
+                       dict(requested=dict(effects, write_checkout=True)),
+                       dict(requested=dict(effects, build=True)),
+                       dict(limits=dict(limits, cpu_count=0)),
+                       dict(limits=dict(limits, seconds_per_side=1801)),
+                       dict(limits=dict(limits, memory_mib=-1)),
+                       dict(limits=dict(limits, output_bytes_per_side=1048577))]:
+            with self.subTest(change=change):
+                self.preview_recipe(2, **change)
+        self.assertFalse((self.job / "inbox/authorization.json").exists())
+
+    def test_recipe_files(self):
+        self.recipe_case()
+        (self.base / "link").symlink_to(self.file)
+        (self.base / "alias").symlink_to(self.base / "src")
+        (self.base / "hard").hardlink_to(self.base / "package.blood")
+        (self.base / "big").write_bytes(b"x" * 1048577)
+        for name in ["missing", "../outside", ".env", "/tmp/bad", "link", "big",
+                     "hard", "alias/terminal.blood", "src/../label.js"]:
+            with self.subTest(name=name):
+                self.preview_recipe(2, files=[name])
+        src = dict(directory="src", suffix=".blood")
+        self.preview_recipe(2, files=["src/work.blood"], groups=[src])
+        self.preview_recipe(2, files=[], groups=[dict(src, directory="alias")])
+        self.preview_recipe(2, files=[], groups=[dict(src, suffix=".absent")])
+        self.preview_recipe(2, files=[], groups=[src, src])
+        self.preview_recipe(2, files=["label.js", "label.js"])
+        first = self.preview_recipe(files=["label.js"], groups=[src])
+        (self.base / "src/extra.blood").write_text("extra")
+        self.assertNotEqual(self.preview_recipe(files=["label.js"], groups=[src])["digest"], first["digest"])
+        (self.job / "live-ready.json").write_text("{}")
+        self.preview_recipe(2, files=[])
+
+    def test_recipe_linked_draft(self):
+        self.revision()
+        self.drive(self.revise)
+        recipe = CLI.parent / "examples/verification/terminal.json"
+        for name in json.loads(recipe.read_bytes())["files"]:
+            dest = self.base / name
+            if not dest.exists():
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(CLI.parent / name, dest)
+        result = self.call("verification-plan", self.store, "label-rev", recipe)
+        self.assertEqual(result["plan"]["review"], json.loads((self.store / "label-rev.json").read_bytes())["revision"])
+        self.assertEqual(result["plan"]["target"], "label.js")
+        self.assertFalse(result["authorized"])
+        self.call("authorize", self.base, self.saved / "label-rev/assignment.json",
+                  result["plan"]["proposal"], str(self.expiry), self.child / "inbox", code=2)
+
     def test_menu_roundtrip(self):
         self.wizard()
         self.assertIn("Saved label", self.drive(self.create + "q\n"))

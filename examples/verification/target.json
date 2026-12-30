@@ -1,0 +1,9 @@
+{
+  "version": "verification-recipe-v1",
+  "id": "target-only-v1",
+  "files": [],
+  "groups": [],
+  "checks": [{"kind": "inspect", "capability": "single-target-v1"}],
+  "limits": {"seconds_per_side": 10, "memory_mib": 128, "cpu_count": 1, "output_bytes_per_side": 4096},
+  "requested": {"build": false, "run_tests": false, "network": false, "write_checkout": false}
+}
