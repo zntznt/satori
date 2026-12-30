@@ -1,0 +1,42 @@
+forbidden detected outbound allowlist: got {'id': 2
+number-for-bool detected outbound allowlist: got {'id': 2
+duplicate detected duplicate output field
+wrong-order detected outbound allowlist: got {'method
+missing-LF detected invalid outgoing framing
+CRLF accepted
+spaced accepted
+reordered accepted
+oversize detected invalid outgoing framing
+tail detected extra output or forbidden send
+early-single detected premature output before initiali
+early-split accepted
+control qualified/satisfied qualified/satisfied OK
+reverse qualified/satisfied qualified/satisfied OK
+wrong-init hold hold OK
+unexpected-init hold hold OK
+cancel-after-init hold hold OK
+late-tail hold hold OK
+mismatch hold hold OK
+both-false rejected/contradicted rejected/contradicted OK
+both-t2 hold hold OK
+missing inconclusive/unknown inconclusive/unknown OK
+missing+wrong rejected/contradicted rejected/contradicted OK
+null hold hold OK
+escaped-null hold hold OK
+escaped-tier qualified/satisfied qualified/satisfied OK
+missing-tier hold hold OK
+escaped-duplicate hold hold OK
+nested-extra hold hold OK
+bad-utf8 hold hold OK
+numeric-flag hold hold OK
+float-id hold hold OK
+trailing-json hold hold OK
+unrelated hold hold OK
+16384 rejected/contradicted rejected/contradicted OK
+16385 hold hold OK
+spaced-input inspect qualified current none
+spaced-input hold qualified/satisfied REVIEW
+CRLF-input inspect qualified current none
+CRLF-input hold qualified/satisfied REVIEW
+extra-event hold hold OK
+unexpected-method hold hold OK

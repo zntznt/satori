@@ -1,0 +1,35 @@
+outbound controls PASS
+early coalesced PASS
+early split PASS
+withhold then release FAIL KeyError: 'cutoff'
+wrong identity PASS
+identity spaces tabs FAIL KeyError: 'cutoff'
+identity 16384 FAIL KeyError: 'cutoff'
+identity 16385 PASS
+identity CR FAIL AssertionError: extra output or forbidden send
+spaced reverse FAIL KeyError: 'cutoff'
+result 16384 FAIL KeyError: 'cutoff'
+escaped string FAIL KeyError: 'cutoff'
+result 16385 PASS
+CRLF FAIL AssertionError: unexpected exit 0
+raw CR FAIL AssertionError: unexpected exit 0
+BOM PASS
+embedded LF PASS
+blank PASS
+nested escaped duplicate PASS
+float id PASS
+numeric boolean PASS
+invalid UTF8 PASS
+trailing PASS
+partial timeout SIGKILL PASS
+withhold cancel FAIL AssertionError: extra output or forbidden send
+withhold permit FAIL AssertionError: extra output or forbidden send
+withhold pre FAIL AssertionError: extra output or forbidden send
+expired during exchange FAIL KeyError: 'cutoff'
+stale history FAIL KeyError: 'cutoff'
+permit alone FAIL KeyError: 'cutoff'
+v1 history FAIL AssertionError: v1 history not refused by ['inspect', 'explain']
+replay reserved.json PASS
+replay report.json PASS
+replay commit PASS
+18/34 probes passed

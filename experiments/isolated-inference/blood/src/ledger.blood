@@ -1,0 +1,110 @@
+namespace exchange
+
+// These are private synthetic steward assertions. No credential or live
+// provider state crosses this boundary. IDs are scoped to one locked directory.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Permit {
+    reader: str, id: str, input: str, model: str,
+    host_ok: bool, quota_ok: bool, included: bool, expires: i64,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Reservation { reader: str, id: str, permit: str, content: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Receipt { reader: str, id: str, answer: str, tokens: u64, reservation: str }
+
+struct Approved { permit: Permit, digest: str, text: str }
+
+fn hash(text: str) -> str {
+    std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(text)))
+}
+
+fn read(path: str, limit: u64) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, limit)?
+    bytes.to_str() ?? ""
+}
+
+// Stage under the exclusive directory lock; never truncate even stale files.
+// A link makes each publication non-replacing and atomically visible.
+fn publish(dir: str, path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tmp = "$dir/.exchange-stage"
+    if std.sys.Fs.exists(tmp)? { std.sys.Fs.remove(tmp)? }
+    let fd = std.sys.Fs.open(tmp, .CreateNew)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, text)?
+    std.sys.Fs.sync(fd, .Stable)?
+    std.sys.Fs.link_os(std.path.OsPath.from_str(tmp), std.path.OsPath.from_str(path))?
+    std.sys.Fs.remove(tmp)?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
+}
+
+fn valid_reader(reader: str) -> bool {
+    if reader.is_empty() || reader.len() > 32 { return false }
+    for c in reader.chars() {
+        if c >= 48 && c <= 57 || c >= 97 && c <= 122 { continue }
+        return false
+    }
+    true
+}
+
+fn approved(dir: str, reader: str, id: str) -> Option<Approved> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let raw = read("$dir/$id.json", 4096)?
+    let parsed = try std.json.decode<Permit>(raw)
+    let .Ok(p) = parsed else { return .None }
+    if p.reader != reader || p.id != id || p.model != "mock-v1" ||
+        !p.host_ok || !p.quota_ok || !p.included { return .None }
+    let text = read("$dir/$id.txt", 4096)?
+    if text.is_empty() || hash(text) != p.input { return .None }
+    for c in text.chars() {
+        if c == 65279 { return .None }
+        break
+    }
+    .Some(Approved { permit: move p, digest: hash(raw), text: move text })
+}
+
+fn acceptable(text: str) -> bool {
+    if text.len() > 4096 { return false }
+    for c in text.chars() {
+        if !std.text.is_whitespace(c) { return true }
+    }
+    false
+}
+
+// Prior authority may have expired: verify the chain, not present eligibility.
+// Empty is an unambiguous failure sentinel because final answers are nonblank.
+fn locked_answer(dir: str, a: Approved) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let p = a.permit
+    let stem = "$dir/${p.id}"
+    let claim = read("$stem.reserved", 4096)?
+    let parsed = try std.json.decode<Reservation>(claim)
+    let .Ok(c) = parsed else { return "" }
+    if c.reader != p.reader || c.id != p.id || c.permit != a.digest || c.content != p.input { return "" }
+    let raw = read("$stem.receipt", 32768)?
+    if hash(raw) != read("$stem.lock", 64)? { return "" }
+    let decoded = try std.json.decode<Receipt>(raw)
+    let .Ok(r) = decoded else { return "" }
+    if r.reader != p.reader || r.id != p.id || r.reservation != hash(claim) ||
+        !acceptable(r.answer) || r.tokens < 1 || r.tokens > 1000000 ||
+        read("$stem.usage", 7)? != "${r.tokens}" { return "" }
+    r.answer.clone()
+}
+
+fn content(dir: str, a: Approved) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if a.permit.id.starts_with("i") { return a.text.clone() }
+    let result = ""
+    for i in 1..5 {
+        let prior = approved(dir, a.permit.reader, "i$i")?
+        let .Some(initial) = prior else { return "" }
+        let answer = locked_answer(dir, initial)?
+        if answer.is_empty() { return "" }
+        if a.permit.id == "f$i" {
+            let selected: Vec<str> = [initial.text.clone(), move answer, a.text.clone()]
+            result = std.json.encode(selected)
+        }
+    }
+    result
+}

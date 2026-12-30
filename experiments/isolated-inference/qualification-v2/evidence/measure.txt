@@ -1,0 +1,1 @@
+{"elapsed_ms": [15.03, 10.977, 5.026, 9.319, 10.514], "median_ms": 10.514, "max_child_rss_kib": 19968, "record_bytes": [917, 917, 917, 917, 917], "executable_bytes": 555416}

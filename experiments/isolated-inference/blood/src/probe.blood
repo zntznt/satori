@@ -1,0 +1,104 @@
+namespace exchange
+
+// Single ordered pipe, strictly typed frames, no real provider or subprocess.
+// The external driver owns the wall deadline and terminates a stalled reader.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Ready { r#type: str, model: str, isolated: bool, tools: bool, thread: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Answer { r#type: str, thread: str, turn: str, text: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Usage { r#type: str, thread: str, turn: str, tokens: u64 }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Done { r#type: str, thread: str, turn: str, model: str }
+
+fn receive() -> str needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let line = std.bytes.Bytes.new()
+    while line.len() < 16384 {
+        if std.sys.Stdio.read_in_max(mut line, 1)? == 0 { return "" }
+        if line.byte(line.len() - 1) == 10 { return line.to_str() ?? "" }
+    }
+    ""
+}
+
+fn ready() -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("{\"type\":\"start\",\"model\":\"mock-v1\"}\n")?
+    let parsed = try std.json.decode<Ready>(receive()?)
+    let .Ok(r) = parsed else { return false }
+    r.r#type == "ready" && r.model == "mock-v1" && r.isolated && !r.tools && r.thread == "t1"
+}
+
+fn collect(dir: str, a: Approved, claim: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let stem = "$dir/${a.permit.id}"
+    let answer = try std.json.decode<Answer>(receive()?)
+    let .Ok(r) = answer else { return 3 }
+    if r.r#type != "final" || r.thread != "t1" || r.turn != "u1" || !acceptable(r.text) { return 3 }
+    let usage = try std.json.decode<Usage>(receive()?)
+    let .Ok(u) = usage else { return 3 }
+    if u.r#type != "usage" || u.thread != "t1" || u.turn != "u1" ||
+        u.tokens < 1 || u.tokens > 1000000 { return 3 }
+    publish(dir, "$stem.usage", "${u.tokens}")?
+    let terminal = try std.json.decode<Done>(receive()?)
+    let .Ok(d) = terminal else { return 3 }
+    if d.r#type != "done" || d.thread != "t1" || d.turn != "u1" || d.model != "mock-v1" { return 3 }
+
+    // Conforming transport is not evidence of a correct answer or settlement.
+    let receipt = Receipt { reader: a.permit.reader.clone(), id: a.permit.id.clone(),
+        answer: r.text.clone(), tokens: u.tokens, reservation: hash(claim) }
+    let raw = std.json.encode(receipt)
+    publish(dir, "$stem.receipt", raw)?
+    publish(dir, "$stem.lock", hash(raw))?
+    0
+}
+
+fn eligible(dir: str, expires: i64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    !std.sys.Fs.exists("$dir/cancelled")? && std.sys.Clock.wall().ns / 1000000000 < expires
+}
+
+fn run(dir: str, id: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    if !dir.starts_with("/") || id != "i1" && id != "i2" && id != "i3" && id != "i4" &&
+        id != "f1" && id != "f2" && id != "f3" && id != "f4" { return 2 }
+    let meta = std.sys.Fs.lstat(dir)?
+    if !(meta.kind is .Dir) { return 2 }
+    let fd = std.sys.Fs.open(dir, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd, .Exclusive)?
+    std.sys.Fs.sync(fd, .Stable)?
+    let stem = "$dir/$id"
+    if std.sys.Fs.exists("$stem.reserved")? || std.sys.Fs.exists("$stem.receipt")? ||
+        std.sys.Fs.exists("$stem.usage")? || std.sys.Fs.exists("$stem.lock")? { return 2 }
+    let reader = read("$dir/reader.txt", 32)?
+    if !valid_reader(reader) { return 2 }
+    let approval = approved(dir, reader, id)?
+    let .Some(a) = approval else { return 2 }
+    let text = content(dir, a)?
+    let frame = "{\"type\":\"turn\",\"thread\":\"t1\",\"turn\":\"u1\",\"input\":${std.json.encode(text)}}\n"
+    if text.is_empty() || frame.len() > 16384 || !eligible(dir, a.permit.expires)? { return 2 }
+    if !ready()? { return 2 }
+
+    // Recheck after waiting on an untrusted transport.
+    let current = approved(dir, reader, id)?
+    let .Some(b) = current else { return 2 }
+    if read("$dir/reader.txt", 32)? != reader || b.digest != a.digest ||
+        content(dir, b)? != text || !eligible(dir, a.permit.expires)? { return 2 }
+    let reservation = Reservation { reader: reader.clone(), id: id.clone(), permit: a.digest.clone(), content: hash(text) }
+    let claim = std.json.encode(reservation)
+    publish(dir, "$stem.reserved", claim)?
+    if !eligible(dir, a.permit.expires)? { return 3 }
+    std.sys.Stdio.write_out(frame)?
+    collect(dir, a, claim)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 2 { return 2 }
+        run(args[0], args[1]) ?? 3
+    }
+}

@@ -1,0 +1,112 @@
+namespace qualify
+
+// Reduced synthetic protocol. Every nested object rejects unknown fields.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct WireIdentity { userAgent: str, codexHome: str, platformFamily: str, platformOs: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct WireInitial { id: u64, result: WireIdentity }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct WireThread { id: str, ephemeral: bool }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct WireStarted { thread: WireThread }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct WireEvent { method: str, params: WireStarted }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct WireSandbox { r#type: str, networkAccess: bool }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct WireSettings {
+    thread: WireThread, isolatedDynamicTools: Option<bool>, model: str, modelProvider: str,
+    cwd: str, instructionSources: Vec<str>, approvalPolicy: str, sandbox: WireSandbox,
+    serviceTier: Option<str>, reasoningEffort: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct WireResponse { id: u64, result: WireSettings }
+
+fn wire_line() -> str needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() < 16384 {
+        if std.sys.Stdio.read_in_max(mut bytes, 1)? == 0 { return "" }
+        let last = bytes.byte(bytes.len() - 1)
+        if last == 13 { return "" }
+        if last == 10 { return bytes.to_str() ?? "" }
+    }
+    ""
+}
+
+fn wire_identity(line: str) -> bool {
+    let decoded = try std.json.decode<WireInitial>(line)
+    let .Ok(init) = decoded else { return false }
+    let r = init.result
+    init.id == 1 && r.userAgent == "codex/0.180.0" && r.codexHome == "/mock/home" &&
+        r.platformFamily == "unix" && r.platformOs == "linux"
+}
+
+fn wire_result(event: WireEvent, line: str) -> str {
+    let decoded = try std.json.decode<WireResponse>(line)
+    let .Ok(reply) = decoded else { return "invalid" }
+    let r = reply.result
+    if event.method != "thread/started" || event.params.thread.id != "t1" ||
+        reply.id != 2 || r.thread.id != "t1" ||
+        event.params.thread.ephemeral != r.thread.ephemeral { return "invalid" }
+
+    // Option alone collapses missing and explicit null. Tier must be present;
+    // the isolation acknowledgment may be absent but never null.
+    let root = std.json.Cursor.new(std.bytes.of_str(line))
+    let field = try root.field("result")
+    let .Ok(result) = field else { return "invalid" }
+    if (try result.field("serviceTier")) is .Err(_) { return "invalid" }
+    if r.isolatedDynamicTools is .None && (try result.field("isolatedDynamicTools")) is .Ok(_) {
+        return "invalid"
+    }
+    if !r.thread.ephemeral || r.model != "mock-v1" || r.modelProvider != "openai" ||
+        r.cwd != "/mock/work" || !r.instructionSources.is_empty() || r.approvalPolicy != "never" ||
+        r.sandbox.r#type != "readOnly" || r.sandbox.networkAccess || r.serviceTier is .Some(_) ||
+        r.reasoningEffort != "medium" { return "contradicted" }
+    if r.isolatedDynamicTools is .Some(ack) {
+        return if ack { "satisfied" } else { "contradicted" }
+    }
+    "unknown"
+}
+
+// No dispatch method or variable outbound payload. The peer must close its
+// pipe; the driver, not this blocking observer, owns the external deadline.
+fn observe(dir: str, deadline: i64) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    if !enabled(dir, deadline)? { return "invalid" }
+    std.sys.Stdio.write_out("{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"satori-qualify\",\"version\":\"1\"},\"capabilities\":{\"experimentalApi\":true}}}\n")?
+    if !wire_identity(wire_line()?) { return "invalid" }
+    if !enabled(dir, deadline)? { return "invalid" }
+    std.sys.Stdio.write_out("{\"method\":\"initialized\"}\n")?
+    if !enabled(dir, deadline)? { return "invalid" }
+    std.sys.Stdio.write_out("{\"id\":2,\"method\":\"thread/start\",\"params\":{\"ephemeral\":true,\"isolatedDynamicTools\":true,\"environments\":[],\"dynamicTools\":[],\"baseInstructions\":\"Offline qualification only.\",\"developerInstructions\":\"No tools.\",\"approvalPolicy\":\"never\",\"sandbox\":\"read-only\",\"modelProvider\":\"openai\",\"model\":\"mock-v1\",\"cwd\":\"/mock/work\"}}\n")?
+    let first = wire_line()?
+    let parsed = try std.json.decode<WireEvent>(first)
+    let verdict = "invalid"
+    if parsed is .Ok(event) {
+        verdict = wire_result(event, wire_line()?)
+    } else {
+        let decoded = try std.json.decode<WireResponse>(first)
+        let .Ok(_) = decoded else { return "invalid" }
+        let next = try std.json.decode<WireEvent>(wire_line()?)
+        let .Ok(event) = next else { return "invalid" }
+        verdict = wire_result(event, first)
+    }
+    if verdict == "invalid" { return "invalid" }
+    let tail = std.bytes.Bytes.new()
+    if std.sys.Stdio.read_in_max(mut tail, 1)? != 0 { return "invalid" }
+    verdict
+}

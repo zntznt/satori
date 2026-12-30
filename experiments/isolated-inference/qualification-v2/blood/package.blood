@@ -1,0 +1,1 @@
+Package { name: "qualify", entry: "qualify.main" }

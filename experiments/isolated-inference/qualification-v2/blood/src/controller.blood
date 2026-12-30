@@ -1,0 +1,84 @@
+namespace qualify
+
+fn run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    if std.sys.Fs.exists("$dir/reserved.json")? || std.sys.Fs.exists("$dir/report.json")? ||
+        std.sys.Fs.exists("$dir/commit")? { return 2 }
+
+    let target = read("$dir/candidate.json")?
+    let candidate = try std.json.decode<Candidate>(target)
+    let .Ok(c) = candidate else { return 2 }
+    if !allowed(c) { return 2 }
+    let permit = read("$dir/permit.json")?
+    let parsed = try std.json.decode<Permit>(permit)
+    let .Ok(p) = parsed else { return 2 }
+    if !token(p.attempt) || p.binding != hash(target) { return 2 }
+
+    let before = read("$dir/pre.json")?
+    let input = try std.json.decode<Evidence>(before)
+    let .Ok(pre) = input else { return 2 }
+    if !applicable(pre, p, false) { return 2 }
+    let reservation = Reservation {
+        attempt: p.attempt.clone(), binding: p.binding.clone(), permit: hash(permit), pre: hash(before),
+    }
+    let claim = std.json.encode(reservation)
+    if !enabled(dir, p.expires)? { return 2 }
+    publish(dir, "reserved.json", claim)?
+
+    let cutoff = now_s()
+    let f = findings(pre, cutoff)
+    let started = admitted(f)
+    let post = ""
+    let limit = pre.until
+    if started {
+        let deadline = if pre.until < p.expires { pre.until } else { p.expires }
+        let observation = observe(dir, deadline)?
+        if observation != "satisfied" && observation != "contradicted" && observation != "unknown" { return 3 }
+
+        let after = read("$dir/post.json")?
+        let decoded = try std.json.decode<Evidence>(after)
+        let .Ok(e) = decoded else { return 3 }
+        if !applicable(e, p, true) { return 3 }
+        post = hash(after)
+        if e.until < limit { limit = e.until }
+        cutoff = now_s()
+        f = findings(pre, cutoff)
+        f.protocol = observation.clone()
+        f.reaped = finding(e, "reaped", cutoff)
+        f.clean = finding(e, "clean", cutoff)
+    }
+
+    let report = Report {
+        attempt: p.attempt.clone(), binding: p.binding.clone(), reservation: hash(claim),
+        post: move post, until: limit, cutoff: cutoff, started: started, assessment: assess(f),
+        authority: "none", findings: move f,
+    }
+    let raw = std.json.encode(report)
+    if !enabled(dir, p.expires)? { return 3 }
+    publish(dir, "report.json", raw)?
+    let digest = hash(raw)
+    // Only a positive result needs live evidence at the final gate.
+    let deadline = if report.assessment == "qualified" && limit < p.expires { limit } else { p.expires }
+    if !enabled(dir, deadline)? { return 3 }
+    publish(dir, "commit", digest)?
+    0
+}
+
+fn command(mode: str, dir: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    if !dir.starts_with("/") || mode != "run" && mode != "inspect" && mode != "explain" { return 2 }
+    let meta = std.sys.Fs.lstat(dir)?
+    if !(meta.kind is .Dir) { return 2 }
+    let fd = std.sys.Fs.open(dir, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd, .Exclusive)?
+    std.sys.Fs.sync(fd, .Stable)?
+    if mode == "run" { return run(dir)? }
+    inspect(dir, mode == "explain")?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 2 { return 2 }
+        command(args[0], args[1]) ?? 3
+    }
+}

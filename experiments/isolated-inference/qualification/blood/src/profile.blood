@@ -1,0 +1,102 @@
+namespace qualify
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Candidate { profile: str, host: str, binary: str, config: str, route: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Permit { attempt: str, binding: str, expires: i64 }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Fact { key: str, source: str, ok: bool }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Evidence { attempt: str, binding: str, until: i64, facts: Vec<Fact> }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Findings {
+    files: str, config: str, peers: str, channels: str, binary: str,
+    login: str, route: str, quota: str, included: str,
+    protocol: str, reaped: str, clean: str,
+}
+
+fn token(s: str) -> bool {
+    if s.is_empty() || s.len() > 32 { return false }
+    for c in s.chars() {
+        if c >= 48 && c <= 57 || c >= 97 && c <= 122 { continue }
+        return false
+    }
+    true
+}
+
+fn allowed(candidate: Candidate) -> bool {
+    candidate.profile == "isolated-reader-v1" && token(candidate.host) &&
+        token(candidate.binary) && token(candidate.config) && token(candidate.route)
+}
+
+fn source(key: str) -> str {
+    if key == "files" || key == "config" || key == "peers" || key == "channels" || key == "binary" {
+        return "host"
+    }
+    if key == "login" || key == "route" || key == "quota" || key == "included" { return "account" }
+    if key == "reaped" || key == "clean" { return "observer" }
+    ""
+}
+
+fn applicable(e: Evidence, p: Permit, post: bool) -> bool {
+    if e.facts.len() > 32 || e.attempt != p.attempt || e.binding != p.binding { return false }
+    for fact in e.facts {
+        let expected = source(fact.key)
+        if expected.is_empty() || (expected == "observer") != post || !token(fact.source) { return false }
+    }
+    true
+}
+
+// Facts are scoped by source and time. Repeating one side cannot outvote another.
+fn finding(e: Evidence, key: str, now: i64) -> str {
+    if now >= e.until { return "stale" }
+    let positive = false
+    let negative = false
+    for f in e.facts {
+        if f.key != key || f.source != source(key) { continue }
+        if f.ok { positive = true } else { negative = true }
+    }
+    if positive && negative { return "conflict" }
+    if negative { return "contradicted" }
+    if positive { return "satisfied" }
+    "unknown"
+}
+
+fn findings(e: Evidence, now: i64) -> Findings {
+    Findings {
+        files: finding(e, "files", now), config: finding(e, "config", now),
+        peers: finding(e, "peers", now), channels: finding(e, "channels", now),
+        binary: finding(e, "binary", now), login: finding(e, "login", now),
+        route: finding(e, "route", now), quota: finding(e, "quota", now),
+        included: finding(e, "included", now),
+        protocol: "unknown", reaped: "unknown", clean: "unknown",
+    }
+}
+
+fn admitted(f: Findings) -> bool {
+    f.files == "satisfied" && f.config == "satisfied" && f.peers == "satisfied" &&
+        f.channels == "satisfied" && f.binary == "satisfied" && f.login == "satisfied" &&
+        f.route == "satisfied" && f.quota == "satisfied" && f.included == "satisfied"
+}
+
+fn assess(f: Findings) -> str {
+    if f.files == "contradicted" || f.config == "contradicted" || f.peers == "contradicted" ||
+        f.channels == "contradicted" || f.binary == "contradicted" || f.login == "contradicted" ||
+        f.route == "contradicted" || f.quota == "contradicted" || f.included == "contradicted" ||
+        f.protocol == "contradicted" || f.reaped == "contradicted" || f.clean == "contradicted" {
+        return "rejected"
+    }
+    if admitted(f) && f.protocol == "satisfied" && f.reaped == "satisfied" && f.clean == "satisfied" {
+        return "qualified"
+    }
+    "inconclusive"
+}

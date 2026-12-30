@@ -1,0 +1,80 @@
+namespace qualify
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Reservation { attempt: str, binding: str, permit: str, pre: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Report {
+    attempt: str, binding: str, reservation: str, post: str, until: i64, cutoff: i64,
+    started: bool, assessment: str, authority: str, findings: Findings,
+}
+
+fn hash(data: str) -> str {
+    std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(data)))
+}
+
+fn read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 8192)?
+    bytes.to_str() ?? ""
+}
+
+fn now_s() -> i64 needs { std.sys.Clock } {
+    std.sys.Clock.wall().ns / 1000000000
+}
+
+fn enabled(dir: str, deadline: i64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    !std.sys.Fs.exists("$dir/cancelled")? && now_s() < deadline
+}
+
+// Under the directory lock. Only the private staging name is removable:
+// it may still alias a previously published file after interruption.
+fn publish(dir: str, name: str, data: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tmp = "$dir/.qualification-stage"
+    if std.sys.Fs.exists(tmp)? { std.sys.Fs.remove(tmp)? }
+    let fd = std.sys.Fs.open(tmp, .CreateNew)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, data)?
+    std.sys.Fs.sync(fd, .Stable)?
+    std.sys.Fs.link_os(std.path.OsPath.from_str(tmp), std.path.OsPath.from_str("$dir/$name"))?
+    std.sys.Fs.remove(tmp)?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
+}
+
+fn same(path: str, digest: str) -> bool needs { std.sys.Fs } {
+    let raw = read(path) ?? ""
+    !raw.is_empty() && hash(raw) == digest
+}
+
+// Historical results do not become new authority. Even a changed candidate
+// can inspect the original decision, but cannot borrow its applicability.
+fn inspect(dir: str, human: bool) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let prior = read("$dir/reserved.json")?
+    let raw = read("$dir/report.json")?
+    if read("$dir/commit")? != hash(raw) { return 3 }
+    let parsed = try std.json.decode<Reservation>(prior)
+    let .Ok(r) = parsed else { return 3 }
+    let decoded = try std.json.decode<Report>(raw)
+    let .Ok(v) = decoded else { return 3 }
+    if v.reservation != hash(prior) || v.attempt != r.attempt || v.binding != r.binding ||
+        v.authority != "none" || v.assessment != assess(v.findings) ||
+        v.started == v.post.is_empty() || !same("$dir/permit.json", r.permit) { return 3 }
+
+    let current = same("$dir/candidate.json", r.binding) && same("$dir/pre.json", r.pre) &&
+        (!v.started || same("$dir/post.json", v.post)) && !std.sys.Fs.exists("$dir/cancelled")? &&
+        now_s() < v.until
+    let state = if current { "current" } else { "stale" }
+    let fields = std.json.encode(v.findings)
+    if human {
+        let f = v.findings
+        let summary = "attempt: ${v.attempt}\nassessment: ${v.assessment}\napplicability: $state\nauthority: none\nstarted: ${v.started}\n"
+        summary.push("Host: files=${f.files} config=${f.config} peers=${f.peers} channels=${f.channels} binary=${f.binary}\n")
+        summary.push("Account: login=${f.login} route=${f.route} quota=${f.quota} included=${f.included}\n")
+        summary.push("protocol=${f.protocol} reaped=${f.reaped} clean=${f.clean}\n")
+        std.sys.Stdio.write_out(summary)?
+    } else {
+        std.sys.Stdio.write_out("{\"attempt\":\"${v.attempt}\",\"assessment\":\"${v.assessment}\",\"applicability\":\"$state\",\"authority\":\"none\",\"started\":${v.started},\"findings\":$fields}\n")?
+    }
+    0
+}

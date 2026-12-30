@@ -1,0 +1,38 @@
+ok: built qualify.main -> qualify
+edge action exit sends prefix stage report inspect applicability reentry
+entry kill -9 0 0 - - 3 - 0
+launch kill -9 0 1 - - 3 - 2
+initialize kill -9 1 1 - - 3 - 2
+thread kill -9 3 1 - - 3 - 2
+exchange kill -9 3 1 - - 3 - 2
+post kill -9 3 1 - - 3 - 2
+return kill -9 3 3 - qualified 0 current 2
+reserved.json-written kill -9 0 0 private - 3 - 0
+reserved.json-fileSynced kill -9 0 0 private - 3 - 0
+reserved.json-linked kill -9 0 1 reserved.json - 3 - 2
+reserved.json-unlinked kill -9 0 1 - - 3 - 2
+reserved.json-dirSynced kill -9 0 1 - - 3 - 2
+report.json-written kill -9 3 1 private - 3 - 2
+report.json-fileSynced kill -9 3 1 private - 3 - 2
+report.json-linked kill -9 3 2 report.json qualified 3 - 2
+report.json-unlinked kill -9 3 2 - qualified 3 - 2
+report.json-dirSynced kill -9 3 2 - qualified 3 - 2
+commit-written kill -9 3 2 private qualified 3 - 2
+commit-fileSynced kill -9 3 2 private qualified 3 - 2
+commit-linked kill -9 3 3 commit qualified 0 current 2
+commit-unlinked kill -9 3 3 - qualified 0 current 2
+commit-dirSynced kill -9 3 3 - qualified 0 current 2
+normal missing 3 3 1 - - 3 - 2
+normal negative 0 0 3 - rejected 0 current 2
+normal lostAck 0 3 3 - qualified 0 current 2
+reserved.json-dirSynced cancel 3 0 1 - - 3 - 2
+post cancel 3 3 1 - - 3 - 2
+report.json-dirSynced cancel 3 3 2 - qualified 3 - 2
+commit-fileSynced cancel 0 3 3 - qualified 0 stale 2
+# expirePermit paused 1798489330.4406793 limit 1798489332 resumed 1798489332.0500968 report.until 1798489632 satisfied 12
+report.json-dirSynced expirePermit 3 3 2 - qualified 3 - 2
+# expirePost paused 1798489332.0654619 limit 1798489334 resumed 1798489334.0500684 report.until 1798489334 satisfied 12
+report.json-dirSynced expirePost 3 3 2 - qualified 3 - 2
+# expirePre paused 1798489334.063804 limit 1798489336 resumed 1798489336.0500977 report.until 1798489336 satisfied 12
+report.json-fileSynced expirePre 3 3 2 - qualified 3 - 2
+32 publication/recovery schedules matched (22 SIGKILL)
