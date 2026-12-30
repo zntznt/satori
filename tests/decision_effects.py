@@ -1,5 +1,5 @@
 """Narrow wording checks, not a proof of behavior or comprehension."""
-from pathlib import Path
+import json
 import unittest
 
 
@@ -14,19 +14,31 @@ class DecisionEffects(unittest.TestCase):
         screen = owner.session(f"+\ndraft\n{owner.job}\nyes\nn\n1\nq\n").lower()
         self.assertIn("preference", screen)
         self.assertIn("armed revision", screen)
+        self.assertNotIn("local feedback only", screen)
 
     def test_hosted_copy(self):
-        # No live credentials or recorded jobs enter verification. Inspect
-        # the direct branch; indirect or unfamiliar wording needs review.
-        source = Path("src/terminal.blood").read_text()
-        detail = source.split("fn menu_detail(", 1)[1].split("\nfn ", 1)[0]
-        common, guard, rest = detail.partition('if view.launch == "contained_codex" {')
-        self.assertTrue(guard, "no direct hosted explanation")
-        hosted = rest.partition("} else {")[0].lower()
-        self.assertIn("local feedback", hosted)
-        self.assertIn("no worker", hosted)
-        self.assertNotIn("scope comparison may run", common.lower() + hosted,
-                         "hosted reviews cannot run a scope comparison")
+        # Exercise the release, including the normal registration path.
+        # The disposable fixture supplies a fake peer and synthetic account.
+        import live_turn
+        owner = live_turn.Live()
+        self.addCleanup(owner.doCleanups)
+        owner.setUp()
+        owner.wizard()
+        created = owner.drive(owner.create + owner.submit + "q\n")
+        self.assertIn("Registered label.", created)
+        sent = owner.wire.read_bytes()
+        screen = owner.drive("1\nq\n").lower()
+        self.assertIn("needs_review", screen)
+        self.assertIn("preference", screen)
+        self.assertIn("local feedback", screen)
+        self.assertIn("no worker", screen)
+        self.assertNotIn("armed revision", screen)
+        self.assertNotIn("scope comparison", screen)
+        self.assertNotIn("scope check", screen)
+        self.assertEqual(owner.wire.read_bytes(), sent)
+        self.assertEqual(owner.call("history", owner.store, "label"), [])
+        self.assertEqual(sum(json.loads(line)["method"] == "turn/start"
+                             for line in sent.splitlines()), 1)
 
 
 if __name__ == "__main__":

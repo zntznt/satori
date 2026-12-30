@@ -279,7 +279,7 @@ if {mode!r} == "unclean": sys.exit(1)
         child = self.saved / "label-rev"
         out = self.drive("1\ne\nq\n")
         self.assertIn("Manual wording: failed -> passed", out)
-        self.assertIn("Hosted wording (static): failed -> failed", out)
+        self.assertIn("Hosted wording (runtime, simulated peer): failed -> failed", out)
         self.assertNotIn("untrusted marker", out)
         choose = "j\nlabel\ne\n1\n"
         cancel = self.drive(choose + "60\nno\nq\n")

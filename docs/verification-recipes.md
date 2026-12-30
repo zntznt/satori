@@ -102,7 +102,7 @@ Only use for reviewed drafts, not hostile code or untrusted toolchains.
 
 ## Comparison evidence
 
-The terminal-linux-v2 adapter records both sides automatically, including
+The terminal-linux-v3 adapter records both sides automatically, including
 failed checks. Exit 0 means both sides passed; exit 1 means at least one
 build or check failed. An interrupted, oversized or incomplete pair is
 not recorded as a completed comparison. The private run directory holds
@@ -117,7 +117,7 @@ Read the history without the run directory or another build:
 ```
 
 Each record compares release build, terminal regressions, manual wording
-(runtime) and hosted wording (static source check, **not** a live hosted
+(runtime) and hosted wording (runtime with a simulated peer, **not** a live hosted
 test). Failed means the check did not pass; inspect the private logs to
 distinguish an assertion from a test error. A failed build skips tests.
 No automated verdict about comprehension or whether to merge follows.
@@ -160,3 +160,44 @@ not captured output. A saved suggestion is ordinary reviewer feedback,
 not a new owner decision or a live reference to mutable evidence. The
 selected record must still match before saving. Missing or damaged
 evidence cannot supply feedback and does not prevent manual review.
+
+### Runtime coverage
+
+The terminal-review-v2 recipe pins the offline peer fixtures and supervisor
+alongside the release sources. decision-effects-v2 opens a disposable
+contained review using the compiled CLI and simulated account, model and
+transport. It checks the displayed decision text and verifies that viewing
+the review neither sends another turn nor records a decision. It needs no
+provider login or network. Earlier terminal-linux-v2 evidence remains
+readable and is explicitly labeled **static**; it cannot qualify a change
+for the detached worktree step.
+
+## Preparing a detached change
+
+Use this only with a trusted, clean Satori Git checkout, normal local Git
+configuration and hooks, and no concurrent writers. Review the full diff
+first. To create a separate working copy for inspection:
+
+```sh
+dir=$(mktemp -d "$HOME/.cache/satori-change.XXXXXXXX")
+scripts/prepare-terminal preview "$store" effect-preview "$dir"
+# Check the base, plan, original and replacement hashes and destination.
+scripts/prepare-terminal prepare "$store" effect-preview "$dir" TOKEN_FROM_PREVIEW
+git -C "$dir/tree" diff -- src/terminal.blood
+```
+
+Preview does not write the change. The token binds the checkout, HEAD,
+review, owner history, verification inputs, matching evidence, adapter
+and private destination. It is not a signature. Preparation requires a
+current review awaiting a decision or kept locally, and all matching v3
+runs must pass every candidate check. Failed baseline checks are allowed.
+A deferred or rejected review, old static run alone, different inputs,
+dirty checkout or reused directory cannot qualify.
+
+Preparation rechecks the review, stages pinned bytes, registers a detached
+Git worktree and replaces only its terminal source. The shared Git
+repository gains worktree metadata, not a new branch or commit. The
+active checkout, owner decision and merge authority are unchanged.
+A prepared copy is **not** a sandbox: inspect it, do not run it blindly.
+If preparation stops midway, inspect the private directory and
+`git worktree list`; never reuse a partial destination.

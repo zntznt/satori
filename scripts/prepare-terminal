@@ -1,0 +1,80 @@
+#!/bin/bash
+# Trusted local Git adapter. Produce a detached review copy, never merge.
+set -euo pipefail
+shopt -s inherit_errexit
+umask 077
+export PATH=/usr/bin:/bin
+cd "$(dirname "$(realpath -e "$0")")/.."
+die() { echo "prepare-terminal: $*" >&2; exit 2; }
+sha() { sha256sum | cut -d' ' -f1; }
+[[ ($# == 4 && $1 == preview) || ($# == 5 && $1 == prepare) ]] ||
+    die 'preview STORE ID EMPTY_DIR | prepare STORE ID EMPTY_DIR PREVIEW_SHA'
+store=$2 id=$3 dir=$4
+target=src/terminal.blood
+recipe=examples/verification/terminal.json
+[[ $dir == "$(realpath -e "$dir")" && ${dir%/*} == "$HOME/.cache" &&
+   -d $dir && $(stat -c '%u:%a' "$dir") == "$UID:700" ]] || die 'expected private directory under ~/.cache'
+exec 9<"$dir"
+flock -n 9 || die 'busy'
+[[ -z $(find "$dir" -mindepth 1 -print -quit) ]] || die 'already used'
+[[ $(git rev-parse --show-toplevel) == "$PWD" ]] || die 'wrong checkout'
+base=$(git rev-parse --verify HEAD)
+clean() {
+    local status
+    status=$(git status --porcelain --untracked-files=normal) || die "cannot inspect checkout"
+    [[ $(git rev-parse HEAD) == "$base" && -z $status ]] ||
+        die 'expected unchanged clean checkout'
+}
+snapshot() {
+    local review history preview evidence
+    clean
+    review=$(./satori work situation "$store" "$id" --json) || die "review unavailable"
+    history=$(./satori work history "$store" "$id" --json) || die "history unavailable"
+    jq -e --argjson h "$(jq -c 'map(.action.kind)' <<<"$history")" '.situation.health=="current" and
+        (.situation.attention=="needs_review" or
+         (.situation.attention=="answered" and any($h[]; .=="keep_draft")))' \
+        <<<"$review" >/dev/null || die 'review is deferred, rejected or unavailable'
+    preview=$(./satori work verification-plan "$store" "$id" "$recipe" --json)
+    evidence=$(./satori work verification-evidence "$store" "$id" --json)
+    jq -ceS --argjson p "$preview" --arg h "$(sha <<<"$history")" --arg target "$target" '
+        [.[] | select(.plan==$p.digest and .review==$p.plan.review and .proposal==$p.plan.proposal
+            and .before_tree==$p.plan.before_tree and .after_tree==$p.plan.after_tree
+            and .adapter=="terminal-linux-v3" and .target==$target)]
+        | select(length>0 and all(.[]; .after | .build=="passed" and .terminal=="passed"
+            and .manual=="passed" and .hosted=="passed"))
+        | {records:.,history:$h,plan:$p.digest,input:($p.plan.inputs[]|select(.file==$target))}
+    ' <<<"$evidence" || die 'need passing runtime evidence for the exact current plan'
+}
+data=$(snapshot)
+plan=$(jq -er .plan <<<"$data")
+before=$(jq -er .input.before <<<"$data")
+after=$(jq -er .input.after <<<"$data")
+[[ $(git show "$base:$target" | sha) == "$before" ]] || die 'base does not match'
+token=$(printf '%s\0' detached-review-v1 "$PWD" "$base" "$store" "$id" "$dir" \
+    "$(stat -c %d:%i "$dir")" "$(sha < scripts/prepare-terminal)" "$data" | sha)
+if [[ $1 == preview ]]; then
+    jq -n --arg base "$base" --arg plan "$plan" --arg before "$before" --arg after "$after" \
+        --arg path "$dir/tree/$target" --arg token "$token" \
+        '{$base,$plan,$before,$after,$path,$token,effect:"One unstaged change in a detached worktree. No commit or merge."}'
+    exit
+fi
+[[ $5 == "$token" ]] || die 'preview mismatch'
+mkdir -m700 "$dir/inputs"
+./satori work verification-stage "$store" "$id" "$recipe" "$plan" "$dir/inputs" --json
+draft="$dir/inputs/after/$target"
+[[ $(sha < "$draft") == "$after" ]] || die 'draft mismatch'
+git worktree add --detach "$dir/tree" "$base"
+cd "$dir/tree"
+tree_status=$(git status --porcelain)
+[[ -f $target && ! -L $target && $(stat -c %h "$target") == 1 &&
+   $(sha < "$target") == "$before" && -z $tree_status ]] || die 'unexpected worktree'
+cd - >/dev/null
+[[ $(snapshot) == "$data" ]] || die 'review changed; inspect detached copy'
+install -m600 "$draft" "$dir/replacement"
+[[ $(sha < "$dir/replacement") == "$after" ]] || die 'copy changed'
+mv -T "$dir/replacement" "$dir/tree/$target"
+[[ $(git -C "$dir/tree" status --porcelain) == " M $target" &&
+   $(sha < "$dir/tree/$target") == "$after" ]] || die 'inspect detached worktree'
+clean
+printf '%s\n' "$token" > "$dir/prepared"
+echo "Detached change ready: $dir/tree/$target. No commit or merge."

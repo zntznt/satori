@@ -24,7 +24,7 @@ pin=$(jq -er '.digest' <<<"$preview_json")
 jq -e '.plan.target=="src/terminal.blood"' <<<"$preview_json" >/dev/null || die 'unsupported target'
 # Exact ordered check set, effects and selectors. Limits remain configurable.
 shape=$(jq -cS '.plan.recipe|del(.limits)' <<<"$preview_json" | sha)
-[[ $shape == 51edf1c3665a586c674728873953006c8593f81812846c9b0ba5a9de030157e6 ]] ||
+[[ $shape == 0baa2b57049f3aeda4f3ec480c7a7895f16b3001187c2144a4f869f3560a3dd8 ]] ||
     die 'unresolved recipe'
 read -r seconds mem cpus cap < <(jq -r '.plan.recipe.limits |
     [.seconds_per_side,.memory_mib,.cpu_count,.output_bytes_per_side]|@tsv' <<<"$preview_json")
@@ -39,11 +39,11 @@ identity() {
         /usr/bin/{python3,ld,bash,timeout,systemd-run} | sha
 }
 tools=$(identity)
-grant=$(printf '%s\0' terminal-linux-v2 "$PWD" "$store" "$id" "$dir" "$(stat -c %d:%i "$dir")" \
+grant=$(printf '%s\0' terminal-linux-v3 "$PWD" "$store" "$id" "$dir" "$(stat -c %d:%i "$dir")" \
     "$expiry" "$pin" "$tools" | sha)
 if [[ $1 == resolve ]]; then
     jq --arg grant "$grant" --arg tools "$tools" --arg expires "$expiry" \
-        '{adapter:"terminal-linux-v2",plan:.digest,target:.plan.target,checks:.plan.recipe.checks,
+        '{adapter:"terminal-linux-v3",plan:.digest,target:.plan.target,checks:.plan.recipe.checks,
           limits:.plan.recipe.limits,requested:.plan.recipe.requested,$tools,$expires,
           grant_digest:$grant,authorized:false,executed:false}' <<<"$preview_json"
     exit
@@ -85,6 +85,7 @@ scoped() {
         /bin/bash -ec '
             cp -R /inputs project
             cd project
+            chmod 700 scripts/check-codex
             /opt/blood/blood build --release -o satori || exit 20
             result=0
             python3 -B tests/terminal.py -q || result=1

@@ -104,6 +104,11 @@ the temporary run directory.
 **[5D.6C.4: findings in review](verification-recipes.md#using-findings-in-a-revision)**
 shows historical checks and lets reviewers select a failed comparison to
 prepare feedback without contacting a worker.
+**[Runtime review checks](verification-recipes.md#runtime-coverage)** exercise both
+manual and simulated hosted decisions using the compiled application.
+**[Detached review copy](verification-recipes.md#preparing-a-detached-change)**
+prepares one tested terminal draft in a separate Git worktree without
+changing the active checkout or recording a decision.
 
 [5E.1 manual work orders](work.md#define-a-manual-work-order)
 now accept owner-defined single-file tasks without execution authority.

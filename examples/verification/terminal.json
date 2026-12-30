@@ -1,11 +1,13 @@
 {
   "version": "verification-recipe-v1",
-  "id": "terminal-review-v1",
+  "id": "terminal-review-v2",
   "files": [
     "package.blood",
     "examples/export/packet.json", "examples/export/fixture.json",
     "examples/export/baseline.csv", "examples/export/candidate.csv",
     "tests/assignment.py", "tests/dispatch.py", "tests/work_order.py",
+    "scripts/check-codex", "examples/work/resources.json",
+    "tests/live_turn.py", "tests/coding_guard.py", "tests/connection.py", "tests/admission.py",
     "tests/workspace.py", "tests/terminal.py", "tests/decision_effects.py", "examples/work/review-context.json"
   ],
   "groups": [{"directory": "src", "suffix": ".blood"}],
@@ -13,7 +15,7 @@
     {"kind": "inspect", "capability": "single-target-v1"},
     {"kind": "build", "capability": "blood-release-v1"},
     {"kind": "test", "capability": "terminal-regression-v1"},
-    {"kind": "test", "capability": "decision-effects-v1"}
+    {"kind": "test", "capability": "decision-effects-v2"}
   ],
   "limits": {"seconds_per_side": 180, "memory_mib": 4096, "cpu_count": 2, "output_bytes_per_side": 65536},
   "requested": {"build": true, "run_tests": true, "network": false, "write_checkout": false}
