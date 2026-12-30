@@ -34,6 +34,7 @@ fn handoff(dir: str, plan: Plan, h: History) -> u8 needs { std.sys.Fs, std.sys.S
     let assessment: Option<Report> = .None
     let next_step = ""
     let needs_comparison = false
+    let outstanding = ""
     if std.sys.Fs.exists(m.fixture)? {
         let actual = fingerprint(m.fixture) ?? ""
         if actual != plan.inputs.fixture {
@@ -48,6 +49,9 @@ fn handoff(dir: str, plan: Plan, h: History) -> u8 needs { std.sys.Fs, std.sys.S
         for f in report.findings {
             if report.status == "incomplete" && f.criterion == "comparison" &&
                 f.source == "csv-diff" && f.verdict == "missing" { needs_comparison = true }
+            else if f.verdict != "pass" && outstanding.is_empty() {
+                outstanding = "${f.criterion} (${f.source}): ${f.verdict}"
+            }
         }
         assessment = .Some(move report)
     }
@@ -76,7 +80,14 @@ fn handoff(dir: str, plan: Plan, h: History) -> u8 needs { std.sys.Fs, std.sys.S
             next_step = "Full comparison needs the pinned fixture. If it stays missing, this plan permits a header check on an eligible step. It can cost the last attempt even if the first lines are unusable. If the pinned fixture returns before the step, full comparison takes priority. Request a step only if either use is acceptable."
         }
     } else if needs_comparison {
-        if allowance == "exhausted" || allowance == "expired" {
+        let last = ""
+        if !h.results.is_empty() { last = h.results[h.results.len() - 1].finding.clone() }
+        if last == "exports differ" || last == "exports identical" {
+            next_step = "Recorded observation: $last. Review against the request; byte comparison alone does not explain the cause. No automatic acceptance."
+            if !outstanding.is_empty() {
+                next_step = "Recorded observation: $last. Separate evidence still required for $outstanding. Ask ${p.agreement.owner} to supply it or authorize that work, not another byte comparison."
+            }
+        } else if allowance == "exhausted" || allowance == "expired" {
             next_step = "Cause unknown. Ask ${p.agreement.owner} whether to authorize a new comparison on the verified inputs."
         } else if allowance == "paused" {
             next_step = "Wait for the operator. The comparison is still missing."

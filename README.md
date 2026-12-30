@@ -16,6 +16,11 @@ Satori should return something like this:
 
 A new session doesn't renew a budget. A passing test on another revision doesn't establish success. Accepting the explanation doesn't authorize a release.
 
+**Pick up a delayed export investigation:** from the packet directory,
+[wait for the pinned input](docs/recovery.md#continue-an-interrupted-investigation)
+with `satori continue --run DIR --wait 300`. The remaining attempt is for
+the full comparison only; no manual request ID or fallback choice is needed.
+
 **Open the owner workspace:** [use the interactive terminal menu](docs/worker-dispatch.md#use-the-terminal-workspace) with `./satori workspace STORE`. Browse manual reviews, inspect complete changes and record a response without copying tokens.
 
 **Browse owner situations:** [register collected manual orders and inspect what needs attention](docs/worker-dispatch.md#browse-owner-situations). Reading a situation never collects or executes a return.

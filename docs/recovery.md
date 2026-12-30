@@ -45,6 +45,31 @@ priority. Set `allow_header_check` false **before the first step** for a strict
 run: the missing fixture then leaves the second attempt unspent. To run
 the recovery suite, use `python3 tests/recovery.py -v` after the build.
 
+## Continue an interrupted investigation
+
+A fresh process can take over after the first comparison recorded a missing
+fixture. Give it the packet directory and the original absolute run directory.
+From the packet directory, run this **instead of** the second step above:
+
+```sh
+"$bin" continue --run "$run" --wait 300
+```
+
+Restore the pinned fixture from another process using an atomic rename.
+The watcher checks once per second, releasing the run lock between checks.
+Omit `--wait` or use zero for a single check. This is a foreground command
+suitable for a headless session, not a persistent service. It may spend one
+existing attempt on the full comparison, never on headers. A manual `step`
+can still take the permitted fallback. Whichever wins, the other process
+must respect the same ledger. Waiting never extends the delegation.
+
+If the wait ends without pickup, `timeout` leaves the attempt available.
+A changed input is not a replacement; restore the pinned bytes. If a claim
+has no result, reconcile it rather than trying again. When the comparison
+finishes, the command returns the current handoff, also available through
+`handoff` later. A byte difference answers whether the exports differ, not
+why. The original assessment and owner decision remain independent.
+
 ## Read the handoff after a restart
 
 From the packet directory, `satori handoff --run DIR` reads the existing

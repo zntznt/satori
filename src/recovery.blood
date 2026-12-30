@@ -118,7 +118,7 @@ fn finish(dir: str, mut h: History, finding: str) needs { std.sys.Fs } fails { s
     h.results.push(move outcome)
 }
 
-fn dispatch(dir: str, plan: Plan, key: str, request: str, mut h: History) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+fn dispatch(dir: str, plan: Plan, key: str, request: str, primary_only: bool, mut h: History) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     for c in h.claims {
         if c.request == request { return emit(h, "replay", "Already consumed. No new work.")? }
     }
@@ -155,6 +155,8 @@ fn dispatch(dir: str, plan: Plan, key: str, request: str, mut h: History) -> u8 
         let info = try std.sys.Fs.lstat(m.fixture)
         if info is .Err(e) {
             if !(e.kind is .NotFound) { return invalid(io_error, true)? }
+            // Internal wait signal. Never turn a delayed primary into a fallback.
+            if primary_only { return 4 }
             if !plan.allow_header_check { return emit(h, "blocked", "Await the fixture. No fallback authorized.")? }
             task = "headers"
         } else {
@@ -164,6 +166,11 @@ fn dispatch(dir: str, plan: Plan, key: str, request: str, mut h: History) -> u8 
                 return emit(h, "hold", "Restored fixture does not match the pinned fixture. Restore the original before retrying.")?
             }
         }
+    }
+    // Hash potentially large files only when the fixture has returned.
+    if primary_only && ((fingerprint(m.baseline) ?? "") != plan.inputs.baseline ||
+        (fingerprint(m.candidate) ?? "") != plan.inputs.candidate) {
+        return emit(h, "hold", "Baseline or candidate changed. No attempt spent.")?
     }
     let i = h.claims.len() + 1
     let c = Reservation { plan: key.clone(), slot: i, request: request.clone(), task: task.clone() }
@@ -178,6 +185,7 @@ fn dispatch(dir: str, plan: Plan, key: str, request: str, mut h: History) -> u8 
     }
     let finding = observe(m, plan, task)?
     finish(dir, mut h, finding)?
+    if primary_only { return handoff(dir, plan, h)? }
     if finding == "missing fixture" {
         if h.remaining == 0 { return emit(h, "exhausted", "Fixture missing. Ask the owner for a new delegation.")? }
         if !plan.allow_header_check { return emit(h, "blocked", "Await the fixture. No fallback authorized.")? }
@@ -186,11 +194,35 @@ fn dispatch(dir: str, plan: Plan, key: str, request: str, mut h: History) -> u8 
     emit(h, "recorded", "Inspect the finding; no automatic acceptance.")?
 }
 
+struct Continuation {
+    first: str,
+    began: u64,
+    wait_seconds: u64,
+}
+
 fn worker(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let wait: u64 = 0
+    if args[0] == "continue" && args.len() == 5 && args[3] == "--wait" {
+        wait = std.json.decode<u64>(args[4]) ?? return invalid("expected whole seconds", true)?
+        if args[4] != "$wait" { return invalid("expected whole seconds", true)? }
+    }
+    let watch = Continuation { first: "", began: std.sys.Clock.now(), wait_seconds: wait }
+    loop {
+        let code = worker_locked(args, mut watch)?
+        if code != 4 { return code }
+        // Close the locked descriptor before sleeping. Other readers, a manual
+        // fallback and a replacement process must all be able to make progress.
+        std.sys.Clock.sleep(std.time.millis(1000))
+    }
+}
+
+fn worker_locked(args: Vec<str>, mut watch: Continuation) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     let verb = args[0]
-    let count = if verb == "status" || verb == "handoff" { 3 } else { 4 }
+    let follow = verb == "continue"
+    let count = if follow && args.len() == 5 && args[3] == "--wait" { 5 }
+        else if follow || verb == "status" || verb == "handoff" { 3 } else { 4 }
     if args.len() != count || args[1] != "--run" || count == 4 && !identifier(args[3]) {
-        return invalid("expected status|handoff --run DIR or step|reconcile --run DIR REQUEST", true)?
+        return invalid("expected continue --run DIR [--wait SECONDS], status|handoff --run DIR or step|reconcile --run DIR REQUEST", true)?
     }
     let dir = args[2]
     if !dir.starts_with("/") || dir.ends_with("/") { return invalid("expected absolute run directory", true)? }
@@ -219,6 +251,14 @@ fn worker(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock
     }
     if !restore(dir, plan, key, mut h)? { return invalid("inconsistent history or changed plan", true)? }
     let n = h.claims.len()
+    if follow {
+        if n == 0 { return emit(h, "unstarted", "Continue requires an existing attempt. Review the plan before starting.")? }
+        let first = claim_key(h.claims[0])
+        if !watch.first.is_empty() && watch.first != first {
+            return invalid("delegation changed while waiting; inspect the run", true)?
+        }
+        watch.first = first.clone()
+    }
     if n != h.results.len() {
         if verb != "reconcile" {
             return emit(h, "reconcile", "Unconfirmed reservation. Inspect before marking interrupted.")?
@@ -238,5 +278,19 @@ fn worker(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock
         if n > 0 { return emit(h, "blocked", "Inspect the missing fixture and fallback policy.")? }
         return emit(h, "unstarted", "Check eligibility with a step.")?
     }
-    dispatch(dir, plan, key, args[3], mut h)?
+    if follow {
+        if n != 1 || h.remaining == 0 || h.results[0].finding != "missing fixture" ||
+            expired(plan) || std.sys.Fs.exists("$dir/paused")? {
+            return handoff(dir, plan, h)?
+        }
+        if watch.wait_seconds > 0 && (std.sys.Clock.now() - watch.began) / 1000000000 >= watch.wait_seconds {
+            return emit(h, "timeout", "Wait ended. No attempt spent by this watcher. Inspect handoff or continue again.")?
+        }
+        let request = "continue-${watch.first}"
+        if request == h.claims[0].request { request = "next-${watch.first}" }
+        let code = dispatch(dir, plan, key, request, true, mut h)?
+        if code == 4 && watch.wait_seconds == 0 { return handoff(dir, plan, h)? }
+        return code
+    }
+    dispatch(dir, plan, key, args[3], false, mut h)?
 }

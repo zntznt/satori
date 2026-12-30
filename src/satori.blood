@@ -417,7 +417,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         if n == 3 && (args[0] == "supervise" || args[0] == "local-trial") { return run(args, "", true)? }
         if n == 1 && args[0] == "codex-probe" { return probe()? }
         if n == 1 && (args[0] == "preview" || args[0] == "verify" || args[0] == "preflight") { return run(args, "", true)? }
-        if n > 0 && (args[0] == "handoff" || args[0] == "step" || args[0] == "status" || args[0] == "reconcile") {
+        if n > 0 && (args[0] == "continue" || args[0] == "handoff" || args[0] == "step" || args[0] == "status" || args[0] == "reconcile") {
             return worker(args) ?? invalid("run I/O error: inspect status before retry", true)?
         }
         let assess_cmd = n > 0 && args[0] == "assess"

@@ -41,6 +41,76 @@ class Recovery(unittest.TestCase):
                        "only if either use is acceptable"):
             self.assertIn(phrase, advice)
 
+    def test_continue_waits_for_primary_in_fresh_processes(self):
+        self.assertEqual(self.call("continue")["status"], "unstarted")
+        first = self.call("step", "first")["history"]
+        # Fallback is allowed, but these successors may only spend on the primary.
+        self.assertEqual(self.call("continue")["history"], first)
+        with subprocess.Popen(self.cmd("continue", "--wait", "9"), cwd=self.work,
+                              stdout=subprocess.PIPE) as a, subprocess.Popen(
+                self.cmd("continue", "--wait", "9"), cwd=self.work, stdout=subprocess.PIPE) as b:
+            time.sleep(.35)
+            self.assertIsNone(a.poll())
+            self.assertIsNone(b.poll())
+            self.assertEqual(self.call("status")["history"], first)
+            self.late.rename(self.fixture)
+            for child in (a, b):
+                brief = json.loads(child.communicate(timeout=6)[0])
+                self.assertEqual(child.returncode, 0)
+                self.assertEqual(brief["history"]["claims"][1]["task"], "compare")
+                self.assertEqual(brief["history"]["remaining"], 0)
+                self.assertIn("exports differ", brief["next_step"])
+                self.assertIn("does not explain", brief["next_step"])
+                self.assertEqual(brief["assessment"]["status"], "incomplete")
+        before = self.snapshot()
+        self.assertEqual(self.call("continue"), brief)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_continue_reports_unresolved_criteria(self):
+        packet = json.loads(self.packet.read_text())
+        packet["packet"]["agreement"]["criteria"].append(
+            dict(id="cause", source="trace", independent=True))
+        packet["packet"]["evidence"] = []
+        packet["packet"]["agreement"]["criteria"] = [
+            c for c in packet["packet"]["agreement"]["criteria"] if c["id"] != "schema"]
+        self.packet.write_text(json.dumps(packet))
+        self.save(packet_sha256=sha256(self.packet.read_bytes()).hexdigest())
+        self.call("step", "first")
+        self.late.rename(self.fixture)
+        brief = self.call("continue")
+        self.assertIn("cause (trace): missing", brief["next_step"])
+        self.assertIn("not another byte comparison", brief["next_step"])
+        self.assertIsNone(brief["assessment"]["receipt"])
+
+    def test_continue_cannot_refund_fallback_or_lost_result(self):
+        self.call("step", "first")
+        self.call("step", "fallback")
+        self.late.rename(self.fixture)
+        before = self.snapshot()
+        brief = self.call("continue")
+        self.assertIn("authorize a new comparison", brief["next_step"])
+        self.assertEqual(self.snapshot(), before)
+        (self.store / "result-2.json").unlink()
+        before = self.snapshot()
+        self.assertEqual(self.call("continue")["status"], "reconcile")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_continue_wait_controls_and_drift(self):
+        self.call("step", "first")
+        ledger = self.ledger()
+        self.call("continue", "--wait", "-1", code=2)
+        self.call("continue", "--wait", code=2)
+        self.assertEqual(self.call("continue", "--wait", "1")["status"], "timeout")
+        self.fixture.write_bytes(b"wrong")
+        self.assertEqual(self.call("continue")["status"], "hold")
+        self.late.replace(self.fixture)
+        (self.store / "paused").touch()
+        self.assertEqual(self.call("continue")["allowance"], "paused")
+        (self.store / "paused").unlink()
+        (self.work / "candidate.csv").write_bytes(b"drift")
+        self.assertEqual(self.call("continue")["status"], "hold")
+        self.assertEqual(self.ledger(), ledger)
+
     def test_permission_contrast(self):
         advice = {}
         for allowed in (True, False):
