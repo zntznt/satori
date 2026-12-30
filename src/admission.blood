@@ -22,6 +22,7 @@ struct CodingTerms {
     turns: u64,
     timeout_seconds: u64,
     answer_bytes: u64,
+    resources: Option<ResourceProfile>,
 }
 
 @derive(std.Json)
@@ -71,9 +72,12 @@ fn coding_option(arg: str) -> bool {
     arg == "--included-only" || arg == "--attest-no-extra-charges"
 }
 
-fn coding_terms(d: Delivery, packet: str, model: str, harness: str, expires: i64, policy: str) -> Option<CodingTerms>
+fn coding_terms(d: Delivery, packet: str, model: str, harness: str, expires: i64, policy: str, resources: Option<ResourceProfile>) -> Option<CodingTerms>
     needs { std.sys.Fs } fails { std.sys.IoError } {
     if policy != "coding-v1-offline" && !private_review(policy) { return .None }
+    if resources is .Some(p) {
+        if !owner_attested(policy) || !valid_resources(p) { return .None }
+    }
     if !identifier(model) || harness.len() > 4096 || expires > d.deadline { return .None }
     let .Some(task) = adapter_task(d)? else { return .None }
     let binary = harness_identity(harness)?
@@ -84,7 +88,7 @@ fn coding_terms(d: Delivery, packet: str, model: str, harness: str, expires: i64
         instructions: coding_instructions(), rules: coding_rules(), schema: hash(std.bytes.of_str(edit_schema())),
         model: model.clone(), route: "codex-app-server/chatgpt/subscription-only/no-fallback",
         harness: harness.clone(), harness_digest: move binary, supervisor: verifier_id()?,
-        expires: expires, turns: 1, timeout_seconds: 80, answer_bytes: 4096,
+        expires: expires, turns: 1, timeout_seconds: 80, answer_bytes: 4096, resources: resources.clone(),
     })
 }
 
@@ -93,6 +97,10 @@ fn coding_unused(d: Delivery) -> bool needs { std.sys.Fs } fails { std.sys.IoErr
 }
 
 fn coding_reserved(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    guarded(dir)? || coding_records(dir)?
+}
+
+fn coding_records(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     for name in ["coding-launch", "coding-worker", "coding-turn", "coding-proposal", "coding-reply", "coding-completion",
         "coding-settlement", "coding-dispute", "coding-review", "coding-collected"] {
         if std.sys.Fs.exists("$dir/$name.json")? { return true }
@@ -112,7 +120,17 @@ fn coding_approval(d: Delivery, packet: str, args: Vec<str>, json: bool) -> u8
     let dir = d.job
     let approve = args[1] == "approve-coding"
     let n = if json { args.len() - 1 } else { args.len() }
-    let policy = if args[n - 1] == "--included-only" { "coding-v2-included-only-offline" }
+    let custom = args[n - 2] == "--resources"
+    let resources: Option<ResourceProfile> = .None
+    if custom {
+        let raw = std.sys.Fs.read_regular_bounded_nofollow(args[n - 1], 4096)?
+        let parsed = try std.json.decode_bytes<ResourceProfile>(raw.view_of())
+        let .Ok(profile) = parsed else { return invalid("invalid resource profile", json)? }
+        if !valid_resources(profile) { return invalid("unsupported resource settings", json)? }
+        resources = .Some(move profile)
+    }
+    let policy = if custom { "coding-v3-owner-attested-offline" }
+        else if args[n - 1] == "--included-only" { "coding-v2-included-only-offline" }
         else if args[n - 1] == "--attest-no-extra-charges" { "coding-v3-owner-attested-offline" }
         else { "coding-v1-offline" }
     let parsed = try std.json.decode<i64>(args[5])
@@ -123,13 +141,13 @@ fn coding_approval(d: Delivery, packet: str, args: Vec<str>, json: bool) -> u8
         std.sys.Fs.exists("$dir/coding-consent.json")? {
         return invalid("expected unused job and expiry within ten minutes and job deadline", json)?
     }
-    let .Some(t) = coding_terms(d, packet, args[3], args[4], expires, policy) ?? .None else {
+    let .Some(t) = coding_terms(d, packet, args[3], args[4], expires, policy, resources) ?? .None else {
         return invalid("check source, exact model ID and absolute non-linked native executable", json)?
     }
     let reviewed = hash(std.bytes.of_str(std.json.encode(t)))
     if !approve {
         let notice = if owner_attested(policy) {
-            "\"attestation\":\"I confirm this Codex subscription cannot incur extra charges for this assignment. No credits, paid fallback or retry. Private review only; usage may remain unresolved.\","
+            "\"effective_resources\":${std.json.encode(resource_policy(resources))},\"attestation\":\"I confirm this Codex subscription cannot incur extra charges for this assignment. No credits, paid fallback or retry. Private review only; usage may remain unresolved.\","
         } else { "" }
         send("{\"status\":\"plan\",$notice\"terms\":${std.json.encode(t)},\"digest\":\"$reviewed\",\"authorized\":false}")?
         return 0
@@ -163,10 +181,11 @@ fn check_observations(v: std.json.Value, c: CodingConsent, key: str, now: i64, d
     if !flag(v, "automatic_reload_off", true) || !flag(v, "paid_fallback_off", true) {
         holds.push("billing_unconfirmed")
     }
-    if !included(field(v, "limits"), plan, now) { holds.push("provider_limits_or_credits") }
+    let cutoff = resource_policy(c.terms.resources).stop_at_percent
+    if !included(field(v, "limits"), plan, now, cutoff) { holds.push("provider_limits_or_credits") }
     let fleet = field(v, "fleet")
     let used = number(fleet, "most_restrictive_percent")
-    if label(fleet, "provider") != "codex" || used < 0 || used >= 75 ||
+    if label(fleet, "provider") != "codex" || used < 0 || used >= cutoff ||
         !flag(fleet, "current", true) || !flag(fleet, "allowed", true) { holds.push("shared_quota") }
     if !flag(fleet, "capacity_available", true) { holds.push("local_capacity") }
     let workspace = label(v, "workspace")
@@ -184,9 +203,7 @@ fn check_observations(v: std.json.Value, c: CodingConsent, key: str, now: i64, d
     if owner_attested(c.terms.policy) {
         // Do not silently ignore contrary controls or a positive balance,
         // even if the provider's hasCredits bit says false.
-        let credits = field(field(field(v, "limits"), "rateLimits"), "credits")
-        let balance = field(credits, "balance")
-        if (!balance.is_null() && label(credits, "balance") != "0" && label(credits, "balance") != "0.00") ||
+        if !no_credit_balance(field(field(v, "limits"), "rateLimits")) ||
             (present(v, "included_only") && !simulated_bounds(v, c.terms)) {
             holds.push("owner_attestation_conflict")
         }
@@ -202,6 +219,7 @@ fn coding_admission(d: Delivery, packet: str, evidence: str, json: bool) -> u8
     let holds: Vec<str> = []
     let dir = d.job
     let path = "$dir/coding-consent.json"
+    let resources = default_resources()
     let key = ""
     if !coding_unused(d)? { holds.push("job_already_used") }
     if std.sys.Fs.exists("$dir/cancelled.json")? { holds.push("cancelled") }
@@ -213,11 +231,12 @@ fn coding_admission(d: Delivery, packet: str, evidence: str, json: bool) -> u8
         let .Ok(c) = parsed else { return invalid("invalid coding consent", json)? }
         key = hash(raw.view_of())
         let t = c.terms
+        resources = resource_policy(t.resources)
         if c.reviewed != hash(std.bytes.of_str(std.json.encode(t))) || t.packet != packet ||
             c.approved_at < 0 || c.approved_at >= t.expires || t.expires - c.approved_at > 600 {
             holds.push("invalid_consent_binding")
         } else {
-            let current = coding_terms(d, packet, t.model, t.harness, t.expires, t.policy) ?? .None
+            let current = coding_terms(d, packet, t.model, t.harness, t.expires, t.policy, t.resources) ?? .None
             if current is .Some(expected) {
                 if std.json.encode(expected) != std.json.encode(t) { holds.push("terms_changed") }
             } else { holds.push("source_or_harness_unavailable") }
@@ -235,7 +254,7 @@ fn coding_admission(d: Delivery, packet: str, evidence: str, json: bool) -> u8
     holds.push("live_admission_not_connected")
     let list = std.json.encode(holds)
     if json {
-        send("{\"id\":\"${d.assignment.id}\",\"status\":\"blocked\",\"launch\":\"not_launched\",\"admitted\":false,\"consent\":\"$key\",\"holds\":$list,\"next\":\"Review holds. No live dispatch or fallback.\"}")?
+        send("{\"id\":\"${d.assignment.id}\",\"status\":\"blocked\",\"launch\":\"not_launched\",\"admitted\":false,\"consent\":\"$key\",\"effective_resources\":${std.json.encode(resources)},\"holds\":$list,\"next\":\"Review holds. No live dispatch or fallback.\"}")?
     } else { send("Codex not admitted: ${std.text.join(holds, ", ")}. No launch or transfer.")? }
     3
 }

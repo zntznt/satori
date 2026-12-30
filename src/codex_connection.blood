@@ -1,9 +1,15 @@
 namespace satori
 
+fn no_credit_balance(bucket: std.json.Value) -> bool {
+    let credits = field(bucket, "credits")
+    field(credits, "balance").is_null() || label(credits, "balance") == "0" || label(credits, "balance") == "0.00"
+}
+
 // A visible entry is evidence of listing, not proof that inference will work.
 // This stdio path has neither a task argument nor filesystem capability.
 fn probe_catalog(requested: str, bucket: std.json.Value) -> bool
     needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if !no_credit_balance(bucket) { return false }
     let primary = number(field(bucket, "primary"), "usedPercent")
     let secondary = number(field(bucket, "secondary"), "usedPercent")
     let used = if secondary > primary { secondary } else { primary }
@@ -19,10 +25,10 @@ fn probe_catalog(requested: str, bucket: std.json.Value) -> bool
     false
 }
 
-fn check_codex(model: str, workspace: str) -> u8
+fn check_codex(model: str, workspace: str, cutoff: i64) -> u8
     needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
-    if !identifier(model) || !workspace.starts_with("/") || workspace == "/" { return 2 }
-    let thread = session_handshake(model, workspace, coding_instructions(), coding_rules(), "", true)?
+    if cutoff < 1 || cutoff > 100 || !identifier(model) || !workspace.starts_with("/") || workspace == "/" { return 2 }
+    let thread = session_handshake(model, workspace, coding_instructions(), coding_rules(), "", true, cutoff)?
     if !identifier(thread) {
         std.sys.Stdio.write_err_bytes("Connection held. Check the last stage or transport. No fallback.\n")?
         return 3

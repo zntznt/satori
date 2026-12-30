@@ -12,31 +12,11 @@ if [[ $rc != 3 ]]; then
   printf '%s\n' "$report"
   exit 2
 fi
-guard=unknown
-if fleet admit codex >/dev/null; then
-  guard=pass
-elif [[ $? == 75 ]]; then
-  guard=hold
-fi
-# Conservative snapshot using the Codeboy heavy guard thresholds.
-# Do not take a slot, start work or assume capacity is reserved.
-memory=hold
-storage=hold
-pressure=hold
-if free -m | awk '/^Mem:/ {ok=($NF ~ /^[0-9]+$/ && $NF>=5120)} END {exit !ok}'; then
-  memory=pass
-fi
-if df -Pk -- "$1" | awk 'NR==2 {ok=($4 ~ /^[0-9]+$/ && $4>=2097152)} END {exit !ok}'; then
-  storage=pass
-fi
-if awk '$1=="full" && $2 ~ /^avg10=[0-9]+([.][0-9]+)?$/ {
-    split($2,a,"="); if (a[2]+0 < 5) ok++
-  } END {exit (ok!=2)}' /sys/fs/cgroup/{memory,io}.pressure; then
-  pressure=pass
-fi
-jq -e --arg fleet "$guard" --arg memory "$memory" --arg storage "$storage" --arg pressure "$pressure" '
+profile=$(jq -ec '.effective_resources' <<<"$report") || { printf '%s\n' "$report"; exit 3; }
+checks=$("$root/scripts/codex-capacity" "$1" "$profile") || [[ $? == 75 ]] || exit 2
+jq -e --argjson checks "$checks" '
   select(.admitted == false and .launch == "not_launched")
-  | .local_checks = {fleet:$fleet, memory:$memory, job_storage:$storage, pressure:$pressure}
+  | .local_checks = $checks
   | .holds += [.local_checks | to_entries[] | select(.value!="pass") | "local_" + .key]
 ' <<<"$report"
 exit 3

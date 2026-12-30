@@ -1,45 +1,100 @@
 #!/usr/bin/env bash
-# Transport only. Never route task input, raw peer frames or server logs to the terminal.
+# The optional job mode rehearses the guarded boundary. No turn transport.
 set -eu
 umask 077
-[[ $# == 2 && $1 =~ ^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,95}$ && $2 == /* && -x $2 && -f $2 && ! -L $2 ]] ||
-    { echo 'usage: scripts/check-codex MODEL /absolute/path/to/native/codex' >&2; exit 2; }
+[[ ($# == 2 || $# == 4) && $1 =~ ^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,95}$ && $2 == /* && -x $2 && -f $2 && ! -L $2 ]] ||
+    { echo 'usage: scripts/check-codex MODEL /absolute/path/to/native/codex [JOB CONSENT_SHA]' >&2; exit 2; }
 root=$(cd "$(dirname "$0")/.." && pwd -P)
-[[ -x $root/satori ]] || { echo 'Build Satori first.' >&2; exit 2; }
-fleet admit codex || { echo 'Fleet did not admit the connection check.' >&2; exit 75; }
-workspace=$(mktemp -d /tmp/satori-connect.XXXXXXXX)
+cli=$root/satori
+[[ -x $cli ]] || { echo 'Build Satori first.' >&2; exit 2; }
+job=${3:-}
+claim=
+limits=()
+setup_timeout=30
+state=failed
+client=
+server=
+if (($# == 4)); then
+    [[ $job == /* && $4 =~ ^[0-9a-f]{64}$ ]] || exit 2
+    dir=$HOME/.local/state/satori-codex
+    mkdir -p "$dir"
+    exec 8<"$dir" 9<"$job/coding-consent.json"
+    flock -n 8 && flock -n 9 || { echo 'Another check is running.' >&2; exit 75; }
+    [[ ! -e $dir/pending ]] || { echo 'Unresolved previous run. Inspect before continuing.' >&2; exit 75; }
+else
+    timeout -k 1 5 fleet admit codex || { echo 'Fleet did not admit the connection check.' >&2; exit 75; }
+fi
+capacity() {
+    "$root/scripts/codex-capacity" "$job" "$profile" >&2 ||
+        { echo "Fleet, usage cutoff ($cutoff%) or local capacity held." >&2; exit 75; }
+}
 cleanup() {
-    for pid in "${client:-}" "${server:-}"; do
+    for pid in "$client" "$server"; do
         if [[ -n $pid ]]; then
             kill -TERM "$pid" 2>/dev/null || :
             wait "$pid" 2>/dev/null || :
         fi
     done
     rmdir "$workspace" || { echo 'Inspect nonempty probe workspace.' >&2; exit 3; }
+    if [[ -n $claim ]]; then
+        if [[ -e $job/cancelled.json ]]; then state=cancelled; fi
+        timeout -k 1 5 "$cli" work guard-end "$job" "$claim" "$state" --json || exit 3
+        if [[ $dir/pending -ef $job/coding-guard.json ]]; then unlink "$dir/pending"; fi
+        echo "Rehearsal: $state. No submission or retry." >&2
+        [[ $state != cancelled ]] || exit 3
+    fi
 }
+workspace=$(mktemp -d /tmp/satori-connect.XXXXXXXX)
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM HUP
+trap 'state=cancelled; exit 130' INT
+trap 'state=cancelled; exit 143' TERM HUP
+if [[ -n $job ]]; then
+    profile=$(timeout -k 1 10 "$cli" work guard-preview "$job" "$4" "$1" "$2" "$workspace" --json) ||
+        { echo "Guard refused: $profile" >&2; exit 3; }
+    cutoff=$(jq -er '.stop_at_percent' <<<"$profile")
+    setup_timeout=$(jq -er '.setup_timeout_seconds' <<<"$profile")
+    limits=("$cutoff")
+    capacity
+    record=$(timeout -k 1 10 "$cli" work guard-claim "$job" "$4" "$1" "$2" "$workspace" --json) ||
+        { echo "Guard refused: $record" >&2; exit 3; }
+    claim=$(jq -er '.claim' <<<"$record")
+    [[ $(jq -er '.stop_at_percent' <<<"$record") == "$cutoff" ]] || exit 3
+    ln "$job/coding-guard.json" "$dir/pending"
+    echo "Reserved rehearsal. Satori stops at $cutoff% used; Fleet may stop earlier." >&2
+fi
 echo 'Checking Codex initialization (no turn).' >&2
 coproc PEER {
     cd "$workspace"
     exec env -i HOME="$HOME" PATH=/usr/bin:/bin timeout -k 2 35 "$2" app-server \
-        --forced-login-method chatgpt --listen stdio:// 2>/dev/null
+        --forced-login-method chatgpt --listen stdio:// 8<&- 9<&- 2>/dev/null
 }
 server=$PEER_PID
 reader=${PEER[0]}
 writer=${PEER[1]}
 exec 3<&"$reader" 4>&"$writer"
-env -i PATH=/usr/bin:/bin timeout -k 2 30 "$root/satori" check-codex "$1" "$workspace" <&3 >&4 3<&- 4>&- &
+env -i PATH=/usr/bin:/bin timeout -k 2 "$setup_timeout" "$cli" check-codex "$1" "$workspace" "${limits[@]}" <&3 >&4 3<&- 4>&- 8<&- 9<&- &
 client=$!
-exec 3<&- 4>&- {writer}>&- {reader}<&-
+exec 3<&- {writer}>&- {reader}<&-
+if [[ -n $job ]]; then
+    while kill -0 "$client" 2>/dev/null; do
+        [[ ! -e $job/cancelled.json ]] || exit 3
+        sleep .1
+    done
+fi
 rc=0
 wait "$client" || rc=$?
 client=
 if ((rc)); then
+    if ((rc == 124 || rc == 137)); then state=timeout; fi
     echo "Connection failed or interrupted (client exit $rc)." >&2
     exit 3
 fi
+if [[ -n $job ]]; then
+    capacity 4>&-
+    kill -0 "$server" 2>/dev/null || exit 3
+    timeout -k 1 10 "$cli" work guard-boundary "$job" "$claim" "$1" "$2" "$workspace" --json 4>&- || exit 3
+fi
+exec 4>&-
 rc=0
 wait "$server" || rc=$?
 server=
@@ -47,4 +102,5 @@ if ((rc)); then
     echo "Server did not close normally (exit $rc)." >&2
     exit 3
 fi
+state=checked
 echo 'App-server closed normally.' >&2

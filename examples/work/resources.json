@@ -1,0 +1,8 @@
+{
+  "version": "resources-v1",
+  "stop_at_percent": 75,
+  "min_available_mib": 5120,
+  "min_free_mib": 2048,
+  "max_pressure_percent": 5,
+  "setup_timeout_seconds": 30
+}

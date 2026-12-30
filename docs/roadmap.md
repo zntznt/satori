@@ -72,8 +72,11 @@ and implemented offline. Strict v1 remains the default.
 is implemented offline.
 **[5D.5B: Codex connection](worker-dispatch.md#codex-connection-check-5d5b)**
 demonstrated a real subscription handshake and clean shutdown without a
-turn. Next: 5D.5C, enforce runtime controls before sending any work.
-Live dispatch remains blocked.
+turn. **[5D.5C: runtime rehearsal](worker-dispatch.md#runtime-rehearsal-and-resource-profiles-5d5c)**
+adds approval-bound resource profiles, shared admission, cancellation
+and one-shot setup recovery. This is not a live submission path. Before
+dispatch, demonstrate server containment, recheck the actual sending
+session and bind a new live approval to a single durable reservation.
 
 [5E.1 manual work orders](work.md#define-a-manual-work-order)
 now accept owner-defined single-file tasks without execution authority.

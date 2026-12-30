@@ -1150,6 +1150,59 @@ the most-used window and closed normally. This historical snapshot is
 not an admission record. Offline tests in `tests/connection.py` cover
 protocol shape, rejection, disconnect, cancellation and cleanup.
 
+### Runtime rehearsal and resource profiles (5D.5C)
+
+Use a **disposable** private native job, not a job you want to submit.
+A rehearsal spends the setup reservation and cannot be promoted to a live
+turn. The app-server receives the normal connection probe only.
+
+Copy [resources.json](../examples/work/resources.json) outside the checkout
+and adjust the values for this job. Use the same options at plan and approval:
+
+```sh
+opts=(--attest-no-extra-charges --resources "$profile")
+./satori work coding-plan "$job" "$model" "$harness" "$expires" "${opts[@]}" --json
+# Inspect effective_resources and the exact attestation. Owner approval only:
+./satori work approve-coding "$job" "$model" "$harness" "$expires" "$reviewed_digest" "${opts[@]}" --json
+# Use the consent digest from approval, not the reviewed plan digest.
+scripts/check-codex "$model" "$harness" "$job" "$consent_digest"
+./satori work dispatch-status "$job" --json
+```
+
+| resources-v1 field | Default | Rule |
+|---|---:|---|
+| stop_at_percent | 75 | 1–100; stop at or above this use in **any** provider or Fleet Codex window |
+| min_available_mib | 5120 | Minimum available memory, positive integer |
+| min_free_mib | 2048 | Minimum free space on job filesystem, positive integer |
+| max_pressure_percent | 5 | 1–100; both memory and I/O full avg10 must be below it |
+| setup_timeout_seconds | 30 | 1–30; connection client only, not an inference timeout |
+
+Both MiB fields are bounded at 1073741824. Omit the file for defaults.
+The full profile is copied into the terms when specified; the path is not.
+Changing a value invalidates the reviewed digest. Editing the file after
+approval has no effect. Unknown fields and versions fail closed. A profile
+does not choose a model, grant authority, relax Fleet's independent veto or
+change the absolute session bounds. This release accepts profiles only on
+the owner-attested coding path. Older policies keep their original limits.
+
+The launcher checks the consent, reviewed executable, packet, checkout,
+empty private workspace and capacity before starting, then rechecks inputs
+and local capacity with the server pipe still open. It requires 80 seconds
+of consent lifetime at reservation. The client checks the provider during
+the handshake. No account or task data is written into the resource profile.
+The server process is trusted, **not** confined from the owner's files.
+
+Use `./satori work cancel "$job" --json` in another terminal. Polling covers
+the client wait; other phases honor the marker at checkpoints. Timeout,
+cancellation or an interrupted lease does not re-open the job. A normal
+finish reports `checked` only after the second check and clean server exit.
+Status exits 3 even then: dispatch is still closed. The launcher serializes
+guarded checks under ~/.local/state/satori-codex. A hard link named pending
+keeps the claim after an unclean exit; the job must be on the same filesystem.
+If present, inspect the job and prior process before manual reconciliation.
+Never infer delivery or kill a saved PID from a stale record. Internal
+guard commands record rehearsal facts, not a trusted live grant.
+
 ### Diagnosing a hold
 
 ```sh
@@ -1160,9 +1213,7 @@ scripts/check-coding "$job"
 The first command reads only local records. The second is an optional
 Codeboy Linux diagnostic using a trusted PATH, Fleet and jq. It runs
 `fleet admit codex` (not `fleet agent`) and samples RAM, free space on
-the job filesystem and cgroup memory/I/O pressure. The thresholds are
-5 GiB available RAM, 2 GiB available storage and both full avg10 values
-below 5. These snapshots do not reserve capacity or prove the provider
+the job filesystem and cgroup memory/I/O pressure. It uses the same resource profile as the guarded rehearsal. These snapshots do not reserve capacity or prove the provider
 will bill a turn to a subscription. Missing or failed checks add holds.
 Exit 3 means blocked, 2 denotes an invalid request or I/O error.
 
@@ -1175,8 +1226,8 @@ refer to the consent digest, be no older than 30 seconds, not predate
 approval and not come from the future. Checks include:
 
 - ChatGPT subscription type, ordinary usage, consistent limit projections,
-  windows below 75%, credit restrictions, reload and paid fallback disabled.
-- Current shared quota, most restrictive usage below 75%, local capacity.
+  windows below the reviewed cutoff, credit restrictions, reload and paid fallback disabled.
+- Current shared quota, most restrictive usage below the reviewed cutoff, local capacity.
 - Exact model, empty history, isolated tools, read-only sandbox, no workspace
   network, separate workspace, owner-store isolation and no substitution.
 - Bounded termination and resolved prior work for all policies. Strict v1

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Read the effective profile from Blood. No execution or policy selection.
+set -euo pipefail
+export LC_ALL=C
+read -r cutoff memory storage pressure < <(jq -er '
+    [.stop_at_percent,.min_available_mib,.min_free_mib,.max_pressure_percent]
+    | select(all(.[]; type=="number" and .>0)) | @tsv' <<<"$2")
+guard=unknown
+if timeout -k 1 5 fleet admit codex >/dev/null; then guard=pass
+elif [[ $? == 75 ]]; then guard=hold
+fi
+quota=hold
+if [[ $guard == pass ]] &&
+timeout -k 1 5 fleet quota | awk -v stop="$cutoff" '
+  /^codex / {
+    if (++rows != 1 || $0 !~ /^codex (normal|conserve|focused only) [|] /) exit 1
+    sub(/^[^|]*[|] /,"")
+    n=split($0,w,/, /)
+    if (!n || n%2) exit 1
+    for (i=1; i<=n; i+=2) {
+      if (w[i] !~ /^[^ ]+ [0-9]+([.][0-9]+)?% used$/ || w[i+1] !~ /^resets /) exit 1
+      split(w[i],parts," ")
+      if (parts[2]+0 >= stop) exit 1
+    }
+  }
+  END { if (rows!=1) exit 1 }
+'; then quota=pass; fi
+ram=hold
+disk=hold
+psi=hold
+if free -m | awk -v min="$memory" '/^Mem:/ {ok=($NF ~ /^[0-9]+$/ && $NF>=min)} END {exit !ok}'; then ram=pass; fi
+if df -Pk -- "$1" | awk -v min="$storage" 'NR==2 {ok=($4 ~ /^[0-9]+$/ && $4>=min*1024)} END {exit !ok}'; then disk=pass; fi
+if awk -v max="$pressure" '$1=="full" && $2 ~ /^avg10=[0-9]+([.][0-9]+)?$/ {
+    split($2,a,"="); if (a[2]+0 < max) ok++
+} END {exit (ok!=2)}' /sys/fs/cgroup/{memory,io}.pressure; then psi=pass; fi
+jq -n --arg fleet "$guard" --arg quota "$quota" --arg memory "$ram" --arg storage "$disk" --arg pressure "$psi" '
+    {fleet:$fleet, quota:$quota, memory:$memory, job_storage:$storage, pressure:$pressure}'
+[[ $guard == pass && $quota == pass && $ram == pass && $disk == pass && $psi == pass ]] || exit 75

@@ -1,0 +1,39 @@
+namespace satori
+
+// Resource policy is data, not authority. A profile cannot select a process,
+// provider or billing method. Independent scheduler vetoes still apply.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct ResourceProfile {
+    version: str,
+    stop_at_percent: i64,
+    min_available_mib: i64,
+    min_free_mib: i64,
+    max_pressure_percent: i64,
+    setup_timeout_seconds: i64,
+}
+
+fn default_resources() -> ResourceProfile {
+    ResourceProfile { version: "resources-v1", stop_at_percent: 75,
+        min_available_mib: 5120, min_free_mib: 2048, max_pressure_percent: 5,
+        setup_timeout_seconds: 30 }
+}
+
+fn valid_resources(p: ResourceProfile) -> bool {
+    p.version == "resources-v1" && p.stop_at_percent >= 1 && p.stop_at_percent <= 100 &&
+        p.min_available_mib > 0 && p.min_available_mib <= 1073741824 &&
+        p.min_free_mib > 0 && p.min_free_mib <= 1073741824 &&
+        p.max_pressure_percent > 0 && p.max_pressure_percent <= 100 &&
+        p.setup_timeout_seconds >= 1 && p.setup_timeout_seconds <= 30
+}
+
+fn resource_policy(option: Option<ResourceProfile>) -> ResourceProfile {
+    if option is .Some(p) { return p.clone() }
+    default_resources()
+}
+
+fn stop_percent(text: str) -> i64 {
+    let n = std.json.decode<i64>(text) ?? 0
+    if n < 1 || n > 100 || "$n" != text { return 0 }
+    n
+}

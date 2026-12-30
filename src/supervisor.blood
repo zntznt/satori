@@ -79,12 +79,12 @@ fn isolated(r: std.json.Value, model: str, workspace: str) -> bool {
         flag(sandbox, "networkAccess", false) && field(r, "serviceTier").is_null()
 }
 
-fn within_window(w: std.json.Value, now: i64) -> bool {
+fn within_window(w: std.json.Value, now: i64, cutoff: i64) -> bool {
     let used = number(w, "usedPercent")
-    used >= 0 && used < 75 && number(w, "resetsAt") > now && number(w, "windowDurationMins") > 0
+    used >= 0 && used < cutoff && number(w, "resetsAt") > now && number(w, "windowDurationMins") > 0
 }
 
-fn safe_bucket(limits: std.json.Value, plan: str, now: i64) -> bool {
+fn safe_bucket(limits: std.json.Value, plan: str, now: i64, cutoff: i64) -> bool {
     let credits = field(limits, "credits")
     let second = field(limits, "secondary")
     let secondary = try limits.get("secondary")
@@ -92,8 +92,8 @@ fn safe_bucket(limits: std.json.Value, plan: str, now: i64) -> bool {
     label(limits, "limitId") == "codex" && label(limits, "planType") == plan &&
         flag(credits, "hasCredits", false) && flag(credits, "unlimited", false) &&
         flag(limits, "spendControlReached", false) && field(limits, "individualLimit").is_null() &&
-        field(limits, "rateLimitReachedType").is_null() && within_window(field(limits, "primary"), now) &&
-        (second.is_null() || within_window(second, now))
+        field(limits, "rateLimitReachedType").is_null() && within_window(field(limits, "primary"), now, cutoff) &&
+        (second.is_null() || within_window(second, now, cutoff))
 }
 
 // safe_bucket already checked types, ranges and the presence of both slots.
@@ -119,12 +119,12 @@ fn same_balance(a: std.json.Value, b: std.json.Value) -> bool {
     false
 }
 
-fn included(r: std.json.Value, plan: str, now: i64) -> bool {
+fn included(r: std.json.Value, plan: str, now: i64, cutoff: i64) -> bool {
     if !flag(r, "ordinaryUsageAllowed", true) { return false }
     // Codex projects the same usage read twice. Never choose the more favorable view.
     let a = field(r, "rateLimits")
     let b = field(field(r, "rateLimitsByLimitId"), "codex")
-    if !safe_bucket(a, plan, now) || !safe_bucket(b, plan, now) { return false }
+    if !safe_bucket(a, plan, now, cutoff) || !safe_bucket(b, plan, now, cutoff) { return false }
     present(a, "individualLimit") == present(b, "individualLimit") &&
         present(a, "rateLimitReachedType") == present(b, "rateLimitReachedType") &&
         same_balance(field(a, "credits"), field(b, "credits")) &&
@@ -138,10 +138,10 @@ fn setup(p: Permit, workspace: str) -> str needs { std.sys.Stdio, std.sys.Clock 
 
 fn setup_session(requested: str, workspace: str, instructions: str, rules: str, expected_plan: str) -> str
     needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
-    session_handshake(requested, workspace, instructions, rules, expected_plan, false)?
+    session_handshake(requested, workspace, instructions, rules, expected_plan, false, default_resources().stop_at_percent)?
 }
 
-fn session_handshake(requested: str, workspace: str, instructions: str, rules: str, expected_plan: str, probe_only: bool) -> str
+fn session_handshake(requested: str, workspace: str, instructions: str, rules: str, expected_plan: str, probe_only: bool, cutoff: i64) -> str
     needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     send("{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"satori_pilot\",\"version\":\"0.1.0\"},\"capabilities\":{\"experimentalApi\":true}}}")?
     if label(response(1)?, "userAgent").is_empty() { return "" }
@@ -169,7 +169,7 @@ fn session_handshake(requested: str, workspace: str, instructions: str, rules: s
     if probe_only { std.sys.Stdio.write_err_bytes("ChatGPT subscription. Checking usage windows and credit controls.\n")? }
     send("{\"id\":4,\"method\":\"account/rateLimits/read\",\"params\":{}}")?
     let limits = response(4)?
-    if !included(limits, plan, std.sys.Clock.wall().ns / 1000000000) { return "" }
+    if !included(limits, plan, std.sys.Clock.wall().ns / 1000000000, cutoff) { return "" }
     if probe_only && !probe_catalog(requested, field(limits, "rateLimits"))? { return "" }
     label(field(thread, "thread"), "id")
 }

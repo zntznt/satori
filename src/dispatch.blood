@@ -203,6 +203,8 @@ fn dispatch_job(dir: str, args: Vec<str>, json: bool) -> u8
         !std.sys.Fs.exists("$dir/coding-completion.json")? && !std.sys.Fs.exists("$dir/cancelled.json")? {
         save_event(dir, "cancelled", std.json.encode(fingerprint("$dir/coding-launch.json")?))?
     }
+    if args[1] == "cancel" && guarded(dir)? && !std.sys.Fs.exists("$dir/guard-end.json")? &&
+        !std.sys.Fs.exists("$dir/cancelled.json")? { save_event(dir, "cancelled", "true")? }
     let collect = args[1] == "collect"
     let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/packet.json", 32768)?
     let packet = hash(raw.view_of())
@@ -212,6 +214,16 @@ fn dispatch_job(dir: str, args: Vec<str>, json: bool) -> u8
     if d.job != dir || (manual_order(a) && d.mode != "manual") || d.manifest.is_empty() || packet_inventory("$dir/delivery", a)? != d.manifest ||
         !real_directory("$dir/drop")? || !real_directory("$dir/inbox")? {
         return invalid("packet or directory changed; inspect job", json)?
+    }
+    if args[1] == "guard-preview" || args[1] == "guard-claim" || args[1] == "guard-boundary" || args[1] == "guard-end" {
+        return guard_step(d, packet, args)?
+    }
+    if guarded(dir)? {
+        let state = guard_state(dir, packet) ?? "inspect"
+        if json {
+            send("{\"mode\":\"rehearsal\",\"status\":\"$state\",\"launch_spent\":true,\"turn_spent\":false,\"admitted\":false,\"retry\":false,\"holds\":[\"job_already_used\",\"live_admission_not_connected\"]}")?
+        } else { send("Codex rehearsal: $state. No task sent. Do not retry.")? }
+        return 3
     }
     let reserved = coding_reserved(dir)?
     let consent = std.sys.Fs.exists("$dir/coding-consent.json")? || reserved

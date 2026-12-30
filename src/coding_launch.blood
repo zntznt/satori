@@ -10,7 +10,7 @@ fn replay_current(d: Delivery, c: CodingConsent, key: str, evidence: str, starte
         !real_directory("$dir/drop")? || std.sys.Fs.exists("$dir/cancelled.json")? ||
         fingerprint("$dir/packet.json")? != t.packet || fingerprint("$dir/coding-consent.json")? != key ||
         packet_inventory("$dir/delivery", d.assignment)? != d.manifest { return false }
-    let .Some(current) = coding_terms(d, t.packet, t.model, t.harness, t.expires, t.policy)? else { return false }
+    let .Some(current) = coding_terms(d, t.packet, t.model, t.harness, t.expires, t.policy, t.resources)? else { return false }
     if std.json.encode(current) != std.json.encode(t) || t.harness_digest != t.supervisor ||
         c.reviewed != hash(std.bytes.of_str(std.json.encode(t))) ||
         c.approved_at < 0 || c.approved_at > started || t.expires - c.approved_at > 600 { return false }
