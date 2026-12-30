@@ -153,10 +153,38 @@ of general model suitability or correctness. Hosted dispatch remains closed.
 - **E.3 · [Live stop and recovery](worker-dispatch.md#live-stop-and-recovery) (demonstrated):**
   observed the local correction process across revocation, withheld its
   result and refused restart. First-turn overlap was inconclusive.
-- **F · [Owner trial](../experiments/owner-trial/README.md) (prepared, human results pending):**
-  Start with uncoached reconstruction on matched cases against the
-  same runner plus a checklist. Measure decision correctness, remaining
-  authority, uncertainty, next action and total owner effort before expansion.
+- **F · Live owner return (next):** try the [local exercise](../tests/live_owner.py)
+  with owner feedback on an earlier model draft. Watch real work and reopen
+  the result. This is not evidence of comparative benefit. The [matched
+  trial](../experiments/owner-trial/README.md) is paused, not completed.
+  Measure decision correctness, remaining authority, uncertainty, next
+  action and total owner effort before expansion.
+
+### Live owner exercise (Codeboy)
+
+Use a fresh private directory with copies of the tested CLI, src, examples,
+package.blood and tests. From there run once:
+
+```sh
+python3 -B tests/live_owner.py setup
+```
+
+Use trusted absolute runtime paths and a private disk-backed TMPDIR.
+Run or reattach with the same command:
+
+```sh
+python3 -Bu tests/live_owner.py start "$small_runtime" "$large_runtime"
+```
+
+The external instrument imports the first 5F.2D.3 wording as manual input.
+It binds and arms the policy after feedback; only a confirmed new request
+starts the guarded controller. Cancelling leaves an unused 30-minute binding.
+No automatic retry. Ctrl-C in the viewer detaches; use
+`python3 -B tests/live_owner.py workspace` to inspect or stop the revision.
+Process CPU samples with mapped model weights indicate activity, not token
+counts or percent complete. Short runs may evade sampling. Results are local
+under session/. Only a passing wording check creates a new private review;
+the returned draft is not applied. The child has no further model grant.
 
 ## Work loop constraints
 
