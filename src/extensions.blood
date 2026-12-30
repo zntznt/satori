@@ -17,6 +17,10 @@ fn action_spec(kind: str) -> ActionSpec {
     if kind == "keep_draft" { return review_action("Keep draft", "Reason", "Record a preference to keep this draft. No approval or merge.") }
     if kind == "request_changes" { return review_action("Request changes", "Reason", "Record requested changes locally. No worker will be contacted.") }
     if kind == "add_context" { return review_action("Add context", "Note", "Attach a private note. The frozen order and evidence stay unchanged.") }
+    if kind == "retire" {
+        return review_action("Retire review", "Reason",
+            "Permanently retire this review only. Preserve history, not success. No related work is retired or cancelled.")
+    }
     if kind == "defer" { return review_action("Defer", "", "Set this review aside. Any blocker remains in force.") }
     if kind == "resume" { return review_action("Resume", "", "Restore attention according to current health. No work will restart.") }
     if kind == "supply_reference" {

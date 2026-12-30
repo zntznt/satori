@@ -180,7 +180,7 @@ fn comparison_feedback(r: ComparisonEvidence) -> str {
     text
 }
 
-fn comparison_panel(store: str, entry: Registration, proposal: str) -> str
+fn comparison_panel(store: str, entry: Registration, proposal: str, suggest_revision: bool) -> str
     needs { std.sys.Fs } fails { std.sys.IoError } {
     let .Some(records) = review_comparisons(store, entry.revision, proposal)? else {
         return "\nComparison evidence unavailable. Inspect the saved records."
@@ -191,7 +191,7 @@ fn comparison_panel(store: str, entry: Registration, proposal: str) -> str
     }
     let r = records[0]
     let panel = "\nHistorical local checks | original -> draft | plan ${r.plan[0..12]} (not approval)\n${comparison_line(r)}"
-    if !comparison_feedback(r).is_empty() {
+    if suggest_revision && !comparison_feedback(r).is_empty() {
         panel.push("\nReview failed checks under J > ${entry.id} before preparing another revision.")
     }
     panel

@@ -109,9 +109,10 @@ fn revision_intent(store: str, entry: Registration, state: OwnerState, view: Man
 
 fn live_decision(store: str, e: Registration, state: OwnerState, view: ManualDecision, kind: str, text: str) -> Option<OwnerReceipt>
     needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if kind == "retire" && view.launch != "contained_codex" { return .None }
     if view.launch == "contained_codex" {
         if integration_observation(store, e, view.review.proposal)? is .Some(i) {
-            if i.state == "merged" { return .None }
+            if i.state == "merged" || kind == "retire" { return .None }
         }
     }
     let .Some(base) = plan_owner(review_target(e), view.base_state, state, kind, text) else { return .None }
@@ -201,6 +202,7 @@ fn work_line(row: Situation) -> str {
 }
 
 fn revision_blocked(row: Situation) -> bool {
+    if row.attention == "retired" { return false }
     if row.readiness is .Some(m) { if m.result != "ready" { return true } }
     if row.integration is .Some(i) { if i.state == "blocked" { return true } }
     if row.execution is .Some(x) { if x.attention == "intervention_required" { return true } }

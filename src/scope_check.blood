@@ -19,6 +19,7 @@ fn scope_granted(state: OwnerState) -> str {
 }
 
 fn owner_choices(health: str, state: OwnerState) -> Vec<str> {
+    if state.retired { return [] }
     let options = base_choices(health, state)
     if !has_followup(state) || !state.disposition.is_empty() { return options }
     let grant = scope_granted(state)

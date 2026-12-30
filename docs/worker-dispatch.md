@@ -146,12 +146,13 @@ Health is independent of attention. Initial states before intervention:
 | Health | Attention | What to do |
 | --- | --- | --- |
 | current | needs_review | Compare the full change with the order. |
-| stale | resolve_blocker | Reissue against the new base. |
+| stale | resolve_blocker | Reissue against the new base or retire an obsolete hosted review. |
 | unavailable | resolve_blocker | Restore access to the original checkout. |
 | invalid | inspect | Check the job path, permissions and frozen evidence. No decision is shown. |
 
 A successful list (exit 0) may contain blocked or invalid rows. Detail exits
-0 for current, 3 for historical and 2 for invalid or unknown. A damaged
+0 for current, completed or retired reviews, 3 for unresolved checkout changes
+and 2 for invalid or unknown reviews. A damaged
 registry is an error, not an empty workspace. Use `situation.next` and
 `situation.eligible` for the current owner view. The nested `decision`
 preserves the underlying manual report, including its original guidance.
@@ -190,8 +191,22 @@ Avoid secrets: arguments may appear in shell history or process listings.
 | `stop_revision` | none | [Revoke continuation](#stop-a-revision) for the exact pending revision. |
 | `add_context` | note | Preserve context without changing attention or frozen evidence. |
 | `supply_reference` | absolute file path | Pin a local reference without copying it or changing attention. |
+| `retire` | reason | Permanently close one stale hosted review without declaring success. |
 | `defer` | optional reason | Set attention to deferred. Health and blockers remain visible. |
 | `resume` | optional reason | Restore attention using current health; do not restart a worker. |
+
+**Retire review** is for obsolete work, not a temporary pause. In **Blocked**,
+open the stale hosted review, choose **Retire review**, give the reason and
+check the ID before confirming. The CLI uses the same preview and confirmation
+above with kind `retire`. A deferred review must first be resumed. Unavailable
+sources, manual reviews and reviews with integration records are not eligible.
+
+The review remains in **All** and history, with its actual source health, prior
+responses and evidence. It leaves **Blocked** without becoming completed.
+There is no undo: restoring the old source does not reopen it. Use a new order
+for future work. Retirement neither cancels running jobs nor retires related
+reviews. The briefing keeps a group blocked while any member is blocked and
+lists fully retired groups separately. Later tracking discrepancies still surface.
 
 Only a current, unanswered review can receive a disposition. An answered
 review can still receive notes and references. Historical reviews allow deferral; deferred reviews allow resumption.
@@ -267,7 +282,7 @@ is permanent. Version 1 does not support replacement or renewal.
 
 The read-only briefing groups registered reviews by verified hosted revision
 links, not by file, name or objective. It lists blocked groups first, then
-decisions, other work and completed groups. Each review retains its own
+decisions, other work, completed groups and retired groups. Each review retains its own
 status and next step. Missing or invalid parents stay separate. Historical
 checks are not current approval; grouping never transfers a decision.
 Unregistered jobs are outside this report (use J in the workspace).

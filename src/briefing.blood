@@ -79,14 +79,17 @@ fn workspace_briefing(store: str, entries: Vec<Registration>, json: bool) -> u8
     for root in links {
         if !roots.contains(root.id) { continue }
         let members: Vec<BriefReview> = []
-        let section = "completed"
+        let section = "retired"
         for pass in 0..2 {
             for i in 0..reviews.len() {
                 if roots[i] != root.id || (pass == 0) != (links[i].id == root.id) { continue }
                 let row = reviews[i].situation
                 if revision_blocked(row) { section = "blocked" }
                 else if row.attention == "needs_review" && section != "blocked" { section = "decision" }
-                else if row.attention != "completed" && section == "completed" { section = "tracking" }
+                else if section == "retired" || section == "completed" {
+                    if row.attention == "completed" { section = "completed" }
+                    else if row.attention != "retired" { section = "tracking" }
+                }
                 members.push(reviews[i].clone())
             }
         }
@@ -94,7 +97,7 @@ fn workspace_briefing(store: str, entries: Vec<Registration>, json: bool) -> u8
     }
     let ordered: Vec<BriefGroup> = []
     let text = ""
-    for section in ["blocked", "decision", "tracking", "completed"] {
+    for section in ["blocked", "decision", "tracking", "completed", "retired"] {
         for group in groups {
             if group.section != section { continue }
             if json { ordered.push(group.clone()); continue }

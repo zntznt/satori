@@ -54,16 +54,18 @@ struct OwnerState {
     head: str,
     disposition: str,
     deferred: bool,
+    retired: bool,
     records: Vec<OwnerReceipt>,
 }
 
 fn initial_owner() -> OwnerState {
-    OwnerState { head: "", disposition: "", deferred: false, records: [] }
+    OwnerState { head: "", disposition: "", deferred: false, retired: false, records: [] }
 }
 
 // A blocker stays visible even when its owner's attention is deferred.
 // Historical decisions never substitute for a review of a different base.
 fn owner_attention(health: str, state: OwnerState) -> str {
+    if state.retired { return "retired" }
     if state.deferred { return "deferred" }
     if health != "current" { return "resolve_blocker" }
     if !state.disposition.is_empty() { return "answered" }
@@ -90,7 +92,15 @@ fn base_choices(health: str, state: OwnerState) -> Vec<str> {
     choices
 }
 
+// Replay uses only journal facts. The live path also checks launch type
+// and integration observations again before publishing the receipt.
+fn retirement_candidate(health: str, state: OwnerState) -> bool {
+    health == "stale" && !state.retired && !state.deferred && state.records.len() < 128 &&
+        !has_followup(state) && queue_request(state) is .None
+}
+
 fn apply_owner_choice(mut state: OwnerState, kind: str) {
+    if kind == "retire" { state.retired = true }
     if kind == "keep_draft" || kind == "request_changes" { state.disposition = kind.clone() }
     if kind == "defer" { state.deferred = true }
     if kind == "resume" { state.deferred = false }
@@ -105,7 +115,9 @@ fn plan_owner(entry: OwnerTarget, health: str, state: OwnerState, kind: str, tex
             (state.records.len() == 127 && text != "Reset") { return .None }
     } else {
         if health != "current" && health != "stale" && health != "unavailable" { return .None }
-        if !owner_choices(health, state).contains(kind) { return .None }
+        if kind == "retire" {
+            if !retirement_candidate(health, state) { return .None }
+        } else if !owner_choices(health, state).contains(kind) { return .None }
         if kind == "plan_scope_check" {
             if scope_end(text) == 0 { return .None }
         } else if kind == "allow_scope_check" {

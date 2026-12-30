@@ -167,7 +167,7 @@ fn workspace(args: Vec<str>, n: u64, json: bool) -> u8
                     display.next = row.next.clone()
                     send("$id | ${row.attention} | eligible only: ${std.json.encode(row.eligible)}${followup_line(row.followup)}${progress_line(row)}\n${manual_decision_text(display)}")?
                 }
-                return if row.attention != "resolve_blocker" && (row.health == "current" || row.health == "integrated") { 0 } else { 3 }
+                return if row.attention == "retired" || (row.attention != "resolve_blocker" && (row.health == "current" || row.health == "integrated")) { 0 } else { 3 }
             }
             if !text.is_empty() { text.push("\n") }
             text.push("${row.id} | ${row.attention} | ${row.health} | ${review_quote(row.objective)}${followup_line(row.followup)}${progress_line(row)}\n  Next: ${review_quote(row.next)}")
@@ -260,6 +260,7 @@ fn project_item(store: str, e: Registration, move inspected: Option<Inspection>)
     let .Some(state) = history else { return .None }
     owner_summary(mut row, state)
     if inspected is .Some(review) {
+        if state.retired && review.view.launch != "contained_codex" { return .None }
         if review.view.launch == "contained_codex" {
             let allowed: Vec<str> = []
             for action in row.eligible {
@@ -269,11 +270,22 @@ fn project_item(store: str, e: Registration, move inspected: Option<Inspection>)
             // The existing hosted detail and E screens render this display
             // block. Keep the frozen inspection and action inputs unchanged.
             let display = review.clone()
-            let panel = comparison_panel(store, e, review.view.review.proposal) ?? "\nComparison evidence unavailable."
+            let panel = comparison_panel(store, e, review.view.review.proposal, !state.retired) ?? "\nComparison evidence unavailable."
             display.checks = panel.clone()
             display.view.usage.push(panel)
-            row.integration = integration_observation(store, e, review.view.review.proposal) ?? .None
-            if row.integration is .Some(observed) {
+            // Unreadable tracking is not evidence of absence.
+            row.integration = integration_observation(store, e, review.view.review.proposal)?
+            if state.retired {
+                row.next = "Retired by owner. See History for the reason. No success or approval recorded by retirement."
+                display.view.status = "retired"
+                if row.integration is .Some(_) {
+                    row.attention = "resolve_blocker"
+                    row.next = "Integration record found after retirement. Inspect tracking and owner history."
+                    display.view.status = "blocked"
+                    display.view.usage.push(integration_line(row))
+                }
+                display.view.next = row.next.clone()
+            } else if row.integration is .Some(observed) {
                 row.readiness = merge_assessment(store, observed, state, row.health) ?? .None
                 let advice = integration_next(observed)
                 if row.readiness is .Some(m) { advice = merge_next(m, observed) }
@@ -295,6 +307,8 @@ fn project_item(store: str, e: Registration, move inspected: Option<Inspection>)
                     display.view.next = advice.clone()
                 } else if row.attention == "needs_review" { row.next = advice.clone() }
                 display.view.usage.push("${integration_line(row)}\n  Integration next: $advice")
+            } else if retirement_candidate(row.health, state) {
+                row.eligible.push("retire")
             }
             return .Some(WorkspaceItem { row: move row, inspected: .Some(move display), state: state.clone() })
         }

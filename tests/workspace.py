@@ -73,6 +73,7 @@ class Workspace(unittest.TestCase):
         registered = self.finish()
         self.file.write_bytes(self.file.read_bytes() + b"// new base\n")
         before = self.inventory()
+        self.call("preview-intervention", self.store, "draft", "retire", "manual", code=2)
         for health in ("stale", "unavailable"):
             if health == "unavailable":
                 self.base.rename(self.tmp / "gone")
