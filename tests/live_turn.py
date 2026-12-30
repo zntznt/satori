@@ -208,6 +208,65 @@ if {mode!r} == "unclean": sys.exit(1)
         self.recipe_path.write_text(json.dumps(dict(self.recipe, **changes)))
         return self.call("verification-plan", self.store, "label", self.recipe_path, code=code)
 
+    def test_recipe_evidence(self):
+        self.wizard()
+        (self.base / "src/terminal.blood").write_bytes(self.file.read_bytes())
+        self.drive(self.create.replace("label.js", "src/terminal.blood") + self.submit)
+        recipe = CLI.parent / "examples/verification/terminal.json"
+        for name in json.loads(recipe.read_bytes())["files"]:
+            path = self.base / name
+            if not path.exists():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(CLI.parent / name, path)
+        args = (self.store, "label")
+        show = ("verification-evidence", *args)
+        self.assertEqual(self.call(*show), [])
+        preview = self.call("verification-plan", *args, recipe)
+        run = self.tmp / "verification"
+        run.mkdir(mode=0o700)
+        stage = (*args, recipe, preview["digest"], run)
+        self.call("verification-stage", *stage)
+        grant, tools = "a"*64, "b"*64
+        record = ("verification-record", *stage, grant, tools)
+        (run / "claim").write_text(grant + "\n" + tools + "\n" + preview["digest"] + "\n")
+        for side in ("before", "after"):
+            log = b"untrusted marker: ALL PASSED\n"
+            (run / (side + ".log")).write_bytes(log)
+            result = dict(build="passed", terminal="passed", hosted="failed",
+                          manual="passed" if side == "after" else "failed",
+                          log_sha256=sha256(log).hexdigest())
+            path = run / (side + ".result")
+            path.write_text(json.dumps(result))
+            if side == "before":
+                self.call(*record, code=2)
+        self.call(*record[:-2], "c"*64, tools, code=2)
+        self.call(*record[:-1], "d"*64, code=2)
+        for change in (dict(build="failed"), dict(manual="skipped"),
+                       dict(hosted="approved"), dict(log_sha256="d"*64)):
+            path.write_text(json.dumps(dict(result, **change)))
+            self.call(*record, code=2)
+        path.write_text(json.dumps(result))
+        target = run / "after/src/terminal.blood"
+        original = target.read_bytes()
+        target.write_bytes(b"wrong")
+        self.call(*record, code=2)
+        target.write_bytes(original)
+        self.assertEqual(self.call(*show), [])
+        receipt = self.call(*record)
+        self.call(*record, code=2)
+        shutil.rmtree(run)
+        history = self.call(*show)
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["plan"], preview["digest"])
+        self.assertEqual(history[0]["before"]["manual"], "failed")
+        self.assertEqual(history[0]["after"], result)
+        self.assertNotIn("untrusted marker", json.dumps(history))
+        self.assertEqual(self.call("verification-plan", *args, recipe), preview)
+        root = self.tmp / "owner workspace.verification" / preview["plan"]["review"]
+        evidence = root / (receipt["evidence"] + ".json")
+        evidence.write_bytes(evidence.read_bytes().replace(b"failed", b"passed"))
+        self.call(*show, code=2)
+
     def test_recipe_stage(self):
         self.recipe_case()
         preview = self.preview_recipe()

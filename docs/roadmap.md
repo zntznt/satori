@@ -98,6 +98,9 @@ It neither resolves runners nor grants execution.
 **[5D.6C.2: isolated comparison](verification-recipes.md#isolated-comparison)**
 adds a separate one-use Linux adapter for the terminal recipe. Its local
 results are not owner decisions or permission to apply a change.
+**[5D.6C.3: comparison evidence](verification-recipes.md#comparison-evidence)**
+retains both outcomes for the exact review and proposal, readable without
+the temporary run directory.
 
 [5E.1 manual work orders](work.md#define-a-manual-work-order)
 now accept owner-defined single-file tasks without execution authority.

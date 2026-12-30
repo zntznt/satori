@@ -100,11 +100,38 @@ inputs and tool mounts, and disposable tmpfs for build and tests. No worker
 login, checkout mount, repository metadata or review store enters the box.
 Only use for reviewed drafts, not hostile code or untrusted toolchains.
 
-Look in the private run directory for before/after .result and bounded
-.log files (untrusted output). Exit 0 means both suites passed on both
-sides; 1 records build or check failures; a missing result or infrastructure
-error is inconclusive. The terminal suite exercises disposable manual jobs.
-decision-effects-v1 checks manual wording at runtime and a narrow direct
-hosted branch in source, not a live hosted workflow. Alternate phrasings
-can require review. No verified badge, merge, provider call or automatic
-retry follows. These local files are not durable authenticated evidence.
+## Comparison evidence
+
+The terminal-linux-v2 adapter records both sides automatically, including
+failed checks. Exit 0 means both sides passed; exit 1 means at least one
+build or check failed. An interrupted, oversized or incomplete pair is
+not recorded as a completed comparison. The private run directory holds
+bounded .log files (untrusted output) and .result summaries. Earlier v1
+runs lack separate test results and are not imported.
+
+Read the history without the run directory or another build:
+
+```sh
+./satori work verification-evidence "$store" decision-rev
+./satori work verification-evidence "$store" decision-rev --json
+```
+
+Each record compares release build, terminal regressions, manual wording
+(runtime) and hosted wording (static source check, **not** a live hosted
+test). Failed means the check did not pass; inspect the private logs to
+distinguish an assertion from a test error. A failed build skips tests.
+No automated verdict about comprehension or whether to merge follows.
+
+The adapter calls the internal verification-record command after both
+sides finish. Blood rechecks the current plan, staged file hashes, claim,
+outcomes and bounded log hashes. It publishes a content-addressed JSON
+record under the private sibling STORE.verification/REVIEW_SHA/ (up to
+32 per review, one per grant). The record binds the proposal, input trees,
+recipe, plan, tools and grant without copying raw output. Reading validates
+the complete inventory against the registered review and proposal. Records
+are ordered by digest, not recency; use recorded_unix for the local time.
+
+This is historical, owner-controlled evidence, not a signature. It trusts
+the local runner and storage owner; a writer can fabricate or remove
+records. It does not attest to the current checkout, authorize another
+run, change attention, send feedback, apply a draft or approve a merge.

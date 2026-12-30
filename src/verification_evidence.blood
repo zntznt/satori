@@ -1,0 +1,166 @@
+namespace satori
+
+// The trusted adapter reports outcomes, never instructions or raw output.
+// A failed build skips every test. An interrupted run has no complete pair.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct CheckOutcome {
+    build: str,
+    terminal: str,
+    manual: str,
+    hosted: str,
+    log_sha256: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct ComparisonEvidence {
+    version: str,
+    review: str,
+    proposal: str,
+    target: str,
+    plan: str,
+    recipe: str,
+    before_tree: str,
+    after_tree: str,
+    adapter: str,
+    tools: str,
+    grant: str,
+    recorded_unix: i64,
+    before: CheckOutcome,
+    after: CheckOutcome,
+}
+
+fn outcome_valid(r: CheckOutcome) -> bool {
+    if !digest(r.log_sha256) || (r.build != "passed" && r.build != "failed") { return false }
+    for check in [r.terminal.clone(), r.manual.clone(), r.hosted.clone()] {
+        if r.build == "failed" {
+            if check != "skipped" { return false }
+        } else if check != "passed" && check != "failed" { return false }
+    }
+    true
+}
+
+fn read_outcome(dir: str, side: str, cap: u64) -> Option<CheckOutcome>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = "$dir/$side.result"
+    let log = "$dir/$side.log"
+    if !plain_file(file)? || !plain_file(log)? { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(file, 1024)?
+    let parsed = try std.json.decode_bytes<CheckOutcome>(bytes.view_of())
+    let .Ok(r) = parsed else { return .None }
+    let data = std.sys.Fs.read_regular_bounded_nofollow(log, cap)?
+    if !outcome_valid(r) || data.is_empty() || data.len() >= cap || hash(data.view_of()) != r.log_sha256 { return .None }
+    .Some(move r)
+}
+
+// Caller holds the review evidence directory lock. Validate the whole
+// inventory before returning any record; never silently hide a bad run.
+fn comparison_history(dir: str, review: str, proposal: str) -> Option<Vec<ComparisonEvidence>>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    for e in std.sys.Fs.list(dir)? {
+        if names.len() >= 32 || e.name.len() != 69 || !e.name.ends_with(".json") { return .None }
+        names.push(e.name.clone())
+    }
+    names.sort()
+    let records: Vec<ComparisonEvidence> = []
+    let grants: Vec<str> = []
+    for name in names {
+        if !plain_file("$dir/$name")? { return .None }
+        let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/$name", 8192)?
+        if name != "${hash(raw.view_of())}.json" { return .None }
+        let decoded = try std.json.decode_bytes<ComparisonEvidence>(raw.view_of())
+        let .Ok(r) = decoded else { return .None }
+        if r.version != "comparison-evidence-v1" || r.adapter != "terminal-linux-v2" ||
+            r.review != review || r.proposal != proposal || grants.contains(r.grant) ||
+            !outcome_valid(r.before) || !outcome_valid(r.after) || !coding_file(r.target) ||
+            !digest(r.plan) || !digest(r.recipe) || !digest(r.tools) || !digest(r.grant) ||
+            !digest(r.before_tree) || !digest(r.after_tree) || r.before_tree == r.after_tree { return .None }
+        grants.push(r.grant.clone())
+        records.push(move r)
+    }
+    .Some(move records)
+}
+
+fn record_comparison(store: str, plan: VerificationPlan, pin: str, run: str, grant: str, tools: str, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let parent = "$store.verification"
+    let dir = "$parent/${plan.review}"
+    let cap = plan.recipe.limits.output_bytes_per_side
+    let checks = plan.recipe.checks
+    if plan.recipe.id != "terminal-review-v1" || checks.len() != 4 ||
+        checks[0].kind != "inspect" || checks[0].capability != "single-target-v1" ||
+        checks[1].kind != "build" || checks[1].capability != "blood-release-v1" ||
+        checks[2].kind != "test" || checks[2].capability != "terminal-regression-v1" ||
+        checks[3].kind != "test" || checks[3].capability != "decision-effects-v1" ||
+        plan.target != "src/terminal.blood" ||
+        !digest(grant) || !digest(tools) || !separate_paths(parent, run) ||
+        !plain_file("$run/plan.json")? || fingerprint("$run/plan.json")? != pin ||
+        !plain_file("$run/claim")? || fingerprint("$run/claim")? != hash(std.bytes.of_str("$grant\n$tools\n$pin\n")) {
+        return invalid("wrong adapter, plan or claim", json)?
+    }
+    for input in plan.inputs {
+        for side in ["before", "after"] {
+            let path = "$run/$side/${input.file}"
+            let key = if side == "before" { input.before.clone() } else { input.after.clone() }
+            if !plain_file(path)? || fingerprint(path)? != key { return invalid("staged input changed", json)? }
+        }
+    }
+    let .Some(before) = read_outcome(run, "before", cap)? else { return invalid("invalid baseline", json)? }
+    let .Some(after) = read_outcome(run, "after", cap)? else { return invalid("invalid candidate", json)? }
+    for path in [parent.clone(), dir.clone()] {
+        if !std.sys.Fs.exists(path)? { std.sys.Fs.create_dir_mode(path, 448)? }
+        if !owner_dir(path)? { return invalid("expected private evidence directory", json)? }
+    }
+    let lock = std.sys.Fs.open(dir, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    let .Some(records) = comparison_history(dir, plan.review, plan.proposal)? else { return invalid("damaged comparison history", json)? }
+    if records.len() >= 32 { return invalid("comparison history full", json)? }
+    for old in records {
+        if old.grant == grant { return invalid("grant already recorded", json)? }
+    }
+    let record = ComparisonEvidence {
+        version: "comparison-evidence-v1", adapter: "terminal-linux-v2", recorded_unix: now_s(),
+        review: plan.review.clone(), proposal: plan.proposal.clone(), target: plan.target.clone(),
+        recipe: plan.recipe_digest.clone(), plan: pin.clone(), before_tree: plan.before_tree.clone(),
+        after_tree: plan.after_tree.clone(), tools: tools.clone(), grant: grant.clone(),
+        before: move before, after: move after,
+    }
+    let body = std.json.encode(record)
+    let key = hash(std.bytes.of_str(body))
+    save_event(dir, key, body)?
+    if json { send("{\"status\":\"recorded\",\"evidence\":\"$key\"}")? }
+    else { send("Recorded comparison $key. No decision or merge.")? }
+    0
+}
+
+fn show_comparisons(store: str, id: str, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(page) = menu_snapshot(store, id)? else { return invalid("invalid workspace", json)? }
+    let .Some(entry) = page.entry else { return invalid("unknown review", json)? }
+    let .Some(item) = page.selected else { return invalid("missing review", json)? }
+    let .Some(info) = item.inspected else { return invalid("missing proposal", json)? }
+    if info.revision != entry.revision { return invalid("review changed", json)? }
+    let dir = "$store.verification/${entry.revision}"
+    if !std.sys.Fs.exists(dir)? {
+        if json { send("[]")? } else { send("No recorded comparisons.")? }
+        return 0
+    }
+    if !owner_dir("$store.verification")? || !owner_dir(dir)? { return invalid("invalid evidence directory", json)? }
+    let lock = std.sys.Fs.open(dir, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Shared)?
+    let .Some(records) = comparison_history(dir, entry.revision, info.view.review.proposal)? else {
+        return invalid("damaged comparison history", json)?
+    }
+    if json { send(std.json.encode(records))? }
+    else {
+        send("Historical local comparisons: ${records.len()} | not approval or verification of current files")?
+        for r in records {
+            send("Plan ${r.plan} | recorded ${r.recorded_unix}\nBefore -> after\nBuild: ${r.before.build} -> ${r.after.build}\nTerminal: ${r.before.terminal} -> ${r.after.terminal}\nManual wording: ${r.before.manual} -> ${r.after.manual}\nHosted wording (static): ${r.before.hosted} -> ${r.after.hosted}")?
+        }
+    }
+    0
+}

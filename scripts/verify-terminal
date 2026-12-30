@@ -39,11 +39,11 @@ identity() {
         /usr/bin/{python3,ld,bash,timeout,systemd-run} | sha
 }
 tools=$(identity)
-grant=$(printf '%s\0' terminal-linux-v1 "$PWD" "$store" "$id" "$dir" "$(stat -c %d:%i "$dir")" \
+grant=$(printf '%s\0' terminal-linux-v2 "$PWD" "$store" "$id" "$dir" "$(stat -c %d:%i "$dir")" \
     "$expiry" "$pin" "$tools" | sha)
 if [[ $1 == resolve ]]; then
     jq --arg grant "$grant" --arg tools "$tools" --arg expires "$expiry" \
-        '{adapter:"terminal-linux-v1",plan:.digest,target:.plan.target,checks:.plan.recipe.checks,
+        '{adapter:"terminal-linux-v2",plan:.digest,target:.plan.target,checks:.plan.recipe.checks,
           limits:.plan.recipe.limits,requested:.plan.recipe.requested,$tools,$expires,
           grant_digest:$grant,authorized:false,executed:false}' <<<"$preview_json"
     exit
@@ -56,7 +56,7 @@ while read -r hash file; do
     [[ $(sha < "$file") == "$hash" ]] || die 'not the local source tree'
 done < <(jq -r '.inputs[]|[.before,.file]|@tsv' "$dir/plan.json")
 set -C
-printf '%s\n' "$grant" > "$dir/claim"
+printf '%s\n' "$grant" "$tools" "$pin" > "$dir/claim"
 sync -f "$dir/claim"
 box=("$wrap" --unshare-all --die-with-parent --new-session --cap-drop ALL --clearenv
     --setenv HOME /tmp --setenv TMPDIR /tmp --setenv PATH /usr/bin:/bin
@@ -88,7 +88,8 @@ scoped() {
             /opt/blood/blood build --release -o satori || exit 20
             result=0
             python3 -B tests/terminal.py -q || result=1
-            python3 -B tests/decision_effects.py -q || result=$((result+2))
+            python3 -B tests/decision_effects.py -q DecisionEffects.test_manual_preview || result=$((result+2))
+            python3 -B tests/decision_effects.py -q DecisionEffects.test_hosted_copy || result=$((result+4))
             exit $((30+result))
         ' </dev/null 9<&-
 }
@@ -103,18 +104,26 @@ for side in before after; do
     status=("${PIPESTATUS[@]}")
     set -e
     [[ ${status[1]} == 0 ]] || die 'log unavailable'
-    case ${status[0]} in
-        20) result=build_failed ;;
-        30) result=checks_passed ;;
-        31) result=terminal_failed ;;
-        32) result=decision_effects_failed ;;
-        33) result=both_tests_failed ;;
-        *) result=incomplete ;;
-    esac
-    if (( $(stat -c %s "$dir/$side.log") >= cap )); then result=output_limit; fi
-    printf '%s\n' "$result" > "$dir/$side.result"
-    echo "$side: $result"
-    [[ $result != incomplete && $result != output_limit ]] || exit 2
-    if [[ $result != checks_passed ]]; then failed=1; fi
+    (( $(stat -c %s "$dir/$side.log") < cap )) || die 'output limit; comparison incomplete'
+    code=${status[0]}
+    build=passed terminal=passed manual=passed hosted=passed
+    if (( code == 20 )); then
+        build=failed terminal=skipped manual=skipped hosted=skipped
+    elif (( code >= 30 && code <= 37 )); then
+        bits=$((code-30))
+        if (( bits & 1 )); then terminal=failed; fi
+        if (( bits & 2 )); then manual=failed; fi
+        if (( bits & 4 )); then hosted=failed; fi
+    else
+        die 'incomplete execution; no comparison recorded'
+    fi
+    log_sha256=$(sha < "$dir/$side.log")
+    jq -cn --arg build "$build" --arg terminal "$terminal" --arg manual "$manual" \
+        --arg hosted "$hosted" --arg log_sha256 "$log_sha256" \
+        '{$build,$terminal,$manual,$hosted,$log_sha256}' > "$dir/$side.result"
+    echo "$side: build=$build terminal=$terminal manual=$manual hosted=$hosted"
+    if (( code != 30 )); then failed=1; fi
 done
+[[ $(identity) == "$tools" ]] || die 'tools changed'
+./satori work verification-record "$store" "$id" "$recipe" "$pin" "$dir" "$grant" "$tools" --json
 exit "$failed"

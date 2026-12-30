@@ -169,7 +169,7 @@ fn recipe_plan(d: Delivery, review: str, proposal: str, recipe: VerificationReci
 
 // No Process capability, no store writes and no grant. The registered
 // review is the only source of project/target and replacement identity.
-fn preview_verification(store: str, id: str, path: str, expected: str, dest: str, json: bool) -> u8
+fn preview_verification(store: str, id: str, path: str, expected: str, dest: str, grant: str, tools: str, json: bool) -> u8
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     if !identifier(id) || !plain_file(path)? { return invalid("expected review ID and regular owner recipe", json)? }
     let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 16384)?
@@ -202,6 +202,12 @@ fn preview_verification(store: str, id: str, path: str, expected: str, dest: str
         if expected != pin || !owner_dir(dest)? || !separate_paths(dest, store) ||
             !separate_paths(dest, job) || !separate_paths(dest, d.root) {
             return invalid("expected exact plan and separate private directory", json)?
+        }
+        if grant != "" {
+            if !separate_paths("$store.verification", d.root) || !separate_paths("$store.verification", job) {
+                return invalid("evidence path overlaps project or job", json)?
+            }
+            return record_comparison(store, plan, pin, dest, grant, tools, json)?
         }
         if !stage_inputs(d, plan, dest)? { return invalid("nonempty stage or inputs changed", json)? }
         save_event(dest, "plan", body)?

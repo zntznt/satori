@@ -229,13 +229,23 @@ fn work_status(dir: str, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } f
 
 fn work(args: Vec<str>, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
     let n = if json { args.len() - 1 } else { args.len() }
+    if n >= 2 && args[1] == "verification-evidence" {
+        if n != 4 || !identifier(args[3]) { return invalid("work verification-evidence STORE ID [--json]", json)? }
+        return show_comparisons(args[2], args[3], json) ?? invalid("cannot read comparison evidence", json)?
+    }
+    if n >= 2 && args[1] == "verification-record" {
+        if n != 9 || args[6] == "" || !digest(args[7]) || !digest(args[8]) {
+            return invalid("work verification-record STORE ID RECIPE PLAN_SHA RUN GRANT_SHA TOOLS_SHA [--json]", json)?
+        }
+        return preview_verification(args[2], args[3], args[4], args[5], args[6], args[7], args[8], json) ?? invalid("cannot record comparison", json)?
+    }
     if n >= 2 && args[1] == "verification-stage" {
         if n != 7 || args[6] == "" { return invalid("work verification-stage STORE ID RECIPE PLAN_SHA EMPTY_DIR [--json]", json)? }
-        return preview_verification(args[2], args[3], args[4], args[5], args[6], json) ?? invalid("cannot stage verification inputs", json)?
+        return preview_verification(args[2], args[3], args[4], args[5], args[6], "", "", json) ?? invalid("cannot stage verification inputs", json)?
     }
     if n >= 2 && args[1] == "verification-plan" {
         if n != 5 { return invalid("work verification-plan STORE ID RECIPE [--json]", json)? }
-        return preview_verification(args[2], args[3], args[4], "", "", json) ?? invalid("verification inputs unavailable", json)?
+        return preview_verification(args[2], args[3], args[4], "", "", "", "", json) ?? invalid("verification inputs unavailable", json)?
     }
     if n >= 2 && (args[1] == "arm-controller" || args[1] == "arm-review" || args[1] == "arm-correction") {
         if !json || (n != 4 && n != 5) { return invalid("work arm-controller|arm-review|arm-correction STORE ID [TOKEN] --json", json)? }
