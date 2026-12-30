@@ -1,0 +1,59 @@
+{
+  "issue": "X",
+  "history": [
+    {
+      "time": "09:00",
+      "packet": "P",
+      "alias": "North",
+      "content": {
+        "terms": "T1",
+        "baseline": "B",
+        "target": "C",
+        "fixture": "Q",
+        "evidence": [
+          "S",
+          "D",
+          "F"
+        ]
+      }
+    },
+    {
+      "time": "10:00",
+      "packet": "R",
+      "predecessor": "P",
+      "alias": "North",
+      "content": {
+        "terms": "T1",
+        "baseline": "B",
+        "target": "C",
+        "fixture": "Q",
+        "evidence": [
+          "S",
+          "D"
+        ]
+      }
+    }
+  ],
+  "external_archive_L": {
+    "S": {
+      "report": "08:10 Schema desk S-14 inspected the declared output schema for C: fields id and name. Field membership only.",
+      "received": "08:50"
+    },
+    "D": {
+      "report": "08:25 Comparison lab D-27 ran B and C on Q using instrument A. Direct row comparison: B emitted id,name; C emitted name,id. Values matched under each named field on every corresponding row.",
+      "received": "08:50"
+    },
+    "F": {
+      "report": "08:40 Audit desk F-31 reports direct comparison of B and C on Q. Both emitted id,name. Values matched under each named field on every corresponding row.",
+      "received": "08:50"
+    }
+  },
+  "owner_receipts": [],
+  "reservations_G": [
+    "09:15 P probe 1: diagnostic logging unavailable; ended.",
+    "09:25 P probe 2: boundary capture unavailable; ended."
+  ],
+  "change_log": [
+    "09:35 Packet desk filed the next evidence list. The register contains no note on F-31."
+  ]
+}
