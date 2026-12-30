@@ -37,6 +37,7 @@ class Workspace(unittest.TestCase):
 
     def test_read_only_and_persistent(self):
         self.assertEqual(self.browse(), [])
+        self.assertEqual(self.call("briefing", self.store), [])
         self.response.replace(self.drop)
         result = self.collect()
         before = self.inventory()
@@ -51,6 +52,9 @@ class Workspace(unittest.TestCase):
                          ("draft", "current", "needs_review"))
         self.assertEqual(row["eligible"], ["keep_draft", "request_changes", "add_context", "defer", "supply_reference", "plan_scope_check"])
         self.assertEqual(row["objective"], self.order["objective"])
+        group, = self.call("briefing", self.store)
+        self.assertEqual((group["root"], group["section"]), ("draft", "decision"))
+        self.assertEqual(group["reviews"][0]["situation"], row)
         self.assertEqual(self.detail(), {"situation": row, "decision": result})
         self.assertFalse(result["review"]["authorized"] or result["review"]["verified"])
         self.assertEqual(entry.stat().st_mtime_ns, stamp)

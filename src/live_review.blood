@@ -2,7 +2,12 @@ namespace satori
 
 // Historical consent is evidence, never a new admission. Do not require
 // today's executable, account, resource profile or an unexpired grant.
-fn live_terms(d: Delivery, packet: str) -> Option<CodingTerms>
+struct LiveTerms {
+    terms: CodingTerms,
+    lineage: Option<RevisionContext>,
+}
+
+fn live_terms(d: Delivery, packet: str) -> Option<LiveTerms>
     needs { std.sys.Fs } fails { std.sys.IoError } {
     let job = d.job
     let a = d.assignment
@@ -15,13 +20,15 @@ fn live_terms(d: Delivery, packet: str) -> Option<CodingTerms>
     if !live_once(t.policy) || t.packet != packet || t.assignment != a.id || !identifier(t.model) ||
         t.turns != 1 || c.reviewed != hash(std.bytes.of_str(std.json.encode(t))) ||
         file_revision(a.file, t.source) != a.base { return .None }
+    let lineage: Option<RevisionContext> = .None
     if hosted_revision(a) {
         let .Some(r) = frozen_revision(job)? else { return .None }
         let .Some(source) = coding_source("$job/delivery/source", "target.txt")? else { return .None }
         let task = AdapterTask { assignment: a.clone(), source: move source, revision: .Some(r.clone()) }
         if hash(std.bytes.of_str(task_body(task))) != t.payload { return .None }
+        lineage = .Some(r.clone())
     }
-    .Some(t.clone())
+    .Some(LiveTerms { terms: t.clone(), lineage: move lineage })
 }
 
 fn inspect_live(store: str, d: Delivery, packet: str, limit: u64) -> Option<Inspection>
@@ -60,16 +67,15 @@ fn inspect_live(store: str, d: Delivery, packet: str, limit: u64) -> Option<Insp
     let present = live == r.candidate
     let view = manual_decision(a, r, p, spans.preview, spans.change, source_health(live, a.base))
     view.launch = "contained_codex"
-    view.usage = "Codex | ${t.model} | 1 turn spent | $tokens | billing unresolved | no retry"
-    if hosted_revision(a) {
-        let .Some(context) = frozen_revision(job)? else { return .None }
+    view.usage = "Codex | ${t.terms.model} | 1 turn spent | $tokens | billing unresolved | no retry"
+    if t.lineage is .Some(context) {
         if context.previous_candidate == view.review.candidate { return .None }
         view.usage.push("\nRevision of ${context.parent} | Feedback: ${review_quote(context.feedback)}")
     }
     if view.base_state == "current" {
         view.next = "Compare delivery/source/target.txt with inbox/proposal.json. Respond locally; no new turn."
     }
-    .Some(Inspection { candidate_present: present, revision: hash(std.bytes.of_str("$packet:$receipt")), view: move view })
+    .Some(Inspection { lineage: t.lineage.clone(), checks: "", candidate_present: present, revision: hash(std.bytes.of_str("$packet:$receipt")), view: move view })
 }
 
 // Take a single read-only sample; release the lock before asking for input.
@@ -97,7 +103,7 @@ fn live_activity(job: str) -> str needs { std.sys.Fs } fails { std.sys.IoError }
     }
     let detail = failure_detail(job, state) ?? "Diagnostic unavailable."
     if !detail.is_empty() { next.push(" $detail") }
-    "Codex | ${t.model} | ${d.assignment.file} | $state\n$next"
+    "Codex | ${t.terms.model} | ${d.assignment.file} | $state\n$next"
 }
 
 fn menu_live() -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {

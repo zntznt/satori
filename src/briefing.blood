@@ -1,0 +1,121 @@
+namespace satori
+
+@derive(std.Json)
+struct BriefReview {
+    situation: Situation,
+    historical_checks: str,
+}
+
+@derive(std.Json)
+struct BriefGroup {
+    root: str,
+    section: str,
+    reviews: Vec<BriefReview>,
+}
+
+// Only retain the public projection and the pins needed for the join.
+// Do not copy worker text, feedback or the owner's history into the report.
+struct BriefLink {
+    id: str,
+    revision: str,
+    proposal: str,
+    candidate: str,
+    parent: str,
+    review: str,
+    previous_proposal: str,
+    previous_candidate: str,
+}
+
+fn brief_link(item: WorkspaceItem) -> BriefLink {
+    let link = BriefLink { id: item.row.id.clone(), revision: item.row.revision.clone(),
+        proposal: "", candidate: "", parent: "", review: "", previous_proposal: "", previous_candidate: "" }
+    if item.inspected is .Some(info) {
+        if info.view.launch == "contained_codex" {
+            link.proposal = info.view.review.proposal.clone()
+            link.candidate = info.view.review.candidate.clone()
+            if info.lineage is .Some(r) {
+                link.parent = r.parent.clone()
+                link.review = r.review.clone()
+                link.previous_proposal = r.proposal.clone()
+                link.previous_candidate = r.previous_candidate.clone()
+            }
+        }
+    }
+    move link
+}
+
+fn brief_root(links: Vec<BriefLink>, child: BriefLink) -> str {
+    let current = child.clone()
+    // Each verified edge strictly shortens the assignment ID.
+    while !current.parent.is_empty() && current.id == "${current.parent}-rev" {
+        let found = false
+        for p in links {
+            if p.id == current.parent && p.revision == current.review &&
+                p.proposal == current.previous_proposal && p.candidate == current.previous_candidate {
+                current = p.clone()
+                found = true
+                break
+            }
+        }
+        if !found { break }
+    }
+    current.id.clone()
+}
+
+fn workspace_briefing(store: str, entries: Vec<Registration>, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let links: Vec<BriefLink> = []
+    let reviews: Vec<BriefReview> = []
+    for e in entries {
+        let .Some(item) = workspace_item(store, e, 4096)? else { return invalid("invalid owner history", json)? }
+        links.push(brief_link(item))
+        let checks = ""
+        if item.inspected is .Some(i) { checks = i.checks.clone() }
+        reviews.push(BriefReview { situation: item.row.clone(), historical_checks: move checks })
+    }
+    let roots: Vec<str> = []
+    for link in links { roots.push(brief_root(links, link)) }
+    let groups: Vec<BriefGroup> = []
+    for root in links {
+        if !roots.contains(root.id) { continue }
+        let members: Vec<BriefReview> = []
+        let section = "completed"
+        for pass in 0..2 {
+            for i in 0..reviews.len() {
+                if roots[i] != root.id || (pass == 0) != (links[i].id == root.id) { continue }
+                let row = reviews[i].situation
+                if revision_blocked(row) { section = "blocked" }
+                else if row.attention == "needs_review" && section != "blocked" { section = "decision" }
+                else if row.attention != "completed" && section == "completed" { section = "tracking" }
+                members.push(reviews[i].clone())
+            }
+        }
+        groups.push(BriefGroup { root: root.id.clone(), section: move section, reviews: move members })
+    }
+    let ordered: Vec<BriefGroup> = []
+    let text = ""
+    for section in ["blocked", "decision", "tracking", "completed"] {
+        for group in groups {
+            if group.section != section { continue }
+            if json { ordered.push(group.clone()); continue }
+            let first = group.reviews[0].situation
+            let shared = true
+            for member in group.reviews {
+                if member.situation.next != first.next { shared = false }
+            }
+            text.push("\n[$section] ${group.root} | ${review_quote(first.objective)}\n")
+            for member in group.reviews {
+                let row = member.situation
+                text.push("  ${row.id} | ${row.attention} | ${row.health}")
+                if row.objective != first.objective { text.push(" | ${review_quote(row.objective)}") }
+                text.push("${followup_line(row.followup)}${progress_line(row)}${member.historical_checks}\n")
+                if !shared { text.push("  Next: ${review_quote(row.next)}\n") }
+            }
+            if shared { text.push("  Next: ${review_quote(first.next)}\n") }
+        }
+    }
+    if json { send(std.json.encode(ordered))? }
+    else if groups.is_empty() { send("No registered situations.")? }
+    else { send(text)? }
+    0
+}

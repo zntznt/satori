@@ -265,7 +265,7 @@ fn work(args: Vec<str>, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std
         if n != 6 || !json { return invalid("work local-copy STORE ID REQUEST TRUSTED_RUNTIME --json", json)? }
         return local_copy(args[2], args[3], args[4], args[5], args[1])?
     }
-    if n >= 2 && (args[1] == "register" || args[1] == "situations" || args[1] == "situation" ||
+    if n >= 2 && (args[1] == "register" || args[1] == "situations" || args[1] == "briefing" || args[1] == "situation" ||
         args[1] == "preview-intervention" || args[1] == "intervene" || args[1] == "history" ||
         args[1] == "revision-policy" || args[1] == "revision-brief" || args[1] == "eligibility" || args[1] == "references" || args[1] == "preference") {
         return workspace(args, n, json)?

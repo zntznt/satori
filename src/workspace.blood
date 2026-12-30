@@ -28,6 +28,8 @@ struct Situation {
 
 struct Inspection {
     candidate_present: bool,
+    lineage: Option<RevisionContext>,
+    checks: str,
     revision: str,
     view: ManualDecision,
 }
@@ -91,7 +93,7 @@ fn inspect_locked(store: str, job: str, limit: u64) -> Option<Inspection>
         fingerprint("$job/inbox/proposal.json")? != c.review.proposal { return .None }
     let spans = proposal_change(d, c.review, c.proposal, limit)?
     let view = manual_decision(d.assignment, c.review, c.proposal, spans.preview, spans.change, manual_base_state(d))
-    .Some(Inspection { candidate_present: false, revision: hash(std.bytes.of_str("$packet:$receipt")), view: move view })
+    .Some(Inspection { lineage: .None, checks: "", candidate_present: false, revision: hash(std.bytes.of_str("$packet:$receipt")), view: move view })
 }
 
 fn situation_row(entry: Registration, inspected: Option<Inspection>) -> Situation {
@@ -112,7 +114,8 @@ fn workspace(args: Vec<str>, n: u64, json: bool) -> u8
     let preference = args[1] == "preference"
     if preference && (n < 3 || n > 5) { return invalid("work preference STORE [FILTER [TOKEN]]", json)? }
     let writing = args[1] == "register"
-    let listing = args[1] == "situations"
+    let briefing = args[1] == "briefing"
+    let listing = briefing || args[1] == "situations"
     let preview = args[1] == "preview-intervention"
     let commit = args[1] == "intervene"
     let policy = args[1] == "revision-policy"
@@ -138,6 +141,7 @@ fn workspace(args: Vec<str>, n: u64, json: bool) -> u8
         let .Err(reason) = registry else { return invalid("invalid registry", json)? }
         return invalid(reason, json)?
     }
+    if briefing { return workspace_briefing(store, entries, json)? }
     if preference { return preference_command(store, args, n, json)? }
     let rows: Vec<Situation> = []
     let text = ""
@@ -266,6 +270,7 @@ fn project_item(store: str, e: Registration, move inspected: Option<Inspection>)
             // block. Keep the frozen inspection and action inputs unchanged.
             let display = review.clone()
             let panel = comparison_panel(store, e, review.view.review.proposal) ?? "\nComparison evidence unavailable."
+            display.checks = panel.clone()
             display.view.usage.push(panel)
             row.integration = integration_observation(store, e, review.view.review.proposal) ?? .None
             if row.integration is .Some(observed) {

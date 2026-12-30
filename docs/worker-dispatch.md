@@ -259,10 +259,18 @@ is permanent. Version 1 does not support replacement or renewal.
 3. Reopen the workspace, or inspect the work separately from the decision:
 
 ```sh
+./satori work briefing "$store"  # optional --json
 ./satori work situations "$store" --json
 ./satori work situation "$store" draft --json
 ./satori work revision-brief "$store" draft --json
 ```
+
+The read-only briefing groups registered reviews by verified hosted revision
+links, not by file, name or objective. It lists blocked groups first, then
+decisions, other work and completed groups. Each review retains its own
+status and next step. Missing or invalid parents stay separate. Historical
+checks are not current approval; grouping never transfers a decision.
+Unregistered jobs are outside this report (use J in the workspace).
 
 **Answered** means the owner responded. Read `situation.progress` for
 the work status. A queued revision has `status: revision_pending`,
