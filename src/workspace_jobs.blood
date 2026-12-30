@@ -1,0 +1,145 @@
+namespace satori
+
+// Keep the menu a client of the existing CLI contracts. Neither the order
+// nor the delivery can choose a program. Never invoke a shell with user text.
+fn workspace_call(move args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    args.push("--json")
+    let cmd = std.sys.Command { program: "/proc/self/exe", args: move args, cwd: "/",
+        env: .Some([]), stdout: .Capture, stderr: .Null, timeout_ns: 15000000000 }
+    let out = std.sys.Process.run_status(cmd)?
+    if !work_ok(out) || out.stdout.len() > 65536 { return "" }
+    out.stdout.trim().clone()
+}
+
+fn create_assignment(store: str) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    send("New single-file assignment | local only | blank cancels")?
+    let values: Vec<str> = []
+    for prompt in ["Short ID", "Absolute project directory", "Relative target file",
+        "Objective", "Constraints", "Acceptance criteria", "Job lifetime in minutes (10 or more)"] {
+        let .Some(value) = menu_input(prompt)? else { return false }
+        if value.is_empty() { send("Cancelled.")?; return true }
+        values.push(value.clone())
+    }
+    let id = values[0]
+    let root = values[1]
+    let file = values[2]
+    let parent = "$store.jobs"
+    let dir = "$parent/$id"
+    let minutes = std.json.decode<i64>(values[6]) ?? 0
+    if !identifier(id) || !clean_location(root) || !order_text(root) || !coding_file(file) ||
+        !order_text(values[3]) || !order_text(values[4]) || !order_text(values[5]) ||
+        minutes < 10 || minutes > 525600 || !separate_paths(root, store) || !separate_paths(root, parent) {
+        send("Check the ID, paths, single-line fields and lifetime (10 to 525600 minutes). Keep projects outside workspace storage.")?
+        return true
+    }
+    if std.sys.Fs.exists("$store/$id.json")? || std.sys.Fs.exists(dir)? {
+        send("Name already used. Choose a new ID.")?
+        return true
+    }
+    let .Some(source) = (coding_source(root, file) ?? .None) else {
+        send("Expected a nonlinked UTF-8 file up to 65536 bytes.")?
+        return true
+    }
+    let order = OwnerOrder { file: file.clone(), objective: values[3].clone(),
+        constraints: values[4].clone(), acceptance: values[5].clone() }
+    let key = hash(std.bytes.of_str(source))
+    send("Save $id | ${review_quote(root)} | $file | ${source.len()} bytes\nObjective: ${review_quote(order.objective)}\nConstraints: ${review_quote(order.constraints)}\nAcceptance: ${review_quote(order.acceptance)}\nLocal snapshot only; no inference.")?
+    let .Some(confirm) = menu_input("Type yes to save, otherwise cancel")? else { return false }
+    if confirm != "yes" { send("Cancelled.")?; return true }
+    if !std.sys.Fs.exists(parent)? { std.sys.Fs.create_dir_mode(parent, 448)? }
+    if !owner_dir(parent)? { send("Expected a private jobs folder.")?; return true }
+    std.sys.Fs.create_dir_mode(dir, 448)?
+    save_event(dir, "order", std.json.encode(order))?
+    let raw = workspace_call(["work", "assign-coding", root.clone(), id.clone(), "$dir/order.json"])?
+    let parsed = try std.json.decode<WorkAssignment>(raw)
+    let .Ok(a) = parsed else { send("Cannot freeze the order. Check file and field limits.")?; return true }
+    if a.base != file_revision(file, key) { send("File changed. Create a new assignment.")?; return true }
+    save_event(dir, "assignment", raw)?
+    std.sys.Fs.create_dir_mode("$dir/job", 448)?
+    let end = now_s() + minutes * 60
+    let result = workspace_call(["work", "prepare", root.clone(), "$dir/assignment.json", "$dir/job", "native", "$end"])?
+    if result.is_empty() { send("Preparation failed. Inspect the saved folder; nothing sent.")?; return true }
+    send("Saved $id. Choose J to inspect or dispatch. Nothing sent.")?
+    true
+}
+
+fn saved_job(store: str, id: str) -> Option<Delivery> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let job = "$store.jobs/$id/job"
+    if !identifier(id) || !owner_dir(job)? || !plain_file("$job/packet.json")? { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$job/packet.json", 32768)?
+    let parsed = try std.json.decode_bytes<Delivery>(raw.view_of())
+    let .Ok(d) = parsed else { return .None }
+    if d.job != job || d.assignment.id != id || d.mode != "native" || !coding_order(d.assignment) ||
+        !clean_location(d.root) || !separate_paths(store, d.root) || !separate_paths("$store.jobs", d.root) ||
+        d.manifest.is_empty() || packet_inventory("$job/delivery", d.assignment)? != d.manifest { return .None }
+    .Some(d.clone())
+}
+
+// A list row is a hint only. Reopen and validate the complete packet
+// before permitting an action, and recheck it again at approval.
+fn saved_status(job: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !owner_dir(job)? || !plain_file("$job/packet.json")? { return "incomplete" }
+    if std.sys.Fs.exists("$job/coding-guard.json")? {
+        return guard_state(job, fingerprint("$job/packet.json")?)?
+    }
+    if std.sys.Fs.exists("$job/cancelled.json")? { return "cancelled" }
+    if std.sys.Fs.exists("$job/coding-consent.json")? { return "reserved" }
+    "saved"
+}
+
+fn menu_jobs(store: str) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    let parent = "$store.jobs"
+    if !std.sys.Fs.exists(parent)? { send("No saved jobs. Choose C to create one.")?; return true }
+    if !owner_dir(parent)? { send("Jobs directory is not private.")?; return true }
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(parent)? {
+        if identifier(entry.name) && entry.kind is .Dir { names.push(entry.name.clone()) }
+    }
+    names.sort()
+    send("Saved jobs | select by ID | blank returns")?
+    if names.is_empty() { send("No saved jobs. Choose C to create one.")?; return true }
+    for name in names {
+        let job = "$parent/$name/job"
+        let status = saved_status(job) ?? "inspect"
+        send("$name | $status")?
+    }
+    let .Some(id) = menu_input("Job ID")? else { return false }
+    if id.is_empty() { return true }
+    let .Some(d) = (saved_job(store, id) ?? .None) else { send("Job missing, incomplete or changed.")?; return true }
+    let a = d.assignment
+    send("$id | ${review_quote(d.root)} | ${a.file}\nObjective: ${review_quote(a.objective)}\nConstraints: ${review_quote(a.constraints)}\nAcceptance: ${review_quote(a.acceptance)}")?
+    if coding_reserved(d.job)? || std.sys.Fs.exists("${d.job}/coding-consent.json")? {
+        return job_result(store, d, false)?
+    }
+    if live_health(d) != "current" || now_s() + 80 >= d.deadline || std.sys.Fs.exists("${d.job}/cancelled.json")? {
+        send("Source unavailable or changed, cancelled, or too little time left. No dispatch.")?
+        return true
+    }
+    let .Some(choice) = menu_input("[D] Review Codex dispatch  [B] Back")? else { return false }
+    if choice == "d" || choice == "D" { return menu_dispatch(store, d)? }
+    true
+}
+
+fn job_result(store: str, d: Delivery, fresh: bool) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(item) = (inspect_manual(store, d.job, 4096) ?? .None) else {
+        let activity = live_activity(d.job) ?? ""
+        if activity.is_empty() { send("No validated completion. Inspect this reservation; do not retry.")? }
+        else { send(activity)? }
+        send("Job: ${review_quote(d.job)}")?
+        return true
+    }
+    send(item.view.usage)?
+    let id = d.assignment.id
+    if !fresh && !std.sys.Fs.exists("$store/$id.json")? {
+        let .Some(answer) = menu_input("Type yes to register this completed draft, otherwise return")? else { return false }
+        if answer != "yes" { return true }
+    }
+    let args: Vec<str> = ["workspace", "register", store.clone(), id.clone(), d.job.clone()]
+    let result = workspace(args, args.len(), false)?
+    if result == 0 { send("Select $id in All to review. No change has been applied.")? }
+    else { send("Draft retained at ${review_quote(d.job)}. Use + with a free name.")? }
+    true
+}

@@ -11,6 +11,45 @@ client checks protocol evidence, not the identity of the other end of a
 pipe. Use a trusted checkout and a stable, private local filesystem.
 The job and owner state directory must support a hard link between them.
 
+## Create and dispatch from the workspace (5D.6A)
+
+In `satori workspace STORE`, press **C** to define the assignment. Enter
+a unique ID, absolute project root, relative file, objective, constraints,
+acceptance criteria, and lifetime in minutes. Type **yes** to freeze a
+local copy. Saving never authorizes a worker. Project files must be
+outside the private store and its sibling `STORE.jobs`.
+
+**J** lists saved jobs. Choose an ID, then **D** for the contained Codex
+plan. If prompted, enter the exact model, pinned native executable and
+resource profile. Alternatively provision `STORE.jobs/.codex.json` as
+an owner-controlled regular file in that private directory:
+
+```json
+{
+  "model": "exact-model-id",
+  "harness": "/absolute/path/to/native/codex",
+  "profile": "/absolute/path/to/resources.json"
+}
+```
+
+These settings are not permission. Inspect the assignment and all quoted
+source pages, provider terms, limits and cost attestation. Anything except
+the exact **send ID** confirmation cancels at the final prompt. Existing
+approvals never carry over. The plan expires within ten minutes or at the
+job deadline, whichever comes first. At least 80 seconds must remain.
+
+The foreground session streams supervisor progress. Use the installed
+Linux release named `satori` beside the trusted `scripts/` directory; keep
+the terminal open. The supervisor receives HOME and a minimal PATH
+(`$HOME/.local/bin:/usr/bin:/bin`). As with the manual procedure, the
+supervisor requires Fleet, Bubblewrap and the pinned login route.
+
+On clean completion the menu registers the draft under its ID. If
+interrupted, reopen **J** and select that ID for status or to register an
+already completed result. Selecting a reserved job never resubmits it.
+If another review took the name, use **+** with the retained job path and
+a free name. The original manual CLI remains available below.
+
 ## Review, then submit
 
 From the Satori checkout set `job` to the absolute unused native job

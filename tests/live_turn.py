@@ -51,6 +51,9 @@ class Live(unittest.TestCase):
         consent = self.approve()["consent"]
         self.cmd = [self.launcher, "--submit-contained", *self.cmd[1:]]
         self.assertEqual(self.cmd[-1], consent)
+        self.fake_peer(mode)
+
+    def fake_peer(self, mode):
         setup = connection.replies("/work")
         if mode == "quota":
             setup[3]["rateLimits"]["primary"]["usedPercent"] = 97
@@ -101,6 +104,95 @@ if {mode!r} == "unclean": sys.exit(1)
         result = sp.run([CLI, "workspace", self.store], input=lines.encode(), timeout=10,
                         env={}, capture_output=True, check=True)
         return result.stdout.decode()
+
+    def wizard(self, mode="ok"):
+        self.fake_peer(mode)
+        self.profile.write_text(json.dumps(self.settings))
+        self.store = self.tmp / "owner workspace"
+        self.store.mkdir(mode=0o700)
+        self.saved = self.tmp / "owner workspace.jobs"
+        self.saved.mkdir(mode=0o700)
+        (self.saved / ".codex.json").write_text(json.dumps(dict(
+            model=self.model, harness=str(self.tool), profile=str(self.profile))))
+        self.job = self.saved / "label/job"
+        self.release = self.tmp / "satori"
+        self.release.unlink()
+        shutil.copy(CLI, self.release)
+        bin_dir = self.tmp / ".local/bin"
+        bin_dir.mkdir(parents=True)
+        shutil.copy(self.tmp / "bwrap", bin_dir)
+        self.create = f"c\nlabel\n{self.base}\nlabel.js\nRename draft\nKeep exports\nUse pending\n60\nyes\n"
+        self.submit = "j\nlabel\nd\nsend label\n"
+
+    def drive(self, lines):
+        r = sp.run([self.release, "workspace", self.store], input=lines.encode(), timeout=15,
+                   cwd=self.tmp, env=self.env, capture_output=True)
+        self.assertEqual(r.returncode, 0, (r.stdout[-500:], r.stderr[-500:]))
+        return (r.stdout + r.stderr).decode()
+
+    def test_menu_roundtrip(self):
+        self.wizard()
+        self.assertIn("Saved label", self.drive(self.create + "q\n"))
+        self.assertFalse(self.wire.exists())
+        out = self.drive(self.submit + "1\nv\nq\n")
+        for message in ("Frozen source", "export const label", "one live contained Codex turn",
+                        "Registered label", "needs_review", "120 tokens reported", "pending"):
+            self.assertIn(message, out, out[-700:])
+        sent = self.wire.read_bytes()
+        self.assertEqual(sent.count(b'"method":"turn/start"'), 1)
+        task = json.loads(json.loads(sent.splitlines()[-1])["params"]["input"][0]["text"])
+        self.assertEqual(task["source"], self.file.read_text())
+        self.assertEqual(task["assignment"]["objective"], "Rename draft")
+        self.assertNotIn("Type send", self.drive("j\nlabel\nq\n"))
+        self.assertEqual(self.wire.read_bytes(), sent)
+
+    def test_menu_cancel_and_drift(self):
+        self.wizard()
+        self.assertIn("Cancelled", self.drive(self.create.replace("yes\n", "no\n")))
+        self.assertFalse(self.job.exists())
+        self.drive(self.create)
+        self.assertIn("Name already used", self.drive(self.create))
+        for answer in ("yes", "send other", ""):
+            out = self.drive(f"j\nlabel\nd\n{answer}\nq\n")
+            self.assertIn("Cancelled. No approval", out)
+            self.assertFalse((self.job / "coding-consent.json").exists())
+        self.file.write_text("changed")
+        self.assertIn("No dispatch", self.drive(self.submit))
+        self.assertFalse(self.wire.exists())
+
+    def test_menu_page_and_profile(self):
+        self.wizard()
+        self.file.write_text("a" * 2047 + "é\n" + "export const label = 'draft';\n")
+        self.drive(self.create)
+        out = self.drive("j\nlabel\nd\nb\nq\n")
+        self.assertIn("Enter for more", out)
+        self.assertNotIn("Type send", out)
+        self.assertFalse(self.wire.exists())
+        out = self.drive("j\nlabel\nd\n\nno\nq\n")
+        self.assertIn("é", out)
+        self.assertIn("Type send label", out)
+        self.assertIn("time limit: 80s", out)
+        self.profile.write_text("{}")
+        self.assertIn("Could not bind", self.drive(self.submit))
+        self.assertFalse(self.wire.exists())
+
+    def test_menu_recover_review(self):
+        self.wizard()
+        self.drive(self.create + self.submit)
+        entry = self.store / "label.json"
+        entry.unlink()  # simulate completion without registry publication
+        self.drive("j\nlabel\nno\nq\n")
+        self.assertFalse(entry.exists())
+        self.assertIn("Registered label", self.drive("j\nlabel\nyes\nq\n"))
+        self.assertTrue(entry.exists())
+        self.assertEqual(self.wire.read_bytes().count(b'"method":"turn/start"'), 1)
+
+    def test_menu_spent(self):
+        self.wizard("lost")
+        self.drive(self.create + self.submit)
+        self.assertTrue((self.job / "live-turn.json").exists())
+        self.assertFalse((self.store / "label.json").exists())
+        self.assertNotIn("Type send", self.drive(self.submit))
 
     def test_workspace(self):
         self.fixture()

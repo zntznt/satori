@@ -1,0 +1,107 @@
+namespace satori
+
+// Owner settings select inputs to the fixed contained adapter, never a
+// supervisor, command line or grant. A plan always needs fresh confirmation.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct WorkspaceCodex {
+    model: str,
+    harness: str,
+    profile: str,
+}
+
+fn workspace_route(store: str) -> Option<WorkspaceCodex>
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let path = "$store.jobs/.codex.json"
+    if std.sys.Fs.exists(path)? {
+        if !plain_file(path)? { return .None }
+        let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 12288)?
+        let parsed = try std.json.decode_bytes<WorkspaceCodex>(raw.view_of())
+        let .Ok(r) = parsed else { return .None }
+        return .Some(r.clone())
+    }
+    let .Some(model) = menu_input("Exact Codex model")? else { return .None }
+    if !identifier(model) { return .None }
+    let .Some(harness) = menu_input("Absolute pinned native Codex path")? else { return .None }
+    let .Some(profile) = menu_input("Absolute resource profile path")? else { return .None }
+    .Some(WorkspaceCodex { model: model.clone(), harness: harness.clone(), profile: profile.clone() })
+}
+
+fn menu_dispatch(store: str, d: Delivery) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    let .Some(route) = (workspace_route(store) ?? .None) else { send("Missing or invalid Codex settings.")?; return true }
+    if !identifier(route.model) || !clean_location(route.harness) || !clean_location(route.profile) ||
+        !order_text(route.profile) || !order_text(route.harness) || !(plain_file(route.profile) ?? false) {
+        send("Check the exact model, native Codex path and resource profile.")?
+        return true
+    }
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !clean_location(home) || !order_text(home) || (home.find(":") ?? home.len()) < home.len() {
+        send("Expected an absolute owner HOME. Nothing sent.")?
+        return true
+    }
+    let exe = std.sys.Fs.read_link("/proc/self/exe")?
+    if !exe.ends_with("/satori") { send("Expected the installed satori release.")?; return true }
+    let bin = exe[0..exe.len() - 7].clone()
+    let supervisor = "$bin/scripts/check-codex"
+    if !(plain_file(supervisor) ?? false) { send("Missing installed supervisor. No fallback.")?; return true }
+    let script = fingerprint(supervisor)?
+    let job = d.job
+    let expiry = now_s() + 600
+    if expiry > d.deadline { expiry = d.deadline }
+    let flag = "--live-once-no-extra-charges"
+    let plan = workspace_call(["work", "coding-plan", job.clone(), route.model.clone(), route.harness.clone(),
+        "$expiry", flag.clone(), "--resources", route.profile.clone()])?
+    let v = std.json.Value.parse(plan) ?? .Null
+    let reviewed = label(v, "digest")
+    let t = field(v, "terms")
+    let .Some(source) = coding_source("$job/delivery/source", "target.txt")? else { return true }
+    let task = AdapterTask { assignment: d.assignment.clone(), source: source.clone() }
+    if !digest(reviewed) || !live_once(label(t, "policy")) || label(v, "attestation").is_empty() ||
+        label(t, "payload") != hash(std.bytes.of_str(std.json.encode(task))) || label(t, "supervisor") != verifier_id()? {
+        send("Could not bind this plan. Check source, deadline, release, model, profile and native harness. Nothing sent.")?
+        return true
+    }
+    send("LIVE REVIEW | Codex subscription | ${route.model} | one turn | expires $expiry\nJob: ${review_quote(job)}\nFile: ${d.assignment.file} | ${source.len()} bytes\nFrozen source (quoted):")?
+    let start: u64 = 0
+    while start < source.len() {
+        let stop = start + std.bytes.utf8_safe_prefix_len(std.bytes.of_str(source[start..source.len()]), 2048)
+        send(review_quote(source[start..stop]))?
+        start = stop
+        if start < source.len() {
+            let .Some(more) = menu_input("Enter for more, anything else cancels")? else { return false }
+            if !more.is_empty() { send("Cancelled. No approval.")?; return true }
+        }
+    }
+    send("End of source. Review this disclosure before confirming.")?
+    for key in ["route", "harness", "policy", "instructions", "rules", "packet", "source", "payload", "schema", "supervisor", "harness_digest"] {
+        send("  $key: ${review_quote(label(t, key))}")?
+    }
+    send("  resources: ${std.json.encode(field(t, "resources"))}\n  time limit: ${number(t, "timeout_seconds")}s | answer: ${number(t, "answer_bytes")} bytes\nPlan: $reviewed\n${review_quote(label(v, "attestation"))}")?
+    let id = d.assignment.id
+    let .Some(answer) = menu_input("Type send $id to attest and submit, otherwise cancel")? else { return false }
+    if answer != "send $id" { send("Cancelled. No approval.")?; return true }
+    if now_s() + 80 >= expiry || fingerprint(supervisor)? != script || work_binary(exe)? != label(t, "supervisor") {
+        send("Release changed or plan too close to expiry. Not submitted.")?
+        return true
+    }
+    let approved = workspace_call(["work", "approve-coding", job.clone(), route.model.clone(), route.harness.clone(),
+        "$expiry", reviewed.clone(), flag.clone(), "--resources", route.profile.clone()])?
+    let grant = std.json.Value.parse(approved) ?? .Null
+    let consent = label(grant, "consent")
+    if !digest(consent) || label(grant, "reviewed") != reviewed {
+        send("Approval unavailable. Inspect the saved job. No dispatch started.")?
+        return true
+    }
+    send("Starting contained supervisor. Keep this window open. No automatic retries.")?
+    let cmd = std.sys.Command { program: supervisor.clone(), cwd: "/",
+        args: ["--submit-contained", route.model.clone(), route.harness.clone(), job.clone(), consent.clone()],
+        env: .Some(["HOME=$home", "PATH=$home/.local/bin:/usr/bin:/bin"]),
+        stdout: .Inherit, stderr: .Inherit, timeout_ns: 120000000000 }
+    let result = try std.sys.Process.run_status(cmd)
+    if result is .Ok(out) {
+        if work_ok(out) { return job_result(store, d, true)? }
+    }
+    send("Supervisor did not finish normally. Inspect J; never retry a reserved job.")?
+    true
+}

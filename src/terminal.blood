@@ -79,7 +79,7 @@ fn menu_list(rows: Vec<Situation>, filter: str) -> Vec<Situation>
     }
     if rows.is_empty() { send("No situations yet. Register a collected manual job or completed live draft with +.")? }
     else if shown.is_empty() { send("No matches. Choose A for all situations.")? }
-    send("[N] Needs review  [B] Blocked  [D] Deferred  [A] All  [S] Answered\n[+] Register job  [L] Live status  [P] Preferences  [R] Refresh  [Q] Quit")?
+    send("[N] Needs review  [B] Blocked  [D] Deferred  [A] All  [S] Answered\n[C] Create assignment  [J] Saved jobs  [+] Register job  [L] Live status  [P] Preferences  [R] Refresh  [Q] Quit")?
     shown
 }
 
@@ -273,7 +273,7 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     "refresh"
 }
 
-fn terminal_workspace(store: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+fn terminal_workspace(store: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
     let filter = ""
     let id = ""
     let revision = ""
@@ -307,6 +307,12 @@ fn terminal_workspace(store: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.s
         else if choice == "d" || choice == "D" { filter = "Deferred" }
         else if choice == "b" || choice == "B" { filter = "Blocked" }
         else if choice == "s" || choice == "S" { filter = "Answered" }
+        else if choice == "c" || choice == "C" {
+            if !create_assignment(store)? { break }
+        } else if choice == "j" || choice == "J" {
+            if !menu_jobs(store)? { break }
+            filter = "All"
+        }
         else if choice == "p" || choice == "P" {
             if !menu_preferences(store, page.preferences)? { break }
         }
