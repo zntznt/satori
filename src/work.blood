@@ -239,7 +239,7 @@ fn work(args: Vec<str>, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std
     }
     if n >= 2 && (args[1] == "register" || args[1] == "situations" || args[1] == "situation" ||
         args[1] == "preview-intervention" || args[1] == "intervene" || args[1] == "history" ||
-        args[1] == "revision-brief" || args[1] == "eligibility" || args[1] == "references" || args[1] == "preference") {
+        args[1] == "revision-policy" || args[1] == "revision-brief" || args[1] == "eligibility" || args[1] == "references" || args[1] == "preference") {
         return workspace(args, n, json)?
     }
     if ((n == 6 || (n == 7 && args[6] == "--included-only")) && args[1] == "coding-plan") ||

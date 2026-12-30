@@ -125,6 +125,16 @@ it. [Filter wording checks and one explicitly authorized correction](worker-disp
 now gate publication for this pilot. A recognized phrase is not proof
 of general model suitability or correctness. Hosted dispatch remains closed.
 
+#### 5F.2 — Autonomous revision orchestration
+
+- **A · [Policy binding](worker-dispatch.md#bind-a-revision-policy) (implemented):**
+  preview, freeze, inspect and revoke per-review limits; no execution.
+- **B · Pending work (next):** explicitly preview the effects of a fresh
+  request against the binding. Record a unique pending revision or an
+  actionable blocker. Do not reinterpret earlier decisions.
+- **C–F · Not implemented:** independent controller, evaluated collection
+  and bounded correction, progress and cancellation, unattended owner trial.
+
 ## Work loop constraints
 
 - Use one owner-controlled brief (objective, repository, ordered eligible

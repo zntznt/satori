@@ -1,0 +1,6 @@
+{
+  "version": "revision-policy-v1",
+  "capability": "filter-en-v1",
+  "attempts": ["qwen2.5-0.5b", "qwen2.5-1.5b"],
+  "actions": ["draft", "check", "return_for_review"]
+}

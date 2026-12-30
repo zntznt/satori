@@ -212,6 +212,45 @@ store. After interruption, inspect history and retry the same confirmation
 rather than editing files. Historical receipts describe what was recorded,
 not whether the checkout is still current.
 
+### Bind a revision policy
+
+A [reusable policy template](../examples/work/revision-local.json) specifies
+a capability, ordered attempt slots and the exact actions allowed. The first
+capability is `filter-en-v1`, limited to the empty-filter message. Its actions
+are draft, check and return for private review. A single slot may select either
+pinned local Qwen model. Two slots must be 0.5B then 1.5B, with the second
+reserved for a completed wording failure, never a timeout or missing response.
+No hosted provider, command, runtime path, arbitrary action, merge, or paid
+fallback is accepted. New capabilities require trusted application support.
+
+For an unanswered, current review, preview and inspect the complete receipt:
+
+```sh
+policy="$PWD/examples/work/revision-local.json"
+end=$(( $(date +%s) + 1800 ))
+./satori work revision-policy "$store" draft "$policy" "$end" --json
+```
+
+The absolute Unix deadline must be in the future by at most 24 hours. Use
+the same deadline and the returned `receipt.token` after checking the policy,
+workspace identity, review, revision and history. A preview writes nothing.
+A confirmed binding freezes the interpreted policy, not the file path.
+
+```sh
+./satori work revision-policy "$store" draft "$policy" "$end" TOKEN --json
+./satori work revision-policy "$store" draft --json
+# Permanently cancel the binding, even if the job is no longer readable:
+./satori work revision-policy "$store" draft revoke TOKEN --json
+```
+
+The status command is read-only. Missing bindings are `unbound`. A
+`bound` policy is a set of limits, **not a dispatch grant**. In 5F.2A,
+`authorized` and `runnable` remain false. Neither selecting a policy nor
+answering the review queues work. Decisions made before a policy-aware
+request flow exists cannot trigger work later. Revocation is permanent;
+v1 has no replacement or renewal. The separate, manually invoked pilot
+commands below do not draw authority from this policy.
+
 ### Pull a requested revision
 
 Run `./satori work revision-brief STORE ID --json` locally after a

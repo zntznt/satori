@@ -107,11 +107,15 @@ fn workspace(args: Vec<str>, n: u64, json: bool) -> u8
     let listing = args[1] == "situations"
     let preview = args[1] == "preview-intervention"
     let commit = args[1] == "intervene"
-    let owner = preview || commit || args[1] == "history" || args[1] == "revision-brief" || args[1] == "eligibility" || args[1] == "references"
+    let policy = args[1] == "revision-policy"
+    if policy && (!json || (n != 4 && n != 6 && n != 7) || (n == 7 && args[4] == "revoke")) {
+        return invalid("work revision-policy STORE ID [FILE EXPIRES [TOKEN] | revoke TOKEN] --json", json)?
+    }
+    let owner = policy || preview || commit || args[1] == "history" || args[1] == "revision-brief" || args[1] == "eligibility" || args[1] == "references"
     if (preview && n != 5 && n != 6) || (commit && n != 6 && n != 7) {
         return invalid("work preview-intervention STORE ID KIND [TEXT] | intervene STORE ID KIND [TEXT] TOKEN", json)?
     }
-    if (writing && n != 5) || (listing && n != 3) || (!preference && !writing && !listing && !preview && !commit && n != 4) {
+    if (writing && n != 5) || (listing && n != 3) || (!policy && !preference && !writing && !listing && !preview && !commit && n != 4) {
         return invalid("work register STORE ID JOB | situations STORE | situation STORE ID", json)?
     }
     let store = args[2]
@@ -120,7 +124,7 @@ fn workspace(args: Vec<str>, n: u64, json: bool) -> u8
     if !owner_dir(store)? { return invalid("expected a dedicated private workspace", json)? }
     let fd = std.sys.Fs.open(store, .Read)?
     defer std.sys.Fs.close_quiet(move fd)
-    if writing || commit || (preference && n == 5) { std.sys.Fs.lock(fd, .Exclusive)? } else { std.sys.Fs.lock(fd, .Shared)? }
+    if writing || commit || (policy && n > 4) || (preference && n == 5) { std.sys.Fs.lock(fd, .Exclusive)? } else { std.sys.Fs.lock(fd, .Shared)? }
     let registry = workspace_registry(store)?
     let .Ok(entries) = registry else {
         let .Err(reason) = registry else { return invalid("invalid registry", json)? }
@@ -166,6 +170,7 @@ fn workspace(args: Vec<str>, n: u64, json: bool) -> u8
     }
     if owner {
         let .Some(entry) = selected else { return invalid("unknown situation ID", json)? }
+        if policy { return revision_policy(store, entry, args, n)? }
         return owner_command(store, entry, args, n, json)?
     }
     if !writing { return invalid("unknown situation ID", json)? }
