@@ -15,6 +15,12 @@ fn live_terms(d: Delivery, packet: str) -> Option<CodingTerms>
     if !live_once(t.policy) || t.packet != packet || t.assignment != a.id || !identifier(t.model) ||
         t.turns != 1 || c.reviewed != hash(std.bytes.of_str(std.json.encode(t))) ||
         file_revision(a.file, t.source) != a.base { return .None }
+    if hosted_revision(a) {
+        let .Some(r) = frozen_revision(job)? else { return .None }
+        let .Some(source) = coding_source("$job/delivery/source", "target.txt")? else { return .None }
+        let task = AdapterTask { assignment: a.clone(), source: move source, revision: .Some(r.clone()) }
+        if hash(std.bytes.of_str(task_body(task))) != t.payload { return .None }
+    }
     .Some(t.clone())
 }
 
@@ -53,6 +59,11 @@ fn inspect_live(store: str, d: Delivery, packet: str, limit: u64) -> Option<Insp
     let view = manual_decision(a, r, p, spans.preview, spans.change, live_health(d))
     view.launch = "contained_codex"
     view.usage = "Codex | ${t.model} | 1 turn spent | $tokens | billing unresolved | no retry"
+    if hosted_revision(a) {
+        let .Some(context) = frozen_revision(job)? else { return .None }
+        if context.previous_candidate == view.review.candidate { return .None }
+        view.usage.push("\nRevision of ${context.parent} | Feedback: ${review_quote(context.feedback)}")
+    }
     if view.base_state == "current" {
         view.next = "Compare delivery/source/target.txt with inbox/proposal.json. Respond locally; no new turn."
     }

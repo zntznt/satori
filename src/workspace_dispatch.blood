@@ -56,9 +56,13 @@ fn menu_dispatch(store: str, d: Delivery) -> bool
     let reviewed = label(v, "digest")
     let t = field(v, "terms")
     let .Some(source) = coding_source("$job/delivery/source", "target.txt")? else { return true }
-    let task = AdapterTask { assignment: d.assignment.clone(), source: source.clone() }
+    let .Some(task) = (adapter_task(d) ?? .None) else {
+        send("Source, revision feedback or parent evidence changed. Nothing sent.")?
+        return true
+    }
+    if task.source != source { send("Source changed. Nothing sent.")?; return true }
     if !digest(reviewed) || !live_once(label(t, "policy")) || label(v, "attestation").is_empty() ||
-        label(t, "payload") != hash(std.bytes.of_str(std.json.encode(task))) || label(t, "supervisor") != verifier_id()? {
+        label(t, "payload") != hash(std.bytes.of_str(task_body(task))) || label(t, "supervisor") != verifier_id()? {
         send("Could not bind this plan. Check source, deadline, release, model, profile and native harness. Nothing sent.")?
         return true
     }
@@ -72,6 +76,9 @@ fn menu_dispatch(store: str, d: Delivery) -> bool
             let .Some(more) = menu_input("Enter for more, anything else cancels")? else { return false }
             if !more.is_empty() { send("Cancelled. No approval.")?; return true }
         }
+    }
+    if task.revision is .Some(r) {
+        send("Revision context also sent (quoted): ${review_quote(std.json.encode(r))}")?
     }
     send("End of source. Review this disclosure before confirming.")?
     for key in ["route", "harness", "policy", "instructions", "rules", "packet", "source", "payload", "schema", "supervisor", "harness_digest"] {

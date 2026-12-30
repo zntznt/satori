@@ -93,7 +93,7 @@ fn coding_child(dir: str, claim: str, owner: str) -> u8
     if fingerprint("$dir/coding-launch.json")? != claim || std.sys.Fs.exists("$dir/coding-turn.json")? ||
         !replay_current(d, c, key, evidence, started)? { return 3 }
     let .Some(task) = adapter_task(d)? else { return 3 }
-    let payload = hash(std.bytes.of_str(std.json.encode(task)))
+    let payload = hash(std.bytes.of_str(task_body(task)))
     if payload != c.terms.payload { return 3 }
     let request = coding_request(thread, task)
     let wire = hash(std.bytes.of_str(request))

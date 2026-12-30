@@ -6,6 +6,19 @@ namespace satori
 struct AdapterTask {
     assignment: WorkAssignment,
     source: str,
+    revision: Option<RevisionContext>,
+}
+
+// Preserve the exact legacy payload (including absence of a revision key).
+fn task_body(task: AdapterTask) -> str {
+    if task.revision is .Some(_) { return std.json.encode(task) }
+    std.json.encode(OriginalTask { assignment: task.assignment.clone(), source: task.source.clone() })
+}
+
+@derive(std.Json)
+struct OriginalTask {
+    assignment: WorkAssignment,
+    source: str,
 }
 
 @derive(std.Json)
@@ -25,12 +38,17 @@ fn adapter_task(d: Delivery) -> Option<AdapterTask> needs { std.sys.Fs } fails {
     if coding_order(a) {
         let .Some(source) = coding_source(root, "target.txt")? else { return .None }
         if file_revision(a.file, hash(std.bytes.of_str(source))) != a.base { return .None }
-        return .Some(AdapterTask { assignment: a.clone(), source: move source })
+        if hosted_revision(a) {
+            let .Some(r) = frozen_revision(d.job)? else { return .None }
+            if !revision_current(d, r)? { return .None }
+            return .Some(AdapterTask { assignment: a.clone(), source: move source, revision: .Some(r.clone()) })
+        }
+        return .Some(AdapterTask { assignment: a.clone(), source: move source, revision: .None })
     }
     let bytes = std.sys.Fs.read_regular_bounded_nofollow("$root/src/satori.blood", 65536)?
     let source = bytes.to_str() ?? ""
     if source.is_empty() || work_manifest(root, "", a.base, hash(bytes.view_of()))? != a.base { return .None }
-    .Some(AdapterTask { assignment: a.clone(), source: move source })
+    .Some(AdapterTask { assignment: a.clone(), source: move source, revision: .None })
 }
 
 fn worker_return(a: WorkAssignment, replacement: str, evidence: str, author: str, origin: str) -> Option<WorkProposal> {
@@ -58,5 +76,8 @@ fn apply_worker_edit(task: AdapterTask, edit: WorkerEdit, origin: str) -> Option
     let replacement = task.source[0..pos].clone()
     replacement.push(edit.after)
     replacement.push(task.source[tail..task.source.len()])
+    if task.revision is .Some(r) {
+        if file_revision(task.assignment.file, hash(std.bytes.of_str(replacement))) == r.previous_candidate { return .None }
+    }
     worker_return(task.assignment, replacement, edit.evidence, "coding-worker", origin)
 }

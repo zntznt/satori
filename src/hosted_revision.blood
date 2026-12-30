@@ -1,0 +1,118 @@
+namespace satori
+
+// A revision is another one-edit assignment against the ORIGINAL source.
+// Supply the previous changed lines, never an applied patch, paths to the
+// ledger, a private note stream or any earlier permission.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct RevisionContext {
+    parent: str,
+    review: str,
+    proposal: str,
+    previous_candidate: str,
+    previous_edit: ReviewSpan,
+    feedback: str,
+    request: str,
+}
+
+fn hosted_revision(a: WorkAssignment) -> bool { a.version == "satori-revision-v1" }
+
+fn frozen_revision(job: str) -> Option<RevisionContext> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$job/revision.json"
+    if !plain_file(path)? { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 131072)?
+    let parsed = try std.json.decode_bytes<RevisionContext>(raw.view_of())
+    let .Ok(r) = parsed else { return .None }
+    if !identifier(r.parent) || !digest(r.review) || !digest(r.proposal) || !digest(r.previous_candidate) ||
+        !order_text(r.feedback) || r.previous_edit.truncated || std.json.encode(r) != (raw.to_str() ?? "") { return .None }
+    .Some(r.clone())
+}
+
+fn revised_order(a: WorkAssignment) -> WorkAssignment {
+    let next = a.clone()
+    next.version = "satori-revision-v1"
+    next.id = "${a.id}-rev"
+    next
+}
+
+// Reconstruct the lineage rather than trusting a user-editable sidecar.
+// Cooperative writers publish records atomically. Do not take the store
+// lock under a child job lock (the workspace locks in the other order).
+fn revision_input(store: str, parent: Delivery, comment: str) -> Option<RevisionContext>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let id = parent.assignment.id
+    let path = "$store/$id.json"
+    if !owner_dir(store)? || !plain_file(path)? || !identifier("$id-rev") { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 32768)?
+    let parsed = try std.json.decode_bytes<Registration>(raw.view_of())
+    let .Ok(e) = parsed else { return .None }
+    if e.id != id || e.job != parent.job { return .None }
+    let .Some(info) = inspect_manual(store, e.job, 16384)? else { return .None }
+    if info.revision != e.revision || info.view.base_state != "current" ||
+        info.view.launch != "contained_codex" || info.view.change.truncated { return .None }
+    let .Some(state) = replay_owner(store, review_target(e))? else { return .None }
+    if state.deferred || state.disposition == "keep_draft" { return .None }
+    let feedback = comment.clone()
+    let request = ""
+    for record in state.records {
+        if record.action.kind == "request_changes" {
+            feedback = record.action.text.clone()
+            request = record.token.clone()
+        }
+    }
+    let r = info.view.review
+    .Some(RevisionContext { parent: id.clone(), review: e.revision.clone(), proposal: r.proposal.clone(),
+        previous_candidate: r.candidate.clone(), previous_edit: info.view.change.clone(),
+        feedback: move feedback, request: move request })
+}
+
+fn revision_current(d: Delivery, r: RevisionContext) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tail = ".jobs/${d.assignment.id}/job"
+    if !clean_location(d.job) || !d.job.ends_with(tail) || d.job.len() <= tail.len() { return false }
+    let store = d.job[0..d.job.len() - tail.len()].clone()
+    let .Some(parent) = saved_job(store, r.parent)? else { return false }
+    if parent.root != d.root || std.json.encode(revised_order(parent.assignment)) != std.json.encode(d.assignment) { return false }
+    let .Some(expected) = revision_input(store, parent, r.feedback)? else { return false }
+    std.json.encode(expected) == std.json.encode(r)
+}
+
+fn offer_revision(store: str, parent: Delivery) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let a = revised_order(parent.assignment)
+    let id = a.id
+    let dir = "$store.jobs/$id"
+    if !valid_assignment(a) { send("Parent ID is too long for a revision.")?; return true }
+    if std.sys.Fs.exists(dir)? || std.sys.Fs.exists("$store/$id.json")? {
+        send("Revision slot $id already exists. Inspect J; do not repeat it.")?
+        return true
+    }
+    let .Some(r) = (revision_input(store, parent, "") ?? .None) else { return true }
+    let .Some(choice) = menu_input("[F] Prepare a linked revision  [B] Back")? else { return false }
+    if choice != "f" && choice != "F" { return true }
+    let context = r.clone()
+    if r.request.is_empty() {
+        let .Some(note) = menu_input("Reviewer feedback (not an owner decision; blank cancels)")? else { return false }
+        if !order_text(note) { send("Cancelled. Use one line up to 1536 bytes.")?; return true }
+        context.feedback = note.clone()
+    }
+    send("Revision $id | original file ${a.file} | previous proposal ${r.proposal}\nFeedback: ${review_quote(context.feedback)}\nIncludes the previous changed lines. No approval or worker contact.")?
+    let .Some(minutes) = menu_input("New job lifetime in minutes (10 to 525600; blank cancels)")? else { return false }
+    let duration = std.json.decode<i64>(minutes) ?? 0
+    if duration < 10 || duration > 525600 { send("Cancelled.")?; return true }
+    let .Some(answer) = menu_input("Type yes to save locally, otherwise cancel")? else { return false }
+    if answer != "yes" { send("Cancelled.")?; return true }
+    let .Some(current) = (revision_input(store, parent, context.feedback) ?? .None) else {
+        send("Parent unavailable. Nothing submitted.")?
+        return true
+    }
+    if std.json.encode(current) != std.json.encode(context) { send("Review changed. Nothing submitted.")?; return true }
+    std.sys.Fs.create_dir_mode(dir, 448)?
+    save_event(dir, "assignment", std.json.encode(a))?
+    std.sys.Fs.create_dir_mode("$dir/job", 448)?
+    let deadline = now_s() + duration * 60
+    let prepared = workspace_call(["work", "prepare", parent.root.clone(), "$dir/assignment.json", "$dir/job", "native", "$deadline"])?
+    if prepared.is_empty() { send("Could not prepare revision. Inspect the saved folder.")?; return true }
+    save_event("$dir/job", "revision", std.json.encode(context))?
+    send("Saved $id. Select it under J for separate approval. Nothing sent.")?
+    true
+}

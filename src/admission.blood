@@ -87,7 +87,7 @@ fn coding_terms(d: Delivery, packet: str, model: str, harness: str, expires: i64
     if !digest(binary) { return .None }
     .Some(CodingTerms {
         policy: policy.clone(), packet: packet.clone(), assignment: d.assignment.id.clone(),
-        source: hash(std.bytes.of_str(task.source)), payload: hash(std.bytes.of_str(std.json.encode(task))),
+        source: hash(std.bytes.of_str(task.source)), payload: hash(std.bytes.of_str(task_body(task))),
         instructions: task_instructions(d.assignment), rules: coding_rules(), schema: hash(std.bytes.of_str(edit_schema())),
         model: model.clone(), route: if live_once(policy) { "codex-box/linux-amd64/chatgpt/subscription-only/no-fallback" }
             else { "codex-app-server/chatgpt/subscription-only/no-fallback" },

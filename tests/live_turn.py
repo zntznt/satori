@@ -53,13 +53,13 @@ class Live(unittest.TestCase):
         self.assertEqual(self.cmd[-1], consent)
         self.fake_peer(mode)
 
-    def fake_peer(self, mode):
+    def fake_peer(self, mode, task_id="label", after="pending"):
         setup = connection.replies("/work")
         if mode == "quota":
             setup[3]["rateLimits"]["primary"]["usedPercent"] = 97
         frames = connection.frames(connection.replies("/work") + setup[2:4])
         tags = dict(threadId="private-thread", turnId="t1")
-        edit = dict(id="label", before="draft", after="pending", evidence="Not run")
+        edit = dict(id=task_id, before="draft", after=after, evidence="Not run")
         if mode == "invalid":
             edit["before"] = "missing"
         item = dict(type="agentMessage", text=json.dumps(edit), id="m")
@@ -129,6 +129,68 @@ if {mode!r} == "unclean": sys.exit(1)
                    cwd=self.tmp, env=self.env, capture_output=True)
         self.assertEqual(r.returncode, 0, (r.stdout[-500:], r.stderr[-500:]))
         return (r.stdout + r.stderr).decode()
+
+    def revision(self, owner=False, after="in review"):
+        self.wizard()
+        self.drive(self.create + self.submit)
+        self.child = self.saved / "label-rev/job"
+        self.revise = "j\nlabel-rev\nd\nsend label-rev\n"
+        self.feedback = "Be specific about the status"
+        if owner:
+            self.drive("1\n3\nprivate note\nyes\n2\n" + self.feedback + "\nyes\nq\n")
+        cmd = "j\nlabel\nf\n" + ("" if owner else self.feedback + "\n") + "60\nyes\nq\n"
+        self.assertIn("Saved label-rev.", self.drive(cmd))
+        self.assertFalse((self.child / "coding-consent.json").exists())
+        self.fake_peer("ok", "label-rev", after)
+
+    def test_revision_owner(self):
+        self.revision(owner=True)
+        original = (self.job / "inbox/proposal.json").read_bytes()
+        out = self.drive(self.revise + "q\n")
+        self.assertIn("Recorded change request", out)
+        self.assertIn("Registered label-rev.", out)
+        sent = self.wire.read_bytes()
+        task = json.loads(json.loads(sent.splitlines()[-1])["params"]["input"][0]["text"])
+        context = task["revision"]
+        self.assertEqual(task["source"], self.file.read_text())
+        self.assertIn("pending", context["previous_edit"]["after"])
+        self.assertEqual(context["feedback"], self.feedback)
+        self.assertEqual(context["proposal"], sha256(original).hexdigest())
+        self.assertEqual(len(context["request"]), 64)
+        self.assertNotIn(b"private note", sent)
+        self.assertNotIn(str(self.tmp).encode(), sent)
+        self.assertIn("in review", json.loads((self.child / "inbox/proposal.json").read_bytes())["replacement"])
+        self.assertEqual(original, (self.job / "inbox/proposal.json").read_bytes())
+        self.assertIn("Revision slot label-rev already exists", self.drive("j\nlabel\nq\n"))
+        self.assertEqual(self.wire.read_bytes(), sent)
+        self.assertIn("Revision of label", self.drive("1\nq\n"))
+        (self.child / "revision.json").write_text("{}")
+        self.assertIn("error", self.call("situation", self.store, "label-rev", code=2))
+
+    def test_revision_reviewer(self):
+        self.revision()
+        self.assertEqual(self.call("history", self.store, "label"), [])
+        self.assertIn("Registered label-rev.", self.drive(self.revise))
+        self.assertEqual(self.call("history", self.store, "label"), [])
+        self.assertIn("draft", self.file.read_text())
+
+    def test_revision_reject_repeat(self):
+        self.revision(after="pending")
+        self.drive(self.revise)
+        self.assertTrue((self.child / "live-usage.json").exists())
+        self.assertFalse((self.store / "label-rev.json").exists())
+        self.assertNotIn("Type send", self.drive(self.revise))
+
+    def test_revision_stale(self):
+        self.revision()
+        receipt = self.job / "live-ready.json"
+        raw = receipt.read_bytes()
+        receipt.write_bytes(raw + b" ")
+        self.assertIn("Parent review changed", self.drive(self.revise))
+        receipt.write_bytes(raw)
+        self.drive("1\n1\nActually keep this\nyes\nq\n")
+        self.assertIn("Parent review changed", self.drive(self.revise))
+        self.assertFalse((self.child / "coding-consent.json").exists())
 
     def test_menu_roundtrip(self):
         self.wizard()

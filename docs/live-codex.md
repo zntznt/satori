@@ -129,3 +129,35 @@ bill. Keep, request changes, defer, add context or pin a reference locally.
 The workspace rechecks evidence before confirming a decision. A request
 for changes records feedback only: no controller, retry, scope check,
 source modification, merge or additional subscription usage.
+
+## Carry feedback into a linked revision (5D.6B)
+
+**Request changes** still records a local decision, not permission to send.
+Under **J**, select the completed job by its original ID. **F** prepares
+a separate revision for a current, registered workspace draft. With an
+existing change request the workspace uses that request's exact feedback.
+For a still-pending review it asks for a reviewer comment instead; this does
+not answer the owner review. No private notes, reference files or unrelated
+history are included. Do not include secrets in feedback.
+
+Review the feedback, supply a new lifetime and confirm the local save.
+Open **J** and select `ID-rev` to inspect the child. Only **D** followed by
+a fresh plan and explicit confirmation can submit it. The same contained
+adapter, subscription controls, capacity gate and one-shot reservation apply.
+An earlier decision, plan, consent, or worker session is never reused as a grant.
+
+The worker receives the original source and assignment criteria, plus the
+previous changed span, feedback, and opaque lineage identifiers. It must
+return one edit against the original, not a patch on top of an applied
+draft. Repeating the prior replacement does not produce a reviewable
+revision. A completed child is registered independently and identifies
+its parent and feedback. Neither proposal changes the checkout.
+
+This path is limited to jobs stored under `STORE.jobs/ID/job` registered
+under the matching ID. A kept, deferred, stale or damaged parent cannot
+start a revision. Each parent has one revision slot; subsequent work
+continues from the child. The resulting ID must fit 96 bytes, feedback is
+one nonblank line up to 1,536 bytes and each side of the changed span must
+fit 16 KiB without truncation. A missing or inconsistent revision sidecar
+blocks dispatch. Preserve interrupted folders and inspect them rather than
+replaying a spent job. This is a supervised workflow, not automatic retry.

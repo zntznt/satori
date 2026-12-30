@@ -89,6 +89,9 @@ read-only job status and local interventions on completed hosted drafts.
 **[5D.6A: workspace dispatch](live-codex.md#create-and-dispatch-from-the-workspace-5d6a)**
 connects local assignment creation, explicit one-shot approval, supervised
 submission and private registration. This is not unattended revision authority.
+**[5D.6B: linked revisions](live-codex.md#carry-feedback-into-a-linked-revision-5d6b)**
+prepares a separate job from a recorded change request or reviewer comment
+without editing the parent or inheriting its authorization.
 
 [5E.1 manual work orders](work.md#define-a-manual-work-order)
 now accept owner-defined single-file tasks without execution authority.

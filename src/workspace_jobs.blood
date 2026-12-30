@@ -111,11 +111,21 @@ fn menu_jobs(store: str) -> bool
     let a = d.assignment
     send("$id | ${review_quote(d.root)} | ${a.file}\nObjective: ${review_quote(a.objective)}\nConstraints: ${review_quote(a.constraints)}\nAcceptance: ${review_quote(a.acceptance)}")?
     if coding_reserved(d.job)? || std.sys.Fs.exists("${d.job}/coding-consent.json")? {
-        return job_result(store, d, false)?
+        if !job_result(store, d, false)? { return false }
+        if std.sys.Fs.exists("$store/$id.json")? && std.sys.Fs.exists("${d.job}/guard-end.json")? {
+            return offer_revision(store, d)?
+        }
+        return true
     }
     if live_health(d) != "current" || now_s() + 80 >= d.deadline || std.sys.Fs.exists("${d.job}/cancelled.json")? {
         send("Source unavailable or changed, cancelled, or too little time left. No dispatch.")?
         return true
+    }
+    if hosted_revision(a) {
+        let .Some(r) = (frozen_revision(d.job) ?? .None) else { send("Missing revision context.")?; return true }
+        if !(revision_current(d, r) ?? false) { send("Parent review changed. No dispatch.")?; return true }
+        let kind = if r.request.is_empty() { "Reviewer feedback" } else { "Recorded change request" }
+        send("Revision of ${r.parent} | $kind: ${review_quote(r.feedback)}")?
     }
     let .Some(choice) = menu_input("[D] Review Codex dispatch  [B] Back")? else { return false }
     if choice == "d" || choice == "D" { return menu_dispatch(store, d)? }

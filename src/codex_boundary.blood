@@ -70,7 +70,7 @@ fn codex_boundary(args: Vec<str>, live: bool) -> Option<str>
         fingerprint("$dir/packet.json")? != g.packet || packet_inventory("$dir/delivery", d.assignment)? != d.manifest ||
         guard_inputs(d, g, args[3], args[4], live)? != cutoff || std.sys.Fs.exists("$dir/guard-seal.json")? { return .None }
     let .Some(task) = adapter_task(d)? else { return .None }
-    let payload = hash(std.bytes.of_str(std.json.encode(task)))
+    let payload = hash(std.bytes.of_str(task_body(task)))
     let consent = std.sys.Fs.read_regular_bounded_nofollow("$dir/coding-consent.json", 32768)?
     let decoded = try std.json.decode_bytes<CodingConsent>(consent.view_of())
     let .Ok(c) = decoded else { return .None }
