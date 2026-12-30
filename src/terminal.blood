@@ -76,6 +76,9 @@ fn menu_list(rows: Vec<Situation>, filter: str) -> Vec<Situation>
         if !menu_matches(row, filter) { continue }
         shown.push(row.clone())
         send("[${shown.len()}] ${row.id}  |  ${row.health}  |  ${row.attention}\n    ${review_quote(row.objective)}${followup_line(row.followup)}${progress_line(row)}")?
+        if row.attention == "resolve_blocker" {
+            send("    Next: ${review_quote(row.next)}")?
+        }
     }
     send("Showing ${shown.len()} of ${rows.len()}")?
     if rows.is_empty() { send("No situations yet. Register a collected manual job or completed live draft with +.")? }
