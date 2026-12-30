@@ -150,8 +150,12 @@ of general model suitability or correctness. Hosted dispatch remains closed.
 - **E.2 · [Owner cancellation](worker-dispatch.md#stop-a-revision) (implemented):**
   preview and revoke one revision under the publication lock. Distinguish
   pending shutdown from stopped work; do not forcibly terminate inference.
-- **E.3 · Next:** live cancellation boundaries and recovery tests.
-- **F · Not implemented:** unattended human owner trial.
+- **E.3 · [Live stop and recovery](worker-dispatch.md#live-stop-and-recovery) (demonstrated):**
+  observed the local correction process across revocation, withheld its
+  result and refused restart. First-turn overlap was inconclusive.
+- **F · Next:** uncoached human owner trial on matched cases against the
+  same runner plus a checklist. Measure decision correctness, remaining
+  authority, uncertainty, next action and total owner effort before expansion.
 
 ## Work loop constraints
 

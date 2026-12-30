@@ -418,6 +418,47 @@ decision and enforcing it. It uses no slot in the numbered `work history`
 journal. Earlier token-only revocations remain valid and distinct.
 Offline tests: `python3 -B tests/stop_revision.py`.
 
+### Live stop and recovery
+
+Codeboy Linux, 2026-12-30, release at `82d0f10`. Two disposable reviews,
+three native turns total, scripted owner input. No change to the runtime.
+
+- **First draft, one turn: inconclusive overlap.** The 0.5B worker's result
+  was withheld. By the time the first observer checked after terminal exit
+  it could no longer identify that process. This is not a live overlap pass.
+- **Recovery and stop, two turns: passed.** The first answer omitted the
+  shortcut. With no second runtime, **Blocked** named the unverified 1.5B
+  model. The owner saw one spent slot and one remaining. The next controller
+  was given only a working second runtime. It entered correction, bound to
+  the original assessment. All first-turn records stayed byte-identical.
+- **Stop during correction:** the revised observer sampled the controller's
+  descendant process concurrently with terminal confirmation. It matched
+  the runner executable, PID and start time, and the expected mapped model.
+  CPU time increased both before confirmation and after the revocation
+  marker appeared (observed intervals: 0.31 s and 0.06 s of CPU). This
+  establishes live worker overlap, not a particular token-generation phase.
+- **Settlement:** the menu showed **Stop requested**, then a fresh process
+  reported **Stopped** with both attempts spent. Only the correction claim
+  and withheld result remained in the second slot. No correction response
+  or child review appeared. Restart was refused and duplicate confirmation
+  produced the same receipt without changing the workspace. No source edit
+  was applied. The publication race was tested offline, not forced live.
+
+Reproduction requires Linux process visibility for this controller's own
+children, the pinned private runtimes, disk-backed temporary storage and
+the same host guard as above. Use separate grants for the two commands.
+The first command uses the revised observer, not the original late sample.
+Exit 4 means inconclusive; it does not refund a turn.
+
+```sh
+python3 -B tests/live_stop.py --run-one-local-turn "$small_runtime"
+python3 -B tests/live_stop.py --recover-and-stop-two-turns "$large_runtime" "$small_runtime"
+```
+
+These trials do not test forced process termination, host reboot or human
+comprehension. See [the earlier non-cancelled handoff](#live-correction-and-recovery)
+for the normal path to a draft or exhausted correction.
+
 ### Return a checked draft
 
 On an unanswered, policy-bound review, use **instead of** `arm-controller`:
