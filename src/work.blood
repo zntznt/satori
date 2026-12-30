@@ -154,7 +154,7 @@ fn run_work(dir: str, control: str, claim: WorkClaim, compiler: str, reservation
     }
     let cmd = std.sys.Command {
         program: compiler.clone(), args: ["build", "--release", "-o", "satori"], cwd: root.clone(),
-        env: .Some(["PATH=/usr/bin:/bin", "HOME=$dir", "BLOOD_CC=${claim.linker}"]),
+        env: .Some(["PATH=/usr/bin:/bin", "HOME=$dir", "TMPDIR=$dir", "BLOOD_CC=${claim.linker}"]),
         stdout: .Null, stderr: .Capture, timeout_ns: 90000000000,
     }
     if std.sys.Fs.exists("$control/cancelled")? || now_s() >= claim.brief.expires_unix {
@@ -308,14 +308,15 @@ fn work(args: Vec<str>, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std
         send(std.json.encode(b))?
         return 0
     }
+    let waiting = n == 5 && args[1] == "resume" && args[3] == "--wait"
     let run = n == 4 && args[1] == "run"
     let start = run || (n == 4 && args[1] == "start")
     let authorize = n == 7 && args[1] == "authorize"
     let verify = n == 4 && args[1] == "verify"
-    if !start && !authorize && !verify && !(n == 3 && (args[1] == "status" || args[1] == "resume" || args[1] == "handoff")) {
-        return invalid("work prepare BASE ASSIGNMENT JOB MODE DEADLINE | work adapter-preview JOB codex | work coding-plan JOB MODEL HARNESS EXPIRES [--included-only|--attest-no-extra-charges [--resources FILE]] | work approve-coding JOB MODEL HARNESS EXPIRES DIGEST [--included-only|--attest-no-extra-charges [--resources FILE]] | work admission JOB [OBSERVATIONS] | work dispatch JOB ADAPTER | work cancel|collect|dispatch-status JOB | work assign ROOT ID [ORDER.json] | work propose ASSIGNMENT FILE AUTHOR ORIGIN EVIDENCE | work import ROOT ASSIGNMENT PROPOSAL STORE | work authorize ROOT ASSIGNMENT PROPOSAL_SHA DEADLINE INBOX | work verify AUTH_SHA INBOX | work brief ROOT [SECOND] | work start|run BRIEF RUN | work status|resume|handoff RUN [--json]", json)?
+    if !waiting && !start && !authorize && !verify && !(n == 3 && (args[1] == "status" || args[1] == "resume" || args[1] == "handoff")) {
+        return invalid("work prepare BASE ASSIGNMENT JOB MODE DEADLINE | work adapter-preview JOB codex | work coding-plan JOB MODEL HARNESS EXPIRES [--included-only|--attest-no-extra-charges [--resources FILE]] | work approve-coding JOB MODEL HARNESS EXPIRES DIGEST [--included-only|--attest-no-extra-charges [--resources FILE]] | work admission JOB [OBSERVATIONS] | work dispatch JOB ADAPTER | work cancel|collect|dispatch-status JOB | work assign ROOT ID [ORDER.json] | work propose ASSIGNMENT FILE AUTHOR ORIGIN EVIDENCE | work import ROOT ASSIGNMENT PROPOSAL STORE | work authorize ROOT ASSIGNMENT PROPOSAL_SHA DEADLINE INBOX | work verify AUTH_SHA INBOX | work brief ROOT [SECOND] | work start|run BRIEF RUN | work status|handoff RUN [--json] | work resume RUN [--wait SECONDS] [--json]", json)?
     }
-    let dir = args[n - 1]
+    let dir = if waiting { args[2].clone() } else { args[n - 1].clone() }
     if !dir.starts_with("/") || dir.ends_with("/") { return invalid("absolute private run path required", json)? }
     let meta = std.sys.Fs.lstat(dir)?
     if !(meta.kind is .Dir) || meta.mode % 64 != 0 { return invalid("private run directory required", json)? }
@@ -323,6 +324,25 @@ fn work(args: Vec<str>, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std
     defer std.sys.Fs.close_quiet(move lock)
     std.sys.Fs.lock(lock, .Exclusive)?
     std.sys.Fs.sync(lock, .Stable)?
+    if waiting {
+        let seconds = std.json.decode<u64>(args[4]) ?? return invalid("expected whole wait seconds", json)?
+        if args[4] != "$seconds" { return invalid("expected whole wait seconds", json)? }
+        let watch = Continuation { first: "", began: std.sys.Clock.now(), wait_seconds: seconds }
+        loop {
+            let current = std.sys.Fs.lstat(dir)?
+            if current.dev != meta.dev || current.inode != meta.inode || current.mode % 64 != 0 ||
+                !std.sys.Fs.exists("$dir/work-a.json")? || std.sys.Fs.exists("$dir/authorization.json")? ||
+                std.sys.Fs.exists("$dir/verification-a.json")? {
+                return invalid("wait requires the same private local comparison run; use work verify for proposals", json)?
+            }
+            let code = pair_attempt(dir, true, "", "", "", json, mut watch)?
+            if code != 4 { return code }
+            std.sys.Fs.lock(lock, .Unlock)?
+            std.sys.Clock.sleep(std.time.millis(1000))
+            std.sys.Fs.lock(lock, .Exclusive)?
+            std.sys.Fs.sync(lock, .Stable)?
+        }
+    }
     if authorize { return authorize_proposal(dir, args, json)? }
     if verify { return verify_proposal(dir, args[2], true, false, json)? }
     if std.sys.Fs.exists("$dir/authorization.json")? || std.sys.Fs.exists("$dir/verification-a.json")? {

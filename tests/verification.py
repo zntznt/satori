@@ -45,6 +45,7 @@ class Verification(unittest.TestCase):
         self.assertEqual(self.file.read_bytes(), before)
         candidate = self.box / "candidate/src/satori.blood"
         self.assertEqual(candidate.read_bytes(), self.changed.read_bytes())
+        self.call("resume", self.box, "--wait", "1", code=2)
         pending = self.call("handoff", self.box, code=3)
         self.assertEqual((pending["status"], pending["spent"]), ("not_started", 0))
         self.assertEqual(pending["owner"]["assignment"], self.task)

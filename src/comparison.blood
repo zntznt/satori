@@ -134,6 +134,14 @@ fn pair_emit(owner: str, mut report: PairReport, state: str, next: str, json: bo
 // resume derive eligibility from the same records, never from a cursor.
 fn pair_read(dir: str, advance: bool, expected: str, auth: str, owner: str, json: bool) -> u8
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let watch = Continuation { first: "", began: 0, wait_seconds: 0 }
+    pair_attempt(dir, advance, expected, auth, owner, json, mut watch)?
+}
+
+// A positive wait is only available for existing local pairs. Code 4 means
+// release the lock and wait, never a new reservation or a public exit code.
+fn pair_attempt(dir: str, advance: bool, expected: str, auth: str, owner: str, json: bool, mut watch: Continuation) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let name = if auth.is_empty() { "work-a" } else { "verification-a" }
     let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/$name.json", 32768)?
     let parsed = try std.json.decode_bytes<PairStart>(raw.view_of())
@@ -158,8 +166,24 @@ fn pair_read(dir: str, advance: bool, expected: str, auth: str, owner: str, json
     }
     let .Some(a) = pair_result(dir, "a", claim_binding(auth, hash(raw.view_of())))? else { return invalid("invalid A evidence", json)? }
     h.results.push(a.clone())
-    let current = pair_current(dir, "a", p.before, a)
     let previous = fingerprint("$dir/result-a.json")?
+    let returning = !watch.first.is_empty()
+    if watch.wait_seconds > 0 {
+        // The result already binds the complete first reservation, including B.
+        if !watch.first.is_empty() && watch.first != previous {
+            return invalid("A result changed while waiting; inspect the run", json)?
+        }
+        watch.first = previous.clone()
+    }
+    // While B is away, check the pinned record, cancellation and deadline
+    // without rehashing both source copies and the binary on every tick.
+    // Always perform the full checks again on return or before reporting.
+    if returning && !second && !std.sys.Fs.exists("$dir/cancelled")? &&
+        now_s() < p.expires_unix && (std.sys.Clock.now() - watch.began) / 1000000000 < watch.wait_seconds {
+        let probe = try std.sys.Fs.lstat(p.after.source)
+        if probe is .Err(e) { if e.kind is .NotFound { return 4 } }
+    }
+    let current = pair_current(dir, "a", p.before, a)
     if second {
         let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/work-b.json", 4096)?
         let decoded = try std.json.decode_bytes<PairNext>(bytes.view_of())
@@ -185,9 +209,25 @@ fn pair_read(dir: str, advance: bool, expected: str, auth: str, owner: str, json
     if !current { return pair_emit(owner, mut h, "stale", "A changed or is unavailable. Restore the pinned inputs and build.", json)? }
     if a.outcome == "blocked" { return pair_emit(owner, mut h, "blocked", "A did not complete the check. Review the blocker before new work.", json)? }
     if h.remaining == 0 { return pair_emit(owner, mut h, "exhausted", "B needs a new authorization. A cannot stand in for B.", json)? }
-    if !target_current(p.after) { return pair_emit(owner, mut h, "stale", "Restore the approved B revision before resuming.", json)? }
+    if watch.wait_seconds == 0 && !target_current(p.after) {
+        return pair_emit(owner, mut h, "stale", "Restore the approved B revision before resuming.", json)?
+    }
     if std.sys.Fs.exists("$dir/cancelled")? { return pair_emit(owner, mut h, "cancelled", "Stop. Review cancellation with the owner.", json)? }
     if now_s() >= p.expires_unix { return pair_emit(owner, mut h, "expired", "Request a new deadline from the owner.", json)? }
+    if watch.wait_seconds > 0 {
+        if (std.sys.Clock.now() - watch.began) / 1000000000 >= watch.wait_seconds {
+            return pair_emit(owner, mut h, "timeout", "Wait ended before B was reserved. Inspect handoff or resume again.", json)?
+        }
+        let info = try std.sys.Fs.lstat(p.after.source)
+        if info is .Err(e) {
+            if e.kind is .NotFound { return 4 }
+            return pair_emit(owner, mut h, "blocked", "Cannot inspect B. Check the approved source directory.", json)?
+        }
+        let .Ok(meta) = info else { return invalid("cannot inspect B", json)? }
+        if !(meta.kind is .Dir) || !target_current(p.after) {
+            return pair_emit(owner, mut h, "stale", "Restore the exact approved B source directory, not a changed tree or link.", json)?
+        }
+    }
     if (verifier_id() ?? "") != c.verifier || !(work_tool(c.compiler) ?? false) || !(work_tool(c.linker) ?? false) ||
         (work_binary(c.compiler) ?? "") != c.compiler_hash || (work_binary(c.linker) ?? "") != c.linker_hash {
         return pair_emit(owner, mut h, "blocked", "Restore the original verifier and build tools.", json)?
@@ -201,6 +241,9 @@ fn pair_read(dir: str, advance: bool, expected: str, auth: str, owner: str, json
     let started = now_s()
     if started < c.started || started >= p.expires_unix || std.sys.Fs.exists("$dir/cancelled")? {
         return pair_emit(owner, mut h, "hold", "Check the clock, deadline and cancellation before resuming.", json)?
+    }
+    if watch.wait_seconds > 0 && (std.sys.Clock.now() - watch.began) / 1000000000 >= watch.wait_seconds {
+        return pair_emit(owner, mut h, "timeout", "Wait ended before B was reserved. Inspect handoff or resume again.", json)?
     }
     let reservation = std.json.encode(PairNext { previous: move previous, started: started })
     save_event(dir, "work-b", reservation)?

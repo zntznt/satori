@@ -51,7 +51,7 @@ the full comparison only; no manual request ID or fallback choice is needed.
 
 **Check both revisions unattended:** [run an approved comparison](docs/work.md#run-both-revisions-unattended) with `satori work run BRIEF RUN`. Repeat with the same brief and directory to recover without repeating a spent attempt.
 
-**Continue in another session:** [start a before/fix comparison](docs/work.md#resume-a-beforefix-comparison), then run `satori work resume RUN` and `satori work handoff RUN`. A fresh process can check the second revision without repeating the first.
+**Continue in another session:** [start a before/fix comparison](docs/work.md#resume-a-beforefix-comparison), then run `satori work resume RUN` and `satori work handoff RUN`. A fresh process can check the second revision without repeating the first. If the approved fix directory is temporarily absent, [wait for its return](docs/work.md#wait-for-an-approved-fix-to-return) with `satori work resume RUN --wait 300`.
 
 **Return to a queued terminal check:** [start a one-use watcher and explicitly queue a comparison](docs/verification-recipes.md#automatic-verification-of-reviewed-drafts-codeboy). Run `./satori work briefing STORE` on return. For one plan, `scripts/auto-verify status STORE PLAN` shows the queue marker, evidence finding and inspection command. An interrupted reservation is not permission to retry.
 

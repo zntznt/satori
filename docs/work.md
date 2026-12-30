@@ -348,6 +348,35 @@ remains. A malformed or broken chain is an error. Do not edit these files
 to grant another attempt. For older single-revision runs, handoff and
 resume both return the existing status; neither can launch more work.
 
+### Wait for an approved fix to return
+
+If A has already run and B's directory is temporarily absent, leave a fresh
+process waiting instead of checking the path yourself:
+
+```sh
+./satori work resume "$run" --wait 300 --json
+```
+
+Use this only for a trusted local before/fix pair. The original run must
+already name both revisions. This does not wait for a new draft or approve
+different bytes. For a proposal inbox use `work verify AUTH_SHA INBOX`;
+this command cannot replace that authorization.
+
+- Positive whole seconds bound pickup, not build duration. Zero is an
+  immediate check. The original deadline still applies. The foreground
+  process must remain alive; exiting while waiting creates no B claim.
+- Publish B by renaming the complete directory into its original location.
+  Only an absent directory triggers waiting. A partial tree, a different
+  revision or a symlink at B's path stops the waiting command as stale.
+- The watcher releases the lock between checks. A handoff may report
+  `stale` while the path is absent. A concurrent resume can finish B;
+  the watcher then reads its outcome instead of spending again.
+- The watcher checks cancellation and expiry, binds A's result, and
+  rechecks sources, verifier and tools before reserving B. A missing
+  receipt requires reconciliation. Neither timeout nor interruption
+  restores a spent attempt. Build temporary files use the private
+  attempt directory.
+
 ## How to interpret the result
 
 | Status | Meaning |
@@ -355,6 +384,7 @@ resume both return the existing status; neither can launch more work.
 | passed | Both probes agreed and the input and build fingerprints still match. Review the revision. |
 | failed | The assessment output did not satisfy this check. Inspect the recorded difference. |
 | blocked | The build or probe could not complete. This does not establish a regression. |
+| timeout | The requested pickup window ended before this process reserved B. Check the handoff before resuming. |
 | stale | Source or build changed or is unavailable. The nested result is historical only. |
 | reconcile | There is a claim but no completed record. Inspect the interruption. Do not retry automatically. |
 
