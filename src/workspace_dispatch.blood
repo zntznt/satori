@@ -109,6 +109,8 @@ fn menu_dispatch(store: str, d: Delivery) -> bool
     if result is .Ok(out) {
         if work_ok(out) { return job_result(store, d, true)? }
     }
+    let activity = live_activity(job) ?? ""
+    if !activity.is_empty() { send(activity)? }
     send("Supervisor did not finish normally. Inspect J; never retry a reserved job.")?
     true
 }

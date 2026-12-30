@@ -61,12 +61,83 @@ fn live_status(d: Delivery, state: str, json: bool) -> u8
         if !(live_intact(dir) ?? false) { status = "inspect" }
         else if health != "current" { status = health.clone() }
     }
+    let detail = failure_detail(dir, status) ?? "Diagnostic unavailable."
     let next = if status == "review" { "Inspect inbox/proposal.json. Not verified or applied." }
         else if spent { "Turn spent. Delivery or result may be uncertain. Inspect; never retry." }
         else { "Live job reserved. Do not retry." }
+    if !detail.is_empty() { next.push(" $detail") }
     if json {
         send("{\"mode\":\"live\",\"status\":\"$status\",\"launch_spent\":true,\"turn_spent\":${std.json.encode(spent)},\"retry\":false,\"accounting_unresolved\":true,\"authorized\":false,\"next\":${std.json.encode(next)}}")?
     } else { send("Codex live: $status. $next")? }
     if status == "review" { return 0 }
     3
+}
+
+// Non-authoritative sidecar. Only bounded local codes cross the boundary.
+// A missing marker does not prove a write, acknowledgement or delivery.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct LiveFailure {
+    seal: str,
+    phase: str,
+    reason: str,
+}
+
+fn failure_label(phase: str, reason: str) -> str {
+    if phase == "write" && reason == "io" { return "Request pipe write failed." }
+    if phase == "ack" || phase == "events" {
+        if reason == "io" { return "Pipe read failed." }
+        if reason == "eof" { return "Stream closed before the expected response." }
+        if reason == "partial_frame" { return "Stream closed mid-frame." }
+        if reason == "invalid_frame" { return "Invalid JSON object." }
+        if reason == "frame_limit" { return "Frame exceeded the reader limit." }
+        if reason == "protocol" { return "Unexpected response or event sequence." }
+    }
+    if phase == "ack" {
+        if reason == "start_error" { return "Turn start returned an error." }
+        if reason == "early_limit" { return "Early event buffer exceeded." }
+    }
+    if phase == "events" {
+        if reason == "completion_invalid" { return "Turn completion missing required fields or unsuccessful." }
+        if reason == "turn_mismatch" { return "Unexpected turn identifier." }
+        if reason == "event_limit" { return "No completion within the event limit." }
+        if reason == "usage_conflict" { return "Inconsistent usage reports." }
+        if reason == "answer_limit" { return "Answer exceeded 4096 bytes." }
+        if reason == "duplicate_answer" { return "Multiple final answers." }
+    }
+    if phase == "proposal" {
+        if reason == "veto" { return "Response vetoed by session policy." }
+        if reason == "missing_answer" { return "No final answer." }
+        if reason == "edit_schema" { return "Answer did not match the edit schema." }
+        if reason == "edit_rejected" { return "Edit did not satisfy the assignment or source checks." }
+    }
+    ""
+}
+
+fn save_failure(dir: str, seal: str, trace: TurnTrace) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if failure_label(trace.phase, trace.reason).is_empty() || std.sys.Fs.exists("$dir/guard-end.json")? ||
+        fingerprint("$dir/guard-seal.json")? != seal { return }
+    let f = LiveFailure { seal: seal.clone(), phase: trace.phase.clone(), reason: trace.reason.clone() }
+    save_event(dir, "live-failure", std.json.encode(f))?
+}
+
+fn failure_detail(dir: str, state: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if state != "failed" && state != "timeout" && state != "cancelled" && state != "interrupted" { return "" }
+    if !std.sys.Fs.exists("$dir/live-turn.json")? { return "No live turn reservation recorded." }
+    let seal = fingerprint("$dir/guard-seal.json")?
+    if fingerprint("$dir/live-turn.json")? != hash(std.bytes.of_str(std.json.encode(seal))) { return "Diagnostic unavailable." }
+    let file = "$dir/live-failure.json"
+    if std.sys.Fs.exists(file)? {
+        if !plain_file(file)? { return "Diagnostic unavailable." }
+        let raw = std.sys.Fs.read_regular_bounded_nofollow(file, 512)?
+        let parsed = try std.json.decode_bytes<LiveFailure>(raw.view_of())
+        let .Ok(f) = parsed else { return "Diagnostic unavailable." }
+        let label = failure_label(f.phase, f.reason)
+        if f.seal != seal || label.is_empty() { return "Diagnostic unavailable." }
+        return "${f.phase}/${f.reason}: $label"
+    }
+    if std.sys.Fs.exists("$dir/live-ready.json")? { return "Ready marker present; handoff not confirmed." }
+    if std.sys.Fs.exists("$dir/live-draft.json")? { return "Draft marker present; readiness not confirmed." }
+    if std.sys.Fs.exists("$dir/live-usage.json")? { return "Usage marker present; no draft recorded. Cause unknown." }
+    "Turn reserved; no reply receipt. Cause unknown."
 }

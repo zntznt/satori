@@ -93,6 +93,8 @@ fn live_activity(job: str) -> str needs { std.sys.Fs } fails { std.sys.IoError }
             else if spent { "Turn reserved; waiting for a result. Delivery not confirmed." }
             else { "Rechecking the route before submission." }
     }
+    let detail = failure_detail(job, state) ?? "Diagnostic unavailable."
+    if !detail.is_empty() { next.push(" $detail") }
     "Codex | ${t.model} | ${d.assignment.file} | $state\n$next"
 }
 

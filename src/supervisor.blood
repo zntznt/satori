@@ -49,12 +49,32 @@ fn send(frame: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("$frame\n")?
 }
 
+// Local labels only. Never copy an event, identifier, answer or error into
+// the diagnostic. Only the live coding boundary can persist a failure.
+struct TurnTrace { phase: str, reason: str }
+
+fn new_trace() -> TurnTrace { TurnTrace { phase: "write", reason: "io" } }
+
 fn receive() -> std.json.Value needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let trace = new_trace()
+    receive_frame(mut trace)?
+}
+
+fn receive_frame(mut trace: TurnTrace) -> std.json.Value needs { std.sys.Stdio } fails { std.sys.IoError } {
     let line = std.bytes.Bytes.new()
+    trace.reason = "io"
     while line.len() < 131072 {
-        if std.sys.Stdio.read_in_max(mut line, 1)? == 0 { return .Null }
-        if line.byte(line.len() - 1) == 10 { return std.json.Value.parse_bytes(line.view_of()) ?? .Null }
+        if std.sys.Stdio.read_in_max(mut line, 1)? == 0 {
+            trace.reason = if line.is_empty() { "eof" } else { "partial_frame" }
+            return .Null
+        }
+        if line.byte(line.len() - 1) == 10 {
+            let value = std.json.Value.parse_bytes(line.view_of()) ?? .Null
+            trace.reason = if value.is_object() { "protocol" } else { "invalid_frame" }
+            return value
+        }
     }
+    trace.reason = "frame_limit"
     .Null
 }
 
@@ -259,7 +279,7 @@ fn turn_fact(event: std.json.Value, thread: str, single_thread: bool) -> TurnFac
         let ended = field(p, "turn")
         let id = label(ended, "id")
         if !identifier(id) || label(ended, "status") != "completed" ||
-            !field(ended, "error").is_null() { return fact("invalid", "") }
+            !field(ended, "error").is_null() { return fact("completion_invalid", "") }
         return fact("end", id)
     }
     let id = label(p, "turnId")
@@ -290,7 +310,7 @@ fn turn_fact(event: std.json.Value, thread: str, single_thread: bool) -> TurnFac
     if method != "item/completed" || kind != "agentMessage" { return fact("skip", "") }
     let answer = fact("answer", id)
     answer.text = label(item, "text")
-    if answer.text.len() > 4096 { return fact("invalid", id) }
+    if answer.text.len() > 4096 { return fact("answer_limit", id) }
     answer
 }
 
@@ -302,14 +322,16 @@ struct SessionResult {
 }
 
 // Shared bounded event reader; policy and settlement belong to each caller.
-fn read_session(thread: str, allow_absent_meter: bool) -> Option<SessionResult> needs { std.sys.Stdio } fails { std.sys.IoError } {
+fn read_session(thread: str, allow_absent_meter: bool, mut trace: TurnTrace) -> Option<SessionResult> needs { std.sys.Stdio } fails { std.sys.IoError } {
+    trace.phase = "ack"
     let early: Vec<TurnFact> = []
     let size = 0
     let turn = ""
     for i in 0..64 {
-        let event = receive()?
+        let event = receive_frame(mut trace)?
         if !event.is_object() { return .None }
         if present(event, "id") {
+            if number(event, "id") == 5 && present(event, "error") { trace.reason = "start_error" }
             if number(event, "id") != 5 || present(event, "method") || present(event, "error") { return .None }
             turn = label(field(field(event, "result"), "turn"), "id")
             break
@@ -317,10 +339,11 @@ fn read_session(thread: str, allow_absent_meter: bool) -> Option<SessionResult> 
         let f = turn_fact(event, thread, allow_absent_meter)
         if f.kind == "skip" { continue }
         size += f.turn.len() + f.kind.len() + f.text.len() + 48
-        if size > 65536 { return .None }
+        if size > 65536 { trace.reason = "early_limit"; return .None }
         early.push(move f)
     }
     if !identifier(turn) { return .None }
+    trace.phase = "events"
     let usage = zero_counts()
     let answer = ""
     let answered = false
@@ -332,8 +355,10 @@ fn read_session(thread: str, allow_absent_meter: bool) -> Option<SessionResult> 
         // Completion freezes positive evidence. Check only facts already
         // captured while awaiting the acknowledgement; never drain the pipe.
         if ended && i >= early.len() { break }
-        let f = if i < early.len() { early[i].clone() } else { turn_fact(receive()?, thread, allow_absent_meter) }
+        let f = if i < early.len() { early[i].clone() } else { turn_fact(receive_frame(mut trace)?, thread, allow_absent_meter) }
         if f.kind == "skip" { continue }
+        if f.kind == "completion_invalid" { trace.reason = "completion_invalid"; return .None }
+        if f.kind == "answer_limit" && f.turn == turn { trace.reason = "answer_limit"; return .None }
         if f.kind == "end" {
             if f.turn != turn || (usage.tokens <= 0 && (!allow_absent_meter || metered)) { return .None }
             ended = true
@@ -341,7 +366,7 @@ fn read_session(thread: str, allow_absent_meter: bool) -> Option<SessionResult> 
         }
         if f.turn.is_empty() { return .None }
         if f.turn != turn {
-            if allow_absent_meter { return .None }
+            if allow_absent_meter { trace.reason = "turn_mismatch"; return .None }
             continue
         }
         if f.kind == "invalid" { return .None }
@@ -350,10 +375,10 @@ fn read_session(thread: str, allow_absent_meter: bool) -> Option<SessionResult> 
         } else if f.kind == "usage" {
             metered = true
             // These are cumulative snapshots, not increments.
-            if !covers(f.usage, usage) { return .None }
+            if !covers(f.usage, usage) { trace.reason = "usage_conflict"; return .None }
             if ended {
                 // Coverage in both directions requires identical cumulative counts.
-                if !covers(usage, f.usage) { return .None }
+                if !covers(usage, f.usage) { trace.reason = "usage_conflict"; return .None }
             } else {
                 usage = f.usage.clone()
             }
@@ -362,17 +387,18 @@ fn read_session(thread: str, allow_absent_meter: bool) -> Option<SessionResult> 
                 if answered && answer != f.text && veto.is_empty() { veto = "conflicting answer" }
                 continue
             }
-            if answered { return .None }
+            if answered { trace.reason = "duplicate_answer"; return .None }
             answered = true
             answer = f.text.clone()
         } else { return .None }
     }
-    if !ended { return .None }
+    if !ended { trace.reason = "event_limit"; return .None }
     .Some(SessionResult { turn: move turn, tokens: usage.tokens.to_u64(), answer: move answer, veto: move veto })
 }
 
 fn collect(dir: str, d: Dispatch, brief: Brief) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
-    let .Some(result) = read_session(d.thread, false)? else { return 3 }
+    let trace = new_trace()
+    let .Some(result) = read_session(d.thread, false, mut trace)? else { return 3 }
     let turn = result.turn
     let answer = result.answer
     let veto = result.veto

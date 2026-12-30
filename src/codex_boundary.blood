@@ -92,14 +92,21 @@ fn codex_boundary(args: Vec<str>, live: bool) -> Option<str>
     if now_s() >= g.started + 80 || std.sys.Clock.now() - setup_start >= setup_ns ||
         std.sys.Fs.exists("$dir/cancelled.json")? { return .None }
     std.sys.Fs.lock(lock, .Unlock)?
-    send(request)?
-    let .Some(reply) = coding_reply(task, session.id, "codex-live", true)? else { return .None }
+    let trace = new_trace()
+    let sent = try send(request)
+    if sent is .Err(_) {
+        std.sys.Fs.lock(lock, .Exclusive)?
+        save_failure(dir, seal_key, trace)?
+        return .None
+    }
+    let result = traced_reply(task, session.id, "codex-live", true, mut trace) ?? .None
     std.sys.Fs.lock(lock, .Exclusive)?
     if fingerprint("$dir/guard-seal.json")? != seal_key || !live_claim(dir, key)? { return .None }
+    let .Some(reply) = result else { save_failure(dir, seal_key, trace)?; return .None }
     let usage = LiveUsage { seal: seal_key.clone(), turn: reply.turn.clone(),
         meter: if reply.tokens == 0 { "unknown" } else { "reported" }, reported_tokens: reply.tokens }
     save_event(dir, "live-usage", std.json.encode(usage))?
-    let .Some(p) = reply.proposal else { return .None }
+    let .Some(p) = reply.proposal else { save_failure(dir, seal_key, trace)?; return .None }
     if guard_state(dir, g.packet)? != "closing" || now_s() >= g.started + 80 ||
         !assignment_current(d.root, d.assignment)? { return .None }
     save_event(dir, "live-draft", std.json.encode(p))?

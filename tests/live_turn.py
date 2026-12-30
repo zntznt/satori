@@ -67,6 +67,18 @@ class Live(unittest.TestCase):
                   dict(method="item/completed", params=dict(tags, item=item)),
                   dict(method="turn/completed", params=dict(threadId="private-thread",
                                                             turn=dict(id="t1", status="completed")))]
+        if mode == "start_error":
+            events = [dict(id=5, error=dict(message="PRIVATE"))]
+        elif mode == "after_ack":
+            events = events[:1]
+        elif mode == "large":
+            item["text"] = "x"*4097
+        elif mode == "failed":
+            events[-1]["params"]["turn"]["status"] = "failed"
+        elif mode == "bad_schema":
+            item["text"] = "PRIVATE"
+        elif mode == "double":
+            events.insert(2, events[1])
         if mode == "ok":
             counts = dict(totalTokens=120, inputTokens=80, outputTokens=40,
                           reasoningOutputTokens=0, cachedInputTokens=0)
@@ -85,6 +97,7 @@ with open(os.environ["HOME"]+"/wire","w") as log:
             if {mode!r} == "stall": time.sleep(30)
             if {mode!r} == "lost": sys.exit(0)
             for event in {events!r}: print(json.dumps(event),flush=True)
+            if {mode!r} == "after_ack": sys.exit(0)
 if {mode!r} == "unclean": sys.exit(1)
 """)
         peer.chmod(0o700)
@@ -482,7 +495,8 @@ if {mode!r} == "unclean": sys.exit(1)
 
     def test_menu_spent(self):
         self.wizard("lost")
-        self.drive(self.create + self.submit)
+        self.assertIn("ack/eof", self.drive(self.create + self.submit))
+        self.assertIn("ack/eof", self.drive("j\nlabel\nq\n"))
         self.assertTrue((self.job / "live-turn.json").exists())
         self.assertFalse((self.store / "label.json").exists())
         self.assertNotIn("Type send", self.drive(self.submit))
@@ -534,6 +548,7 @@ if {mode!r} == "unclean": sys.exit(1)
     def test_success(self):
         self.fixture()
         self.run_job(0)
+        self.assertFalse((self.job / "live-failure.json").exists())
         self.assertEqual(self.status(0)["status"], "review")
         sent = self.wire.read_bytes().splitlines()
         self.assertEqual([json.loads(x)["method"] for x in sent].count("turn/start"), 1)
@@ -575,6 +590,48 @@ if {mode!r} == "unclean": sys.exit(1)
         self.assertFalse(self.wire.exists())
         self.assertFalse((self.job / "coding-guard.json").exists())
 
+    def check_failure(self, mode, phase, reason):
+        self.fixture(mode)
+        self.run_job(3)
+        status = self.status()
+        self.assertTrue(status["turn_spent"])
+        self.assertTrue(status["accounting_unresolved"])
+        self.assertFalse(status["authorized"])
+        self.assertIn(f"{phase}/{reason}:", status["next"])
+        marker = self.job / "live-failure.json"
+        expected = dict(seal=sha256((self.job / "guard-seal.json").read_bytes()).hexdigest(),
+                        phase=phase, reason=reason)
+        self.assertEqual(json.loads(marker.read_bytes()), expected)
+        self.assertFalse(list((self.job / "inbox").iterdir()))
+        return marker, expected
+
+    def test_diagnostic_ack_error(self):
+        marker, record = self.check_failure("start_error", "ack", "start_error")
+        for bad in (dict(record, reason="PRIVATE"), dict(record, seal="0"*64),
+                    dict(record, phase="PRIVATE"), dict(record, extra="PRIVATE")):
+            marker.write_text(json.dumps(bad))
+            status = self.status()
+            self.assertIn("Diagnostic unavailable", status["next"])
+            self.assertNotIn("PRIVATE", json.dumps(status))
+        marker.unlink()
+        self.assertIn("Cause unknown", self.status()["next"])
+
+    def test_diagnostic_lost_after_ack(self):
+        self.check_failure("after_ack", "events", "eof")
+
+    def test_diagnostic_limit(self):
+        self.check_failure("large", "events", "answer_limit")
+
+    def test_diagnostic_completion(self):
+        self.check_failure("failed", "events", "completion_invalid")
+
+    def test_diagnostic_bad_schema(self):
+        self.check_failure("bad_schema", "proposal", "edit_schema")
+        self.assertTrue((self.job / "live-usage.json").exists())
+
+    def test_diagnostic_two_answers(self):
+        self.check_failure("double", "events", "duplicate_answer")
+
     def test_lost(self):
         self.fixture("lost")
         self.run_job(3)
@@ -585,7 +642,7 @@ if {mode!r} == "unclean": sys.exit(1)
     def test_unclean(self):
         self.fixture("unclean")
         self.run_job(3)
-        self.assertTrue(self.status()["turn_spent"])
+        self.assertIn("handoff not confirmed", self.status()["next"])
         self.assertFalse(list((self.job / "inbox").iterdir()))
 
     def test_quota(self):
@@ -596,6 +653,7 @@ if {mode!r} == "unclean": sys.exit(1)
     def test_invalid(self):
         self.fixture("invalid")
         self.run_job(3)
+        self.assertIn("proposal/edit_rejected", self.status()["next"])
         usage = json.loads((self.job / "live-usage.json").read_bytes())
         self.assertEqual(usage["meter"], "unknown")
         self.assertFalse(list((self.job / "inbox").iterdir()))

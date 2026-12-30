@@ -72,11 +72,20 @@ fn coding_setup(a: WorkAssignment, workspace: str, model: str, plan: str) -> str
 
 fn coding_reply(task: AdapterTask, thread: str, origin: str, allow_absent_meter: bool) -> Option<CodingReply>
     needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
-    let .Some(response) = read_session(thread, allow_absent_meter)? else { return .None }
+    let trace = new_trace()
+    traced_reply(task, thread, origin, allow_absent_meter, mut trace)?
+}
+
+fn traced_reply(task: AdapterTask, thread: str, origin: str, allow_absent_meter: bool, mut trace: TurnTrace) -> Option<CodingReply>
+    needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(response) = read_session(thread, allow_absent_meter, mut trace)? else { return .None }
+    trace.phase = "proposal"
+    trace.reason = "veto"
     let proposal: Option<WorkProposal> = .None
     if response.veto.is_empty() {
+        trace.reason = if response.answer.is_empty() { "missing_answer" } else { "edit_schema" }
         let decoded = try std.json.decode<WorkerEdit>(response.answer)
-        if decoded is .Ok(edit) { proposal = apply_worker_edit(task, edit, origin) }
+        if decoded is .Ok(edit) { trace.reason = "edit_rejected"; proposal = apply_worker_edit(task, edit, origin) }
     }
     .Some(CodingReply { turn: response.turn.clone(), tokens: response.tokens, proposal: move proposal })
 }

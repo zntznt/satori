@@ -161,3 +161,30 @@ one nonblank line up to 1,536 bytes and each side of the changed span must
 fit 16 KiB without truncation. A missing or inconsistent revision sidecar
 blocks dispatch. Preserve interrupted folders and inspect them rather than
 replaying a spent job. This is a supervised workflow, not automatic retry.
+
+## Diagnosing a spent live turn
+
+Read `./satori work dispatch-status JOB --json` (the `next` field), reopen
+the job under **J**, or inspect **L**. A failed submission also displays the
+local status when available. Do not repeat a reserved job. These details
+cannot establish provider delivery, billing, authorization or safe retry.
+
+The client can record a small **live-failure.json** sidecar after reserving
+a turn. It contains only the request seal digest and two allowlisted local
+codes. It records no frame, provider error text, prompt, answer or account
+information. It never changes the guard receipt or grants authority.
+
+- **write**: writing the request to the local pipe failed.
+- **ack**: the client was waiting for a valid turn-start acknowledgement.
+  For example, ack/eof means the stream closed during that wait.
+- **events**: the reader had accepted a turn ID, but did not obtain a
+  valid complete session. Examples include a missing completion, an
+  oversized answer, conflicting usage reports or a duplicate answer.
+- **proposal**: the session reader returned, but a policy veto, absent
+  answer, schema error or rejected edit prevented a usable proposal.
+
+The read side checks the seal and renders only known phase/reason pairs.
+This is local diagnostic context, not authenticated provider evidence.
+When no sidecar exists (including older jobs, abrupt termination and
+timeouts), status reports the last observable file marker, not an inferred
+cause. A ready marker without a successful handoff is not a review.
