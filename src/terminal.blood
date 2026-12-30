@@ -238,6 +238,16 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     if view.launch == "contained_codex" { send(view.usage)? }
     if row.followup is .Some(_) { send(followup_line(row.followup))? }
     if row.progress is .Some(_) || row.execution is .Some(_) { send(progress_line(row))? }
+    if row.attention == "needs_review" {
+        send("Keep draft records a preference, not approval or merge.")?
+        if view.launch == "contained_codex" {
+            send("Request changes records local feedback only. No worker is contacted.")?
+        } else {
+            send("Keep draft may run a previously allowed scope check.")?
+            send("Request changes may start a separately armed revision on confirmation.")?
+        }
+        send("See the confirmation preview for exact effects.")?
+    }
     if row.eligible.is_empty() { send("No actions available for this review.")? }
     for i in 0..row.eligible.len() { send("[${i + 1}] ${menu_label(row.eligible[i])}")? }
     send("[V] Full change  [E] Evidence  [F] References  [H] History  [R] Refresh  [B] Back  [Q] Quit")?
