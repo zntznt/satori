@@ -61,7 +61,7 @@ fn menu_index(choice: str, count: u64) -> Option<u64> {
 fn menu_label(kind: str) -> str { action_spec(kind).label.clone() }
 
 fn menu_matches(row: Situation, filter: str) -> bool {
-    if filter == "Blocked" { return row.health != "current" }
+    if filter == "Blocked" { return revision_blocked(row) }
     if filter == "Needs review" { return row.attention == "needs_review" }
     if filter == "Deferred" { return row.attention == "deferred" }
     if filter == "Answered" { return row.attention == "answered" }
@@ -75,7 +75,7 @@ fn menu_list(rows: Vec<Situation>, filter: str) -> Vec<Situation>
     for row in rows {
         if !menu_matches(row, filter) { continue }
         shown.push(row.clone())
-        send("[${shown.len()}] ${row.id}  |  ${row.health}  |  ${row.attention}\n    ${review_quote(row.objective)}${followup_line(row.followup)}")?
+        send("[${shown.len()}] ${row.id}  |  ${row.health}  |  ${row.attention}\n    ${review_quote(row.objective)}${followup_line(row.followup)}${progress_line(row)}")?
     }
     if rows.is_empty() { send("No situations yet. Register a collected manual job with +.")? }
     else if shown.is_empty() { send("No matches. Choose A for all situations.")? }
@@ -183,7 +183,8 @@ fn menu_act(store: str, entry: Registration, item: WorkspaceItem, kind: str) -> 
         send("Permission duration: $minutes minute(s).")?
     }
     let payload = action_input(kind, text)
-    let .Some(receipt) = plan_owner(review_target(entry), item.row.health, item.state, kind, payload) else {
+    let .Some(review) = item.inspected else { return true }
+    let .Some(receipt) = live_decision(store, entry, item.state, review.view, kind, payload)? else {
         if kind == "supply_reference" { send("Choose a regular local file up to 8 MiB, with no links.")? }
         else { send("Cannot preview. Use one line of at most 1536 bytes without control characters.")? }
         return true
@@ -193,7 +194,7 @@ fn menu_act(store: str, entry: Registration, item: WorkspaceItem, kind: str) -> 
         let .Some(pin) = decode_pin(a.text) else { return true }
         send("Pinned SHA-256: ${pin.sha256}")?
     }
-    send("\nPreview: ${menu_label(kind)} | ${entry.id} | this review only\nInput: ${review_quote(text)}\n${a.effect}\nAttention: ${item.row.attention} -> ${a.attention}\nNo execution of proposed code, spending or assignment changes.")?
+    send("\nPreview: ${menu_label(kind)} | ${entry.id} | this review only\nInput: ${review_quote(text)}\n${a.effect}\nAttention: ${item.row.attention} -> ${a.attention}\nNo execution of proposed code, spending or merge.")?
     let .Some(answer) = menu_confirm()? else { return false }
     if !answer {
         send("Cancelled.")?
@@ -225,6 +226,7 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     send("Objective: ${review_quote(row.objective)}\nNext: $next\nFile: ${view.review.file}\nAcceptance: ${review_quote(view.acceptance)}\nConstraints: ${review_quote(view.constraints)}")?
     send("Worker claim (unverified): ${review_quote(view.unverified_evidence)}\nPacket and proposal integrity checked. No code execution or merge authorized.")?
     if row.followup is .Some(_) { send(followup_line(row.followup))? }
+    if row.progress is .Some(_) { send(progress_line(row))? }
     if row.eligible.is_empty() { send("No actions available for this review.")? }
     for i in 0..row.eligible.len() { send("[${i + 1}] ${menu_label(row.eligible[i])}")? }
     send("[V] Full change  [E] Evidence  [F] References  [H] History  [R] Refresh  [B] Back  [Q] Quit")?

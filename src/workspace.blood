@@ -20,6 +20,7 @@ struct Situation {
     next: str,
     eligible: Vec<str>,
     followup: Option<Eligibility>,
+    progress: Option<RevisionProgress>,
 }
 
 struct Inspection {
@@ -89,7 +90,7 @@ fn inspect_locked(store: str, job: str, limit: u64) -> Option<Inspection>
 fn situation_row(entry: Registration, inspected: Option<Inspection>) -> Situation {
     let row = Situation { id: entry.id.clone(), revision: entry.revision.clone(),
         health: "invalid", attention: "inspect", objective: "",
-        next: "Cannot validate the registered job. Check its location, permissions and evidence.", eligible: [], followup: .None }
+        next: "Cannot validate the registered job. Check its location, permissions and evidence.", eligible: [], followup: .None, progress: .None }
     let .Some(item) = inspected else { return row.clone() }
     if item.revision == entry.revision {
         row.health = item.view.base_state.clone()
@@ -153,12 +154,12 @@ fn workspace(args: Vec<str>, n: u64, json: bool) -> u8
                 else {
                     let display = item.view.clone()
                     display.next = row.next.clone()
-                    send("$id | ${row.attention} | eligible only: ${std.json.encode(row.eligible)}${followup_line(row.followup)}\n${manual_decision_text(display)}")?
+                    send("$id | ${row.attention} | eligible only: ${std.json.encode(row.eligible)}${followup_line(row.followup)}${progress_line(row)}\n${manual_decision_text(display)}")?
                 }
                 return if row.health == "current" { 0 } else { 3 }
             }
             if !text.is_empty() { text.push("\n") }
-            text.push("${row.id} | ${row.attention} | ${row.health} | ${review_quote(row.objective)}${followup_line(row.followup)}\n  Next: ${review_quote(row.next)}")
+            text.push("${row.id} | ${row.attention} | ${row.health} | ${review_quote(row.objective)}${followup_line(row.followup)}${progress_line(row)}\n  Next: ${review_quote(row.next)}")
             rows.push(move row)
         }
     }
@@ -255,6 +256,12 @@ fn project_item(store: str, e: Registration, move inspected: Option<Inspection>)
         }
         row.next = report.next.clone()
         row.followup = .Some(report.clone())
+    }
+    if inspected is .Some(check) {
+        row.progress = revision_progress(store, e, state, check.view)?
+        if row.progress is .Some(progress) {
+            if !progress.assignment.is_empty() { row.next = progress.next.clone() }
+        }
     }
     .Some(WorkspaceItem { row: move row, inspected: move inspected, state: state.clone() })
 }

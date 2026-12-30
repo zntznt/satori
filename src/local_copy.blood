@@ -61,6 +61,9 @@ fn local_copy(store: str, id: str, token: str, runtime: str, mode: str) -> u8
     for e in entries {
         if e.id != id { continue }
         let .Some(item) = workspace_item(store, e, 131072)? else { return invalid("invalid history", true)? }
+        if !status && queue_request(item.state) is .Some(_) {
+            return invalid("queued work owns this request; manual pilot disabled", true)?
+        }
         let .Some(info) = item.inspected else { return invalid("invalid review", true)? }
         let .Some(b) = make_revision(e, item.state, info.view) else { return invalid("no current revision request", true)? }
         if (!status && !retry && b.request != token) || b.assignment.file != "src/terminal.blood" || (!status && !separate_paths(runtime, e.job)) {

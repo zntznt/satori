@@ -22,9 +22,32 @@ struct Intervention {
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields: true)
-struct OwnerReceipt {
+struct OriginalReceipt {
     token: str,
     action: Intervention,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct OwnerReceipt {
+    intent: Option<RevisionIntent>,
+    token: str,
+    action: Intervention,
+}
+
+fn receipt_json(r: OwnerReceipt) -> str {
+    if r.intent is .Some(_) { return std.json.encode(r) }
+    std.json.encode(OriginalReceipt { token: r.token.clone(), action: r.action.clone() })
+}
+
+fn history_json(state: OwnerState) -> str {
+    let out = "["
+    for r in state.records {
+        if out.len() > 1 { out.push(",") }
+        out.push(receipt_json(r))
+    }
+    out.push("]")
+    out
 }
 
 struct OwnerState {
@@ -111,7 +134,7 @@ fn plan_owner(entry: OwnerTarget, health: str, state: OwnerState, kind: str, tex
         attention: if entry.scope == "workspace" { "unchanged" } else { owner_attention(health, after) },
     }
     let token = hash(std.bytes.of_str(std.json.encode(action)))
-    .Some(OwnerReceipt { token: move token, action: move action })
+    .Some(OwnerReceipt { intent: .None, token: move token, action: move action })
 }
 
 // The publisher may have died before or after linking the last record.
@@ -138,11 +161,24 @@ fn replay_owner(store: str, entry: OwnerTarget) -> Option<OwnerState>
             if slot != count || meta.nlink != 2 || stage.inode != meta.inode || stage.dev != meta.dev { return .None }
         }
         let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 8192)?
-        let parsed = try std.json.decode_bytes<OwnerReceipt>(bytes.view_of())
-        let .Ok(saved) = parsed else { return .None }
+        let old = try std.json.decode_bytes<OriginalReceipt>(bytes.view_of())
+        let record: Option<OwnerReceipt> = .None
+        if old is .Ok(v1) {
+            record = .Some(OwnerReceipt { token: v1.token.clone(), action: v1.action.clone(), intent: .None })
+        } else {
+            let parsed = try std.json.decode_bytes<OwnerReceipt>(bytes.view_of())
+            let .Ok(v2) = parsed else { return .None }
+            record = .Some(v2.clone())
+        }
+        let .Some(saved) = record else { return .None }
         let a = saved.action
-        let .Some(expected) = plan_owner(entry, a.health, state, a.kind, a.text) else { return .None }
-        if hash(bytes.view_of()) != hash(std.bytes.of_str(std.json.encode(expected))) { return .None }
+        let .Some(base) = plan_owner(entry, a.health, state, a.kind, a.text) else { return .None }
+        let expected = base.clone()
+        if saved.intent is .Some(intent) {
+            let .Some(v2) = revision_transition(base, intent) else { return .None }
+            expected = v2.clone()
+        }
+        if hash(bytes.view_of()) != hash(std.bytes.of_str(receipt_json(expected))) { return .None }
         apply_owner_choice(mut state, a.kind)
         state.head = saved.token.clone()
         state.records.push(saved.clone())
@@ -163,10 +199,10 @@ fn owner_summary(mut row: Situation, state: OwnerState) {
 fn emit_owner(status: str, receipt: OwnerReceipt, json: bool) -> u8
     needs { std.sys.Stdio } fails { std.sys.IoError } {
     if json {
-        send("{\"status\":\"$status\",\"receipt\":${std.json.encode(receipt)},\"authorized\":false}")?
+        send("{\"status\":\"$status\",\"receipt\":${receipt_json(receipt)},\"authorized\":false}")?
     } else {
         let a = receipt.action
-        send("$status | ${a.id} | ${a.kind} | ${a.scope}: ${a.revision}\nInput: ${review_quote(a.text)}\n${a.effect}\nAttention at this step: ${a.attention}\nNo execution of proposed code, spending or assignment changes.\nToken: ${receipt.token}")?
+        send("$status | ${a.id} | ${a.kind} | ${a.scope}: ${a.revision}\nInput: ${review_quote(a.text)}\n${a.effect}\nAttention at this step: ${a.attention}\nNo execution of proposed code, spending or merge.\nToken: ${receipt.token}")?
     }
     0
 }
@@ -178,7 +214,7 @@ fn owner_command(store: str, entry: Registration, args: Vec<str>, n: u64, json: 
     let .Some(state) = history else { return invalid("invalid owner history", json)? }
     if args[1] == "references" { return show_references(state, json)? }
     if args[1] == "history" {
-        if json { send(std.json.encode(state.records))? }
+        if json { send(history_json(state))? }
         else {
             if state.records.is_empty() { send("No interventions recorded.")? }
             for r in state.records {
@@ -222,7 +258,7 @@ fn owner_command(store: str, entry: Registration, args: Vec<str>, n: u64, json: 
         if end <= now || end > now + 3600 { return invalid("expected Unix deadline within one hour", json)? }
     }
     let input = action_input(kind, text)
-    let .Some(receipt) = plan_owner(target, item.view.base_state, state, kind, input) else {
+    let .Some(receipt) = live_decision(store, entry, state, item.view, kind, input)? else {
         return invalid("ineligible intervention or missing/invalid input; inspect situation", json)?
     }
     return finish_owner(store, receipt, planned, args, n, commit, json)?
@@ -256,7 +292,13 @@ fn finish_owner(store: str, receipt: OwnerReceipt, planned: Option<Registration>
     }
     std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(store))?
     std.sys.Fs.sync_dir_os(std.path.OsPath.from_str("$store/.history"))?
-    save_event(dir, "${receipt.action.sequence}", std.json.encode(receipt))?
+    if receipt.intent is .Some(intent) {
+        if intent.blocker.is_empty() {
+            let .Some(p) = intent.policy else { return invalid("missing policy", json)? }
+            if now_s() >= p.binding.expires_unix { return invalid("policy expired; preview again", json)? }
+        }
+    }
+    save_event(dir, "${receipt.action.sequence}", receipt_json(receipt))?
     confirmed_owner(store, planned, receipt, false, menu, json)?
 }
 
@@ -285,7 +327,7 @@ fn confirmed_owner(store: str, planned: Option<Registration>, receipt: OwnerRece
     if current is .Some(item) {
         if item.row.followup is .Some(report) {
             if json {
-                send("{\"status\":\"$status\",\"receipt\":${std.json.encode(receipt)},\"authorized\":false,\"followup\":${std.json.encode(report)}}")?
+                send("{\"status\":\"$status\",\"receipt\":${receipt_json(receipt)},\"authorized\":false,\"followup\":${std.json.encode(report)}}")?
             } else {
                 if menu { send(message)? }
                 else { let result = emit_owner(status, receipt, false)? }

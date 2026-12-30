@@ -142,7 +142,7 @@ fn preference_command(store: str, args: Vec<str>, n: u64, json: bool) -> u8
         let source = if state.records.is_empty() || state.records[state.records.len() - 1].action.text == "Reset" {
             "default"
         } else { "workspace" }
-        if json { send("{\"opening_filter\":${std.json.encode(filter)},\"source\":\"$source\",\"history\":${std.json.encode(state.records)}}")? }
+        if json { send("{\"opening_filter\":${std.json.encode(filter)},\"source\":\"$source\",\"history\":${history_json(state)}}")? }
         else { send("Opening view: $filter ($source)")? }
         return 0
     }

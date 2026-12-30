@@ -1,0 +1,154 @@
+namespace satori
+
+// v2 binds the decision and its intended work in ONE journal publication.
+// The original review pins objective, input, constraints and acceptance.
+// Replay uses the snapshot, not today's policy, health or clock.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct RevisionIntent {
+    blocker: str,
+    policy: Option<PolicyReceipt>,
+}
+
+@derive(std.Json)
+struct RevisionProgress {
+    status: str,
+    assignment: str,
+    request: str,
+    policy: str,
+    attempts_used: u64,
+    attempts_limit: u64,
+    blocker: str,
+    next: str,
+    runnable: bool,
+}
+
+fn revision_help(reason: str) -> str {
+    if reason == "unbound" { return "No policy. Use a manual revision brief or bind a policy on a fresh review." }
+    if reason == "revoked" { return "Policy revoked. Use a fresh review for new work." }
+    if reason == "expired" { return "Deadline passed. Use a fresh review with a new deadline." }
+    if reason == "unsupported" { return "Feedback or target is outside this capability. Use a manual revision brief." }
+    if reason == "source" { return "Review the current source before proceeding. No dispatch on a stale base." }
+    if reason == "deferred" { return "Resume the review to reconsider pending work." }
+    "Policy evidence is missing or inconsistent. Inspect the binding and history."
+}
+
+fn revision_transition(base: OwnerReceipt, intent: RevisionIntent) -> Option<OwnerReceipt> {
+    if base.action.kind != "request_changes" { return .None }
+    let a = base.action.clone()
+    a.version = "owner-intervention-v2"
+    let why = intent.blocker
+    if intent.policy is .Some(p) {
+        let b = p.binding
+        if b.review != a.id || b.revision != a.revision || !valid_revision_policy(b.policy) ||
+            b.expires_unix <= 0 || p.token != policy_token(b) { return .None }
+        if why.is_empty() {
+            a.effect = "Queue one revision: ${b.policy.capability}. Ordered local models: ${std.json.encode(b.policy.attempts)}. Maximum attempts: ${b.policy.attempts.len()}. Deadline (Unix): ${b.expires_unix}. Draft, check and return for review only. No worker starts now."
+        } else if why != "expired" && why != "revoked" && why != "unsupported" { return .None }
+    } else if why != "unbound" { return .None }
+    if !why.is_empty() { a.effect = "Record changes requested, without queueing work. ${revision_help(why)}" }
+    let key = hash(std.bytes.of_str("${std.json.encode(a)}:${std.json.encode(intent)}"))
+    .Some(OwnerReceipt { token: move key, action: move a, intent: .Some(intent.clone()) })
+}
+
+fn checked_binding(store: str, entry: Registration) -> Option<PolicyReceipt>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$store/.history/.policy-${entry.id}.json", 8192)?
+    let parsed = try std.json.decode_bytes<PolicyReceipt>(bytes.view_of())
+    let .Ok(saved) = parsed else { return .None }
+    let b = saved.binding
+    if b.workspace != hash(std.bytes.of_str(store)) || b.review != entry.id || b.revision != entry.revision ||
+        b.expires_unix <= 0 || !valid_revision_policy(b.policy) || saved.token != policy_token(b) ||
+        hash(bytes.view_of()) != hash(std.bytes.of_str(std.json.encode(saved))) { return .None }
+    .Some(saved.clone())
+}
+
+fn revision_intent(store: str, entry: Registration, state: OwnerState, view: ManualDecision, text: str) -> Option<RevisionIntent>
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let dir = "$store/.history"
+    if std.sys.Fs.exists(dir)? && !owner_dir(dir)? { return .None }
+    let stopped = "$dir/.revoked-${entry.id}.json"
+    if !std.sys.Fs.exists("$dir/.policy-${entry.id}.json")? {
+        if std.sys.Fs.exists(stopped)? { return .None }
+        return .Some(RevisionIntent { blocker: "unbound", policy: .None })
+    }
+    let .Some(p) = checked_binding(store, entry)? else { return .None }
+    let anchor = p.binding.history
+    let found = anchor.is_empty()
+    for r in state.records {
+        if r.token == anchor { found = true }
+        if r.action.kind == "request_changes" { break }
+    }
+    if !found { return .None }
+    let reason = ""
+    if std.sys.Fs.exists(stopped)? {
+        if fingerprint(stopped)? != hash(std.bytes.of_str(std.json.encode(p.token))) { return .None }
+        reason = "revoked"
+    } else if now_s() >= p.binding.expires_unix { reason = "expired" }
+    else if !policy_feedback_fits(p.binding.policy, view, text) { reason = "unsupported" }
+    .Some(RevisionIntent { blocker: move reason, policy: .Some(p.clone()) })
+}
+
+fn live_decision(store: str, e: Registration, state: OwnerState, view: ManualDecision, kind: str, text: str) -> Option<OwnerReceipt>
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(base) = plan_owner(review_target(e), view.base_state, state, kind, text) else { return .None }
+    if kind != "request_changes" { return .Some(base.clone()) }
+    let .Some(intent) = revision_intent(store, e, state, view, text)? else { return .None }
+    revision_transition(base, intent)
+}
+
+fn queue_request(state: OwnerState) -> Option<OwnerReceipt> {
+    for r in state.records {
+        if r.intent is .Some(i) {
+            if i.blocker.is_empty() { return .Some(r.clone()) }
+        }
+    }
+    .None
+}
+
+fn revision_progress(store: str, e: Registration, state: OwnerState, view: ManualDecision) -> Option<RevisionProgress>
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    for r in state.records {
+        let .Some(i) = r.intent else { continue }
+        let reason = i.blocker.clone()
+        let binding = ""
+        let limit: u64 = 0
+        let assignment = ""
+        if i.policy is .Some(p) {
+            binding = p.token.clone()
+            limit = p.binding.policy.attempts.len()
+        }
+        if reason.is_empty() {
+            assignment = "rev-${r.token}"
+            reason = "policy"
+            let current = revision_intent(store, e, state, view, r.action.text) ?? .None
+            if current is .Some(live) {
+                if live.policy is .Some(p) {
+                    if p.token == binding { reason = live.blocker.clone() }
+                }
+            }
+            if view.base_state != "current" { reason = "source" }
+            else if state.deferred { reason = "deferred" }
+        }
+        let pending = reason.is_empty()
+        let next = if pending { "Revision pending. No worker has started; controller not active." }
+            else { revision_help(reason) }
+        return .Some(RevisionProgress {
+            status: if pending { "revision_pending" } else { "blocked" },
+            request: r.token.clone(), assignment: move assignment, policy: move binding,
+            attempts_used: 0, attempts_limit: limit, blocker: move reason, next: move next, runnable: false,
+        })
+    }
+    .None
+}
+
+fn progress_line(row: Situation) -> str {
+    let .Some(p) = row.progress else { return "" }
+    if p.status == "blocked" { return "\n  Revision blocked | ${p.next}" }
+    "\n  Revision pending | attempts: ${p.attempts_used}/${p.attempts_limit} | no worker started"
+}
+
+fn revision_blocked(row: Situation) -> bool {
+    if row.progress is .Some(p) { if p.status == "blocked" { return true } }
+    row.health != "current"
+}

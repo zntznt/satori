@@ -186,7 +186,7 @@ Avoid secrets: arguments may appear in shell history or process listings.
 | `allow_scope_check` | Unix deadline | Allow one planned comparison on a future Keep draft. |
 | `revoke_scope_check` | none | Permanently revoke that permission before disposition. |
 | `keep_draft` | reason | Mark answered; trigger a separately permitted comparison if still eligible. This is not approval. |
-| `request_changes` | reason | Record requested revisions and mark answered. No message is sent. |
+| `request_changes` | reason | Mark answered and record one pending revision or a blocker as previewed. No message is sent. |
 | `add_context` | note | Preserve context without changing attention or frozen evidence. |
 | `supply_reference` | absolute file path | Pin a local reference without copying it or changing attention. |
 | `defer` | optional reason | Set attention to deferred. Health and blockers remain visible. |
@@ -244,12 +244,46 @@ A confirmed binding freezes the interpreted policy, not the file path.
 ```
 
 The status command is read-only. Missing bindings are `unbound`. A
-`bound` policy is a set of limits, **not a dispatch grant**. In 5F.2A,
-`authorized` and `runnable` remain false. Neither selecting a policy nor
-answering the review queues work. Decisions made before a policy-aware
-request flow exists cannot trigger work later. Revocation is permanent;
-v1 has no replacement or renewal. The separate, manually invoked pilot
-commands below do not draw authority from this policy.
+`bound` policy is a set of limits, **not a dispatch grant**. Revocation
+is permanent. Version 1 does not support replacement or renewal.
+
+### Queue a revision
+
+1. [Bind a policy](#bind-a-revision-policy) **before** answering a current
+   review. The binding alone does not queue work.
+2. Choose **Request changes**. Check the feedback, ordered local models,
+   maximum attempts and deadline in the preview. Only confirm if it says
+   **Queue one revision**. The CLI uses the same [preview and confirmation](#record-an-owner-intervention).
+   A binding or history change between these steps invalidates the preview.
+3. Reopen the workspace, or inspect the work separately from the decision:
+
+```sh
+./satori work situations "$store" --json
+./satori work situation "$store" draft --json
+./satori work revision-brief "$store" draft --json
+```
+
+**Answered** means the owner responded. Read `situation.progress` for
+the work status. A queued revision has `status: revision_pending`,
+zero attempts used, the frozen limit and an assignment ID matching
+`revision-brief`. Nothing has started. The controller is not installed;
+`runnable` and `authorized` remain false. The separate local pilot cannot
+consume a queued assignment. The scope check for Keep draft is independent.
+
+If the preview says no work will queue, cancel to fix the policy or feedback
+first. Confirming anyway records the feedback with a blocker, not a future
+grant. Filter feedback is limited to 256 bytes and cannot include the
+model control prefix. The **Blocked** filter includes revision blockers
+even for current checkouts. A later revocation, deadline or source change
+can block an existing assignment without erasing its identity. Missing or
+damaged evidence is not permission to proceed.
+
+The v2 request receipt stores the policy snapshot or blocker alongside
+the feedback. Its token identifies one revision of the frozen parent job.
+There is no second queue write: list, detail and restart reconstruct the
+same assignment. Notes, repeated confirmations and refreshing do not create
+new work. Older v1 requests remain manual, with no progress record. A
+previously recorded request cannot be enrolled by adding a policy later.
 
 ### Pull a requested revision
 

@@ -129,11 +129,14 @@ of general model suitability or correctness. Hosted dispatch remains closed.
 
 - **A · [Policy binding](worker-dispatch.md#bind-a-revision-policy) (implemented):**
   preview, freeze, inspect and revoke per-review limits; no execution.
-- **B · Pending work (next):** explicitly preview the effects of a fresh
-  request against the binding. Record a unique pending revision or an
-  actionable blocker. Do not reinterpret earlier decisions.
-- **C–F · Not implemented:** independent controller, evaluated collection
-  and bounded correction, progress and cancellation, unattended owner trial.
+- **B · [Pending work](worker-dispatch.md#queue-a-revision) (implemented):**
+  a fresh, confirmed decision binds one pending assignment or a blocker.
+  Preexisting decisions remain manual. No worker starts.
+- **C · Headless controller (next):** claim eligible pending work once,
+  recheck permission and deadlines, then release the workspace lock before
+  running a bounded worker. Never treat queue membership as launch authority.
+- **D–F · Not implemented:** evaluated collection and bounded correction,
+  progress and cancellation, unattended owner trial.
 
 ## Work loop constraints
 

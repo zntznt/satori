@@ -59,7 +59,8 @@ class Policy(unittest.TestCase):
         self.assertEqual(self.history(), records)
         self.assertFalse(self.attempt.exists())
         self.session("1\n2\nImprove it\nyes\nq\n")
-        self.assertEqual(self.policy()["status"], "closed")
+        self.assertEqual(self.policy()["status"], "revision_pending")
+        self.assertFalse(self.policy()["runnable"])
         self.assertFalse(any((self.store / ".history").glob(".local-copy-*")))
 
     def test_refuse_invalid(self):
