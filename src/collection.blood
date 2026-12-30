@@ -1,0 +1,240 @@
+namespace satori
+
+// A completed turn is evidence, not an endorsement. This record binds the
+// evaluator to an exact assignment, parent, response and optional proposal.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Assessment {
+    evaluator: str,
+    request: str,
+    parent: str,
+    revision: str,
+    assignment: str,
+    result: str,
+    verdict: str,
+    reason: str,
+    proposal: str,
+}
+
+struct Evaluated {
+    record: Assessment,
+    proposal: Option<WorkProposal>,
+}
+
+fn evaluate_response(t: ControllerTarget, b: RevisionBrief, end: TurnEnd, raw: str) -> Option<Evaluated>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let capability = t.policy.binding.policy.capability
+    if capability != "filter-en-v1" { return .None }
+    let before = b.previous_change.before
+    let answer = copy_answer(raw)
+    let reason = assess_copy(answer, filter_text(before), filter_text(b.previous_change.after))
+    let check = Assessment {
+        evaluator: capability.clone(), request: b.request.clone(), parent: t.entry.id.clone(),
+        revision: b.parent_revision.clone(), assignment: hash(std.bytes.of_str(std.json.encode(b.assignment))),
+        result: hash(std.bytes.of_str(std.json.encode(end))), verdict: "correctable",
+        reason: reason.clone(), proposal: "",
+    }
+    if reason != "reviewable" {
+        if reason == "invalid_format" { check.verdict = "blocked" }
+        return .Some(Evaluated { record: move check, proposal: .None })
+    }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("${t.entry.job}/delivery/source/src/terminal.blood", 131072)?
+    let task = AdapterTask { assignment: b.assignment.clone(), source: bytes.to_str() ?? return .None }
+    let .Some(p) = copy_proposal(task, before, answer) else { return .None }
+    check.verdict = "reviewable"
+    check.proposal = hash(std.bytes.of_str(std.json.encode(p)))
+    .Some(Evaluated { record: move check, proposal: .Some(p.clone()) })
+}
+
+fn read_assessment(dir: str) -> Option<Assessment> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let data = std.sys.Fs.read_regular_bounded_nofollow("$dir/evaluation.json", 4096)?
+    let decoded = try std.json.decode_bytes<Assessment>(data.view_of())
+    let .Ok(a) = decoded else { return .None }
+    if !digest(a.request) || !identifier(a.parent) || a.evaluator != "filter-en-v1" ||
+        hash(data.view_of()) != hash(std.bytes.of_str(std.json.encode(a))) ||
+        fingerprint("$dir/result.json")? != a.result { return .None }
+    .Some(a.clone())
+}
+
+fn saved_response(dir: str, end: TurnEnd) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let data = std.sys.Fs.read_regular_bounded_nofollow("$dir/response.json", 32768)?
+    let encoded = data.to_str() ?? return .None
+    let raw = std.json.decode<str>(encoded) ?? return .None
+    if raw.trim().is_empty() || raw.len() > 4096 || std.json.encode(raw) != encoded ||
+        hash(data.view_of()) != end.response { return .None }
+    .Some(move raw)
+}
+
+// The registration itself is the publication commit. A staged review is
+// never visible to the owner until that one registry entry exists.
+fn collection_progress(store: str, r: OwnerReceipt, end: TurnEnd, brief: Option<RevisionBrief>, mut progress: RevisionProgress) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$store/.history/.turn-${r.token}"
+    let id = "rev-${r.token}"
+    progress.status = "response_ready"
+    progress.next = "Resume the controller to finish evaluation. No new inference."
+    let registered = std.sys.Fs.exists("$store/$id.json")?
+    let .Some(b) = brief else { return false }
+    let .Some(raw) = saved_response(dir, end)? else { return false }
+    if !std.sys.Fs.exists("$dir/evaluation.json")? { return !registered }
+    let .Some(a) = read_assessment(dir)? else { return false }
+    if a.request != r.token || a.parent != r.action.id || a.revision != r.action.revision ||
+        a.result != hash(std.bytes.of_str(std.json.encode(end))) { return false }
+    let reason = assess_copy(copy_answer(raw), filter_text(b.previous_change.before), filter_text(b.previous_change.after))
+    if a.assignment != hash(std.bytes.of_str(std.json.encode(b.assignment))) || a.reason != reason { return false }
+    if a.verdict != "reviewable" {
+        if registered || !a.proposal.is_empty() || reason == "reviewable" ||
+            (a.verdict != "blocked" && a.verdict != "correctable") { return false }
+        progress.status = "blocked"
+        progress.blocker = a.reason.clone()
+        progress.next = "filter-en-v1: ${a.reason}. Inspect the saved wording and revise manually. No retry authorized."
+        return true
+    }
+    if reason != "reviewable" || !digest(a.proposal) { return false }
+    if !registered {
+        if std.sys.Fs.exists("$store/.history/$id")? ||
+            (!std.sys.Fs.exists("$dir/review")? && std.sys.Fs.exists("$dir/.stage-2")?) { return false }
+        if std.sys.Fs.exists("$dir/review")? {
+            let .Some(staged) = inspect_manual(store, "$dir/review", 4096)? else { return false }
+            if staged.view.review.proposal != a.proposal { return false }
+        }
+        let .Ok(entries) = workspace_registry(store)? else { return false }
+        if entries.len() >= 64 {
+            progress.status = "blocked"
+            progress.blocker = "workspace_full"
+            progress.next = "Workspace full. Preserve the response and collect manually in another workspace."
+        }
+        return true
+    }
+    let job = "$dir/review"
+    let .Some(item) = inspect_manual(store, job, 4096)? else { return false }
+    let e = Registration { id: id.clone(), job: job.clone(), revision: item.revision.clone() }
+    if fingerprint("$store/$id.json")? != hash(std.bytes.of_str(std.json.encode(e))) { return false }
+    progress.blocker = ""
+    progress.status = "published"
+    progress.next = "Open $id to inspect the revised draft. Not approved."
+    true
+}
+
+// Controller jobs have their own provenance. Reuse the normal frozen base,
+// diff, scope and intervention readers without fabricating a manual delivery.
+fn inspect_collected(store: str, d: Delivery, packet: str, limit: u64) -> Option<Inspection>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let a = d.assignment
+    let job = d.job
+    if !manual_order(a) || !valid_assignment(a) || !a.id.starts_with("rev-") || a.id.len() != 68 ||
+        !clean_location(d.root) || !separate_paths(store, d.root) { return .None }
+    let request = a.id[4..68]
+    let dir = "$store/.history/.turn-$request"
+    if !digest(request) || job != "$dir/review" || !owner_dir("$job/inbox")? ||
+        !owner_dir("$job/delivery/source")? || fingerprint("$dir/evaluation.json")? != d.manifest { return .None }
+    let .Some(check) = read_assessment(dir)? else { return .None }
+    if check.verdict != "reviewable" || check.reason != "reviewable" || check.request != request ||
+        check.assignment != hash(std.bytes.of_str(std.json.encode(a))) { return .None }
+    let result = std.sys.Fs.read_regular_bounded_nofollow("$dir/result.json", 2048)?
+    let decoded = try std.json.decode_bytes<TurnEnd>(result.view_of())
+    let .Ok(end) = decoded else { return .None }
+    if end.state != "response_ready" || end.finished >= d.deadline || fingerprint("$dir/claim.json")? != end.claim ||
+        fingerprint("$dir/response.json")? != end.response { return .None }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$job/inbox/proposal.json", 1048576)?
+    let parsed = try std.json.decode_bytes<WorkProposal>(bytes.view_of())
+    let .Ok(p) = parsed else { return .None }
+    if hash(bytes.view_of()) != check.proposal || !proposal_ok(a, p) { return .None }
+    let candidate = proposed_revision("$job/delivery/source", a, p.digest)?
+    if !digest(candidate) || candidate == a.base { return .None }
+    let r = ProposalReview { status: "review", id: a.id.clone(), base: a.base.clone(),
+        candidate: move candidate, proposal: check.proposal.clone(), file: p.file.clone(),
+        author: p.author.clone(), origin: p.origin.clone(), verified: false, authorized: false }
+    let spans = proposal_change(d, r, p, limit)?
+    let view = manual_decision(a, r, p, spans.preview, spans.change, manual_base_state(d))
+    view.launch = "local_controller"
+    view.check = check.evaluator.clone()
+    view.unverified_evidence = "Revision of ${check.parent}. ${p.evidence}"
+    .Some(Inspection { revision: packet.clone(), view: move view })
+}
+
+// Build out of sight. Skip incomplete staging trees after a crash; never
+// overwrite unknown contents or spend another model turn to recover.
+fn stage_review(dir: str, source: str, d: Delivery, p: WorkProposal) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(d.job)? { return owner_dir(d.job)? && fingerprint("${d.job}/packet.json")? == hash(std.bytes.of_str(std.json.encode(d))) }
+    for i in 0..3 {
+        let stage = "$dir/.stage-$i"
+        if std.sys.Fs.exists(stage)? { continue }
+        let src = "$stage/delivery/source"
+        for path in [stage.clone(), "$stage/inbox", "$stage/delivery", src.clone(), "$src/src", "$src/examples", "$src/examples/export"] {
+            std.sys.Fs.create_dir_mode(path, 448)?
+        }
+        if work_revision(source, src)? != d.assignment.base { return false }
+        save_event("$stage/inbox", "proposal", std.json.encode(p))?
+        save_event(stage, "packet", std.json.encode(d))?
+        std.sys.Fs.rename(stage, d.job)?
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
+        return true
+    }
+    false
+}
+
+// Workspace exclusively locked. Re-enter here after a saved result, never
+// through the inference path. No model, runtime or process capability needed.
+fn collect_turn(store: str, id: str, request: str) -> u8
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(t) = controller_target(store, id)? else { return invalid("inactive collection", true)? }
+    let .Some(progress) = t.item.row.progress else { return invalid("missing turn", true)? }
+    let .Some(info) = t.item.inspected else { return invalid("missing parent", true)? }
+    let .Some(b) = make_revision(t.entry, t.item.state, info.view) else { return invalid("missing brief", true)? }
+    let .Some(r) = queue_request(t.item.state) else { return invalid("missing owner request", true)? }
+    if r.action.version != "owner-intervention-v4" || progress.status != "response_ready" ||
+        progress.policy != t.policy.token || request != b.request || request != progress.request {
+        return invalid("not authorized for collection", true)?
+    }
+    let dir = "$store/.history/.turn-$request"
+    let result = std.sys.Fs.read_regular_bounded_nofollow("$dir/result.json", 2048)?
+    let decoded = try std.json.decode_bytes<TurnEnd>(result.view_of())
+    let .Ok(end) = decoded else { return invalid("invalid turn", true)? }
+    let .Some(raw) = saved_response(dir, end)? else { return invalid("invalid response", true)? }
+    if end.state != "response_ready" ||
+        end.claim != hash(std.bytes.of_str(turn_claim(t.policy, request, true))) {
+        return invalid("conflicting response", true)?
+    }
+    let .Some(out) = evaluate_response(t, b, end, raw)? else { return invalid("cannot evaluate response", true)? }
+    let record = std.json.encode(out.record)
+    let key = hash(std.bytes.of_str(record))
+    if now_s() >= t.policy.binding.expires_unix { return invalid("collection expired", true)? }
+    if !std.sys.Fs.exists("$dir/evaluation.json")? { save_event(dir, "evaluation", record)? }
+    if fingerprint("$dir/evaluation.json")? != key { return invalid("conflicting evaluation", true)? }
+    let .Some(p) = out.proposal else {
+        send("{\"state\":\"blocked\",\"evaluation\":$record}")?
+        return 3
+    }
+    let .Ok(entries) = workspace_registry(store)? else { return invalid("invalid registry", true)? }
+    if entries.len() >= 64 {
+        send("{\"state\":\"blocked\",\"blocker\":\"workspace_full\"}")?
+        return 3
+    }
+    let parent = std.sys.Fs.read_regular_bounded_nofollow("${t.entry.job}/packet.json", 32768)?
+    let packet = try std.json.decode_bytes<Delivery>(parent.view_of())
+    let .Ok(old) = packet else { return invalid("invalid parent packet", true)? }
+    let d = Delivery { job: "$dir/review", root: old.root.clone(), assignment: b.assignment.clone(),
+        mode: "controller", deadline: t.policy.binding.expires_unix, manifest: key.clone() }
+    let child = b.assignment.id
+    if !stage_review(dir, "${t.entry.job}/delivery/source", d, p)? { return invalid("incomplete review staging", true)? }
+    let .Some(item) = inspect_manual(store, d.job, 4096)? else { return invalid("invalid staged review", true)? }
+    let .Some(live) = controller_target(store, id)? else { return invalid("parent changed", true)? }
+    let .Some(status) = live.item.row.progress else { return invalid("missing request", true)? }
+    if status.status != "response_ready" || status.request != request || live.policy.token != t.policy.token ||
+        item.view.base_state != "current" || item.view.review.proposal != out.record.proposal ||
+        std.sys.Fs.exists("$store/$child.json")? || std.sys.Fs.exists("$store/.history/$child")? {
+        return invalid("publication conflict; inspect registration and evidence", true)?
+    }
+    let entry = Registration { id: child.clone(), job: d.job.clone(), revision: item.revision.clone() }
+    let registration = std.json.encode(entry)
+    if !std.sys.Fs.exists("$dir/registration.json")? { save_event(dir, "registration", registration)? }
+    if fingerprint("$dir/registration.json")? != hash(std.bytes.of_str(registration)) || now_s() >= d.deadline {
+        return invalid("registration conflict or deadline passed", true)?
+    }
+    std.sys.Fs.rename("$dir/registration.json", "$store/$child.json")?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(store))?
+    send("{\"state\":\"published\",\"review\":\"$child\",\"evaluation\":$record}")?
+    0
+}

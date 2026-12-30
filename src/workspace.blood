@@ -54,7 +54,7 @@ fn owner_dir(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
 // Lock order: private workspace, then one job at a time.
 fn inspect_manual(store: str, job: str, limit: u64) -> Option<Inspection>
     needs { std.sys.Fs } fails { std.sys.IoError } {
-    if !separate_paths(store, job) || !owner_dir(job)? || !plain_file("$job/packet.json")? { return .None }
+    if !owner_dir(job)? || !plain_file("$job/packet.json")? { return .None }
     let fd = std.sys.Fs.open(job, .Read)?
     defer std.sys.Fs.close_quiet(move fd)
     std.sys.Fs.lock(fd, .Shared)?
@@ -67,7 +67,9 @@ fn inspect_locked(store: str, job: str, limit: u64) -> Option<Inspection>
     let packet = hash(bytes.view_of())
     let parsed = try std.json.decode_bytes<Delivery>(bytes.view_of())
     let .Ok(d) = parsed else { return .None }
-    if d.job != job || d.mode != "manual" || !manual_order(d.assignment) ||
+    if d.job != job { return .None }
+    if d.mode == "controller" { return inspect_collected(store, d, packet, limit)? }
+    if !separate_paths(store, job) || d.mode != "manual" || !manual_order(d.assignment) ||
         !clean_location(d.root) || !separate_paths(store, d.root) ||
         d.manifest.is_empty() || packet_inventory("$job/delivery", d.assignment)? != d.manifest ||
         !real_directory("$job/drop")? || !real_directory("$job/inbox")? ||
@@ -176,6 +178,7 @@ fn workspace(args: Vec<str>, n: u64, json: bool) -> u8
     }
     if !writing { return invalid("unknown situation ID", json)? }
     let job = args[4]
+    if !separate_paths(store, job) { return invalid("registration requires an external manual job", json)? }
     let result = inspect_manual(store, job, 4096) ?? .None
     let .Some(item) = result else { return invalid("expected a collected manual order outside the workspace", json)? }
     let entry = Registration { id: id.clone(), job: job.clone(), revision: item.revision.clone() }
@@ -215,7 +218,9 @@ fn workspace_registry(store: str) -> Result<Vec<Registration>, str>
         let parsed = try std.json.decode_bytes<Registration>(data.view_of())
         let .Ok(e) = parsed else { return .Err("invalid workspace record") }
         if !identifier(e.id) || "${e.id}.json" != name || !digest(e.revision) ||
-            !clean_location(e.job) || !separate_paths(store, e.job) || jobs.contains(e.job) {
+            !clean_location(e.job) || jobs.contains(e.job) || (!separate_paths(store, e.job) &&
+                !(e.id.len() == 68 && e.id.starts_with("rev-") && digest(e.id[4..68]) &&
+                    e.job == "$store/.history/.turn-${e.id[4..68]}/review")) {
             return .Err("inconsistent workspace record")
         }
         jobs.push(e.job.clone())

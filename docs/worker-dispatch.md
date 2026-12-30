@@ -319,7 +319,7 @@ closing the controller's own terminal may stop it.
 In the owner workspace, preview **Request changes**. Confirm only if
 the preview explicitly permits one headless local turn. Arming invalidates
 a previous queue-only preview. It never upgrades existing decisions.
-Without a v3 receipt and the matching arm and policy, the controller cannot
+Without a matching receipt (v3 for response only, v4 for evaluated return) and the matching arm and policy, the controller cannot
 launch. Revoking the policy also blocks the controller. A turn already
 reserved may still run; revocation before settlement withholds its output.
 There is no active process cancellation in this increment.
@@ -332,7 +332,7 @@ There is no active process cancellation in this increment.
   directory lock distinguishes a live reservation from a lost controller.
   A spent or ambiguous slot never launches again. A host restart does not
   resume an interrupted attempt or restart the controller automatically.
-- A valid process result becomes `response_ready`, **not** a proposal or
+- With `arm-controller`, a valid process result becomes `response_ready`, **not** a proposal or
   acceptance. The raw answer is private, stored under
   `.history/.turn-REQUEST/response.json` with its digest in `result.json`.
   No source changes, collection, retry, network fallback or merge occur.
@@ -347,6 +347,44 @@ Offline guards: `python3 -B tests/controller.py`. The optional
 runs a real 1.5B turn in a disposable workspace using a separate operator
 session and no hosted provider. It also checks duplicate prevention,
 evidence integrity and unchanged source.
+
+### Return a checked draft
+
+On an unanswered, policy-bound review, use **instead of** `arm-controller`:
+
+```sh
+./satori work arm-review "$store" draft --json
+./satori work arm-review "$store" draft ARM_TOKEN --json
+./satori work controller "$store" draft "$runtime" 30 --json
+```
+
+Use the same trusted runtime and host guard as above. In the other
+terminal, confirm **Request changes** only if its preview explicitly
+mentions automatic evaluation and registration. The grants cannot replace
+each other. This permits one turn even with a two-model policy. No prior
+decision or saved v3 response becomes eligible.
+
+The controller reads the completed turn, verifies the response digest and
+checks the English empty-filter wording against the source and prior draft.
+`filter-en-v1` checks a narrow wording pattern, not general clarity or the
+truth of a worker's claims. It reconstructs just the allowed line. The
+evaluation in `.history/.turn-REQUEST/evaluation.json` binds the result,
+assignment, parent revision and proposal. Never edit these private files.
+
+- **Published** (exit 0): open `rev-REQUEST` under **Needs review**.
+  The new review has a frozen base and its own history, no inherited
+  permissions. The original remains answered. Neither approval nor source
+  edits are implied. Revocation does not erase an already published draft.
+- **Blocked** (exit 3): inspect the parent under **Blocked** for the failed
+  criterion or capacity limit. A correctable verdict does not grant a retry.
+- **Interrupted**: if the parent says `response_ready`, repeat the same
+  controller command with wait 0 before expiry. It resumes collection, not
+  inference. A spent claim without a completed result cannot resume.
+  Invalid evidence, conflicts or refusal (exit 2) require inspection; never
+  clear a claim. There is no automatic supervisor.
+
+Offline: `python3 -B tests/collection.py` exercises saved-turn recovery,
+concurrent publication, owner decisions and failure paths without inference.
 
 ### Pull a requested revision
 

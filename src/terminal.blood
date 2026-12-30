@@ -243,7 +243,9 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     } else if choice == "e" || choice == "E" {
         let r = view.review
         if row.followup is .Some(report) { send(scope_evidence_text(report))? }
-        send("Declared by ${r.author} (${r.origin}). Launch unobserved; usage unknown.\nBase: ${r.base}\nCandidate: ${r.candidate}\nProposal: ${r.proposal}\nReview: ${entry.revision}")?
+        let launch = if view.launch == "local_controller" { "Local controller; filter-en-v1 wording check only." }
+            else { "Launch unobserved; usage unknown." }
+        send("Declared by ${r.author} (${r.origin}). $launch\nBase: ${r.base}\nCandidate: ${r.candidate}\nProposal: ${r.proposal}\nReview: ${entry.revision}")?
     } else if choice != "r" && choice != "R" {
         let .Some(index) = menu_index(choice, row.eligible.len()) else {
             send("Choose a listed action.")?

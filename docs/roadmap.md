@@ -135,8 +135,11 @@ of general model suitability or correctness. Hosted dispatch remains closed.
 - **C · [Headless controller](worker-dispatch.md#run-the-headless-controller) (implemented):**
   independently wait for one freshly armed request, reserve once and
   save a bounded local response. Release the workspace during inference.
-- **D · Evaluated collection (next):** validate the response, return a
-  reviewable proposal or a blocker, and gate any correction separately.
+- **D.1 · [Evaluated collection](worker-dispatch.md#return-a-checked-draft) (implemented):**
+  one fresh review grant returns one linked draft or a blocker. Offline
+  tests start at saved response; no automatic correction.
+- **D.2–3 · Next:** separately authorized correction, then a disposable
+  live controller trial including interruption and recovery.
 - **E–F · Not implemented:** progress and cancellation, unattended owner trial.
 
 ## Work loop constraints

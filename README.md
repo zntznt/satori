@@ -22,7 +22,7 @@ A new session doesn't renew a budget. A passing test on another revision doesn't
 
 **Respond to a situation:** [preview and record a local intervention](docs/worker-dispatch.md#record-an-owner-intervention). Keep a draft, request changes, add context, defer or resume.
 
-**Request a revision:** [Queue one assignment or inspect its blocker](docs/worker-dispatch.md#queue-a-revision). Queueing alone starts nothing. [Arm a headless controller](docs/worker-dispatch.md#run-the-headless-controller) separately to process one fresh request locally while the owner workspace is closed.
+**Request a revision:** [Queue one assignment or inspect its blocker](docs/worker-dispatch.md#queue-a-revision). Queueing alone starts nothing. [Arm a headless controller](docs/worker-dispatch.md#run-the-headless-controller) separately to process one fresh request locally while the owner workspace is closed. [Opt into evaluated return](docs/worker-dispatch.md#return-a-checked-draft) to receive the result under **Needs review** or see a blocker.
 
 **Plan a follow-up:** [check the decision prerequisite](docs/worker-dispatch.md#plan-a-scope-check) on a fresh manual review. Confirmation and reopening [show the current follow-up](docs/worker-dispatch.md#automatic-reevaluation) automatically. Only a separate, prior [one-use permission](docs/worker-dispatch.md#authorize-one-comparison) lets **Keep draft** trigger a frozen-file comparison. No proposed code runs. Open **E** to [inspect the evidence](docs/worker-dispatch.md#inspect-comparison-evidence) after reopening.
 

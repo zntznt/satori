@@ -107,7 +107,9 @@ fn manual_decision_text(view: ManualDecision) -> str {
     text.push("Objective: ${review_quote(view.objective)}\nConstraints: ${review_quote(view.constraints)}\n")
     text.push("Acceptance: ${review_quote(view.acceptance)}\n")
     text.push("Declared by ${r.author} (${r.origin}), unverified: ${review_quote(view.unverified_evidence)}\n")
-    text.push("Checked: frozen packet and proposal digests. Manual delivery; launch unobserved, usage unknown.\n")
+    if view.launch == "local_controller" {
+        text.push("Local controller; filter-en-v1 wording check only. Packet and proposal digests checked.\n")
+    } else { text.push("Checked: frozen packet and proposal digests. Manual delivery; launch unobserved, usage unknown.\n") }
     text.push("No verification recipe. Not verified or authorized for execution or merge.\n")
     text.push("Next: ${view.next}\n\n")
     text.push("Change against frozen source from line ${change.line} (truncated: ${change.truncated}):\n")
