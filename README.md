@@ -16,6 +16,38 @@ Satori should return something like this:
 
 A new session doesn't renew a budget. A passing test on another revision doesn't establish success. Accepting the explanation doesn't authorize a release.
 
+**Open the owner workspace:** [use the interactive terminal menu](docs/worker-dispatch.md#use-the-terminal-workspace) with `./satori workspace STORE`. Browse manual reviews, inspect complete changes and record a response without copying tokens.
+
+**Browse owner situations:** [register collected manual orders and inspect what needs attention](docs/worker-dispatch.md#browse-owner-situations). Reading a situation never collects or executes a return.
+
+**Respond to a situation:** [preview and record a local intervention](docs/worker-dispatch.md#record-an-owner-intervention). Keep a draft, request changes, add context, defer or resume without launching anything.
+
+**Plan a follow-up:** [check the decision prerequisite](docs/worker-dispatch.md#plan-a-scope-check) on a fresh manual review. Confirmation and reopening [show the current follow-up](docs/worker-dispatch.md#automatic-reevaluation) automatically. Only a separate, prior [one-use permission](docs/worker-dispatch.md#authorize-one-comparison) lets **Keep draft** trigger a frozen-file comparison. No proposed code runs. Open **E** to [inspect the evidence](docs/worker-dispatch.md#inspect-comparison-evidence) after reopening.
+
+**Add owner resources:** [pin a local reference and set the workspace opening view](docs/worker-dispatch.md#reference-files-and-opening-view). Files stay local; these actions grant no worker access.
+
+**Check coding admission:** [review a one-turn plan and inspect holds](docs/worker-dispatch.md#review-coding-consent-and-admission). Local consent never enables live inference in this build.
+
+**Preview the Codex adapter:** [inspect the local payload and run an offline protocol test](docs/worker-dispatch.md#preview-the-coding-adapter). Live coding dispatch is blocked.
+
+**Try native dispatch:** [launch a fixed local fixture](docs/worker-dispatch.md#dispatch-the-local-fixture) and collect its proposal. This tests supervision, not an AI provider.
+
+**Prepare and collect a manual job:** [package a source snapshot and inspect one returned proposal](docs/worker-dispatch.md#prepare-and-collect-a-manual-job) without launching a worker.
+
+**Delegate the candidate-digest task:** [exchange an assignment and proposal](docs/work.md#exchange-a-worker-proposal) without applying or executing the returned code.
+
+**Verify a reviewed proposal:** [authorize the exact return](docs/work.md#authorize-a-reviewed-proposal), then use `work verify` to check a private candidate without applying it to the checkout. Only run trusted code.
+
+**Review the result:** [read the owner handoff](docs/work.md#read-the-owner-handoff) with `work handoff INBOX` to distinguish worker claims from checked results and see what needs your decision.
+
+**Try it on Satori itself:** [verify a real revision](docs/work.md). Build and check a private copy with `satori work start BRIEF RUN`, then recover the evidence in another session with `satori work status RUN`. One local attempt, no model required.
+
+**Check both revisions unattended:** [run an approved comparison](docs/work.md#run-both-revisions-unattended) with `satori work run BRIEF RUN`. Repeat with the same brief and directory to recover without repeating a spent attempt.
+
+**Continue in another session:** [start a before/fix comparison](docs/work.md#resume-a-beforefix-comparison), then run `satori work resume RUN` and `satori work handoff RUN`. A fresh process can check the second revision without repeating the first.
+
+**Next contributor task:** [advance the approved pair in one bounded invocation](docs/roadmap.md#implementation-order).
+
 ## Try the read-only handoff
 
 Build with Blood 0.0.25 (tested on Linux). No Python runtime is needed.
@@ -49,7 +81,7 @@ header check can use the final attempt, but a late fixture cannot grant a third.
 
 ## Inspect the inference boundary
 
-[Preview a bounded brief and verify a proposed explanation](docs/inference.md).
+[Preview a bounded brief and verify a proposed column movement](docs/inference.md).
 The offline checks do not start inference. A separate [supervised Codex pilot](docs/supervisor.md)
 can consume subscription usage and requires explicit operator checks.
 
@@ -78,6 +110,9 @@ The first checks 1,024 combinations of decision inputs and 12 examples. The seco
 
 - [Charter](docs/charter.md) — what Satori is for, and what it should leave to people.
 - [Objective lifecycle](docs/lifecycle.md) — why an objective, an authorization and an attempt have different lifetimes.
+- [Decision register](docs/decisions.md) — current choices, proposed defaults and open questions.
+- [Research programme](docs/research.md) — first exercise, comparisons and reasons to stop.
+- [Domain casebook](docs/casebook.md) — paired examples for science, engineering and creative work.
 - [Pilot roadmap](docs/roadmap.md) — what to build and what would count as progress.
 
 [MIT licensed](LICENSE).

@@ -1,0 +1,335 @@
+namespace satori
+
+// This layer never owns a lock while waiting for input. A numbered option
+// refers to the snapshot that was actually shown, not a later enumeration.
+struct MenuSnapshot {
+    rows: Vec<Situation>,
+    selected: Option<WorkspaceItem>,
+    entry: Option<Registration>,
+    preferences: OwnerState,
+}
+
+fn menu_snapshot(store: str, id: str) -> Option<MenuSnapshot>
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if !owner_dir(store)? { return .None }
+    let fd = std.sys.Fs.open(store, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd, .Shared)?
+    let .Ok(entries) = workspace_registry(store)? else { return .None }
+    let .Some(prefs) = replay_owner(store, preference_target(store))? else { return .None }
+    let page = MenuSnapshot { rows: [], selected: .None, entry: .None, preferences: prefs.clone() }
+    for entry in entries {
+        if !id.is_empty() && id != entry.id { continue }
+        // Manual orders bound both files to 128 KiB. Keep CLI excerpts
+        // unchanged and fetch the entire changed span only for detail.
+        let limit: u64 = if id.is_empty() { 4096 } else { 131072 }
+        let .Some(item) = workspace_item(store, entry, limit)? else { return .None }
+        if !id.is_empty() {
+            page.selected = .Some(item.clone())
+            page.entry = .Some(entry.clone())
+            break
+        }
+        page.rows.push(item.row.clone())
+    }
+    .Some(move page)
+}
+
+// EOF, partial lines and malformed input never imply confirmation. Stop on
+// overflow rather than interpreting the rest of a pasted line as commands.
+fn menu_input(prompt: str) -> Option<str> needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$prompt > ")?
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() < 4098 {
+        if std.sys.Stdio.read_in_max(mut bytes, 1)? == 0 { return .None }
+        if bytes.byte(bytes.len() - 1) == 10 {
+            let decoded = try bytes.to_str()
+            let .Ok(line) = decoded else { return .None }
+            return .Some(line.trim().clone())
+        }
+    }
+    send("Input too long. Closing the workspace.")?
+    .None
+}
+
+fn menu_index(choice: str, count: u64) -> Option<u64> {
+    for i in 0..count {
+        if choice == "${i + 1}" { return .Some(i) }
+    }
+    .None
+}
+
+fn menu_label(kind: str) -> str { action_spec(kind).label.clone() }
+
+fn menu_matches(row: Situation, filter: str) -> bool {
+    if filter == "Blocked" { return row.health != "current" }
+    if filter == "Needs review" { return row.attention == "needs_review" }
+    if filter == "Deferred" { return row.attention == "deferred" }
+    if filter == "Answered" { return row.attention == "answered" }
+    true
+}
+
+fn menu_list(rows: Vec<Situation>, filter: str) -> Vec<Situation>
+    needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let shown: Vec<Situation> = []
+    send("\nSATORI  /  Owner workspace  /  $filter")?
+    for row in rows {
+        if !menu_matches(row, filter) { continue }
+        shown.push(row.clone())
+        send("[${shown.len()}] ${row.id}  |  ${row.health}  |  ${row.attention}\n    ${review_quote(row.objective)}${followup_line(row.followup)}")?
+    }
+    if rows.is_empty() { send("No situations yet. Register a collected manual job with +.")? }
+    else if shown.is_empty() { send("No matches. Choose A for all situations.")? }
+    send("[N] Needs review  [B] Blocked  [D] Deferred  [A] All  [S] Answered\n[+] Register job  [P] Preferences  [R] Refresh  [Q] Quit")?
+    shown
+}
+
+fn menu_register(store: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(id) = menu_input("Short name (blank cancels)")? else { return false }
+    if id.is_empty() { return true }
+    let .Some(job) = menu_input("Absolute path to collected job (blank cancels)")? else { return false }
+    if job.is_empty() { return true }
+    send("Register ${review_quote(id)} for ${review_quote(job)} in this workspace only. No collection or launch.")?
+    let .Some(answer) = menu_input("Type yes to register, otherwise cancel")? else { return false }
+    if answer == "yes" {
+        let args: Vec<str> = ["workspace", "register", store.clone(), id.clone(), job.clone()]
+        let result = workspace(args, args.len(), false)?
+        if result != 0 { send("Registration was not confirmed.")? }
+    } else { send("Cancelled.")? }
+    true
+}
+
+// A line can itself be 128 KiB. Split it only at UTF-8 boundaries, and
+// keep signs, line numbers and continuation markers outside quoted data.
+fn menu_change(change: ReviewSpan) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if change.truncated {
+        send("Incomplete change. Refresh before reviewing.")?
+        return true
+    }
+    send("Complete changed span | - frozen  + proposed | matching outer lines omitted")?
+    let count: u64 = 0
+    for side in ["-", "+"] {
+        let value = if side == "-" { change.before.clone() } else { change.after.clone() }
+        let line = change.line
+        let start: u64 = 0
+        while start < value.len() {
+            if count == 16 {
+                let .Some(more) = menu_input("Enter for more, B back, Q quit")? else { return false }
+                if more == "q" || more == "Q" { return false }
+                if !more.is_empty() { return true }
+                count = 0
+            }
+            let end = start
+            while end < value.len() && value.byte(end) != 10 && end - start < 256 { end += 1 }
+            let marker = ""
+            if end == value.len() { marker = " [no final newline]" }
+            else if value.byte(end) != 10 {
+                end = start + std.bytes.utf8_safe_prefix_len(std.bytes.of_str(value[start..value.len()]), 256)
+                marker = " [continues]"
+            }
+            send("$side $line ${review_quote(value[start..end])}$marker")?
+            count += 1
+            start = end
+            if start < value.len() && value.byte(start) == 10 {
+                line += 1
+                start += 1
+            }
+        }
+    }
+    send("End of change.")?
+    true
+}
+
+fn menu_history(state: OwnerState) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if state.records.is_empty() { send("No interventions recorded.")? }
+    for i in 0..state.records.len() {
+        if i > 0 && i % 6 == 0 {
+            let .Some(more) = menu_input("Enter for older records, B back, Q quit")? else { return false }
+            if more == "q" || more == "Q" { return false }
+            if !more.is_empty() { return true }
+        }
+        let a = state.records[state.records.len() - i - 1].action
+        send("#${a.sequence} | ${menu_label(a.kind)} | ${a.health} | ${review_quote(a.text)}\n${a.effect}")?
+    }
+    true
+}
+
+fn menu_act(store: str, entry: Registration, item: WorkspaceItem, kind: str) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let text = ""
+    let label = action_spec(kind).input.clone()
+    if !label.is_empty() {
+        let .Some(input) = menu_input("$label (blank cancels)")? else { return false }
+        if input.is_empty() {
+            send("Cancelled.")?
+            return true
+        }
+        text = input.clone()
+    }
+    if kind == "plan_scope_check" {
+        let .Some(info) = item.inspected else { return true }
+        if !(scope_fits(entry.job, info.view.review.file, text) ?? false) {
+            send("Enter an inclusive range in the original file, for example 3:5.")?
+            return true
+        }
+    }
+    if kind == "allow_scope_check" {
+        let minutes = scope_expiry(text)
+        if minutes < 1 || minutes > 60 {
+            send("Choose a duration from 1 to 60 minutes.")?
+            return true
+        }
+        let deadline = now_s() + minutes * 60
+        text = "$deadline"
+        send("Permission duration: $minutes minute(s).")?
+    }
+    let payload = action_input(kind, text)
+    let .Some(receipt) = plan_owner(review_target(entry), item.row.health, item.state, kind, payload) else {
+        if kind == "supply_reference" { send("Choose a regular local file up to 8 MiB, with no links.")? }
+        else { send("Cannot preview. Use one line of at most 1536 bytes without control characters.")? }
+        return true
+    }
+    let a = receipt.action
+    if kind == "supply_reference" {
+        let .Some(pin) = decode_pin(a.text) else { return true }
+        send("Pinned SHA-256: ${pin.sha256}")?
+    }
+    send("\nPreview: ${menu_label(kind)} | ${entry.id} | this review only\nInput: ${review_quote(text)}\n${a.effect}\nAttention: ${item.row.attention} -> ${a.attention}\nNo execution of proposed code, spending or assignment changes.")?
+    let .Some(answer) = menu_confirm()? else { return false }
+    if !answer {
+        send("Cancelled.")?
+        return true
+    }
+    let args: Vec<str> = ["workspace", "intervene", store.clone(), entry.id.clone(), kind.clone(), text.clone(), receipt.token.clone()]
+    let result = workspace(args, args.len(), false)?
+    if result != 0 { send("Not confirmed. Inspect history before trying again.")? }
+    true
+}
+
+fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let row = item.row
+    send("\nSATORI  /  ${row.id}  |  ${row.health}  |  ${row.attention}")?
+    let .Some(info) = item.inspected else {
+        send(row.next)?
+        return "back"
+    }
+    let view = info.view
+    let next = if row.attention == "needs_review" {
+        "Use V to inspect the change. Keep this draft or request changes?"
+    } else { row.next.clone() }
+    if row.attention == "needs_review" {
+        if row.followup is .Some(report) {
+            next = "Use V to inspect the change. ${report.next}"
+        }
+    }
+    send("Objective: ${review_quote(row.objective)}\nNext: $next\nFile: ${view.review.file}\nAcceptance: ${review_quote(view.acceptance)}\nConstraints: ${review_quote(view.constraints)}")?
+    send("Worker claim (unverified): ${review_quote(view.unverified_evidence)}\nPacket and proposal integrity checked. No code execution or merge authorized.")?
+    if row.followup is .Some(_) { send(followup_line(row.followup))? }
+    if row.eligible.is_empty() { send("No actions available for this review.")? }
+    for i in 0..row.eligible.len() { send("[${i + 1}] ${menu_label(row.eligible[i])}")? }
+    send("[V] Full change  [E] Evidence  [F] References  [H] History  [R] Refresh  [B] Back  [Q] Quit")?
+    let .Some(choice) = menu_input("Choose action")? else { return "quit" }
+    if choice == "q" || choice == "Q" { return "quit" }
+    if choice == "b" || choice == "B" { return "back" }
+    if choice == "h" || choice == "H" {
+        if !menu_history(item.state)? { return "quit" }
+    } else if choice == "f" || choice == "F" {
+        let result = show_references(item.state, false)?
+        if result != 0 { return "back" }
+    } else if choice == "v" || choice == "V" {
+        if !menu_change(view.change)? { return "quit" }
+    } else if choice == "e" || choice == "E" {
+        let r = view.review
+        if row.followup is .Some(report) { send(scope_evidence_text(report))? }
+        send("Declared by ${r.author} (${r.origin}). Launch unobserved; usage unknown.\nBase: ${r.base}\nCandidate: ${r.candidate}\nProposal: ${r.proposal}\nReview: ${entry.revision}")?
+    } else if choice != "r" && choice != "R" {
+        let .Some(index) = menu_index(choice, row.eligible.len()) else {
+            send("Choose a listed action.")?
+            return "refresh"
+        }
+        if !menu_act(store, entry, item, row.eligible[index])? { return "quit" }
+    }
+    "refresh"
+}
+
+fn terminal_workspace(store: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let filter = ""
+    let id = ""
+    let revision = ""
+    loop {
+        let .Some(page) = menu_snapshot(store, id)? else {
+            return invalid("expected a private workspace with valid registry and history", false)?
+        }
+        if !id.is_empty() {
+            let .Some(item) = page.selected else {
+                send("Situation no longer registered.")?
+                id = ""
+                continue
+            }
+            let .Some(entry) = page.entry else { return 2 }
+            if entry.revision != revision {
+                send("Review changed. Select it again.")?
+                id = ""
+                continue
+            }
+            let action = menu_detail(store, item, entry)?
+            if action == "quit" { break }
+            if action == "back" { id = "" }
+            continue
+        }
+        if filter.is_empty() { filter = opening_filter(page.preferences) }
+        let rows = menu_list(page.rows, filter)?
+        let .Some(choice) = menu_input("Select number or key")? else { break }
+        if choice == "q" || choice == "Q" { break }
+        if choice == "a" || choice == "A" { filter = "All" }
+        else if choice == "n" || choice == "N" { filter = "Needs review" }
+        else if choice == "d" || choice == "D" { filter = "Deferred" }
+        else if choice == "b" || choice == "B" { filter = "Blocked" }
+        else if choice == "s" || choice == "S" { filter = "Answered" }
+        else if choice == "p" || choice == "P" {
+            if !menu_preferences(store, page.preferences)? { break }
+        }
+        else if choice == "+" {
+            if !menu_register(store)? { break }
+            filter = "All"
+        } else if choice != "r" && choice != "R" {
+            let .Some(index) = menu_index(choice, rows.len()) else {
+                send("Choose a listed situation or key.")?
+                continue
+            }
+            id = rows[index].id.clone()
+            revision = rows[index].revision.clone()
+        }
+    }
+    0
+}
+
+fn menu_confirm() -> Option<bool> needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(answer) = menu_input("Type yes to record, otherwise cancel")? else { return .None }
+    .Some(answer == "yes")
+}
+
+fn menu_preferences(store: str, state: OwnerState) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let values = filter_values()
+    send("Workspace preferences | Opening view: ${opening_filter(state)}")?
+    for i in 0..values.len() { send("[${i + 1}] ${values[i]}")? }
+    let .Some(choice) = menu_input("Opening view (blank cancels)")? else { return false }
+    let .Some(index) = menu_index(choice, values.len()) else { return true }
+    let value = values[index]
+    let .Some(receipt) = plan_owner(preference_target(store), "local", state, "opening_filter", value) else {
+        send("Preference history full or reserved for reset.")?
+        return true
+    }
+    let display = if value == "Reset" { "All (default)" } else { value.clone() }
+    send("Preview: next opening view | ${opening_filter(state)} -> $display\n${receipt.action.effect}")?
+    let .Some(confirm) = menu_confirm()? else { return false }
+    if !confirm {
+        send("Cancelled.")?
+        return true
+    }
+    let args: Vec<str> = ["workspace", "preference", store.clone(), value.clone(), receipt.token.clone()]
+    let result = workspace(args, args.len(), false)?
+    if result != 0 { send("Not confirmed. Check preferences again.")? }
+    true
+}

@@ -32,7 +32,7 @@ fn handoff(dir: str, plan: Plan, h: History) -> u8 needs { std.sys.Fs, std.sys.S
 
     let fixture = "missing"
     let assessment: Option<Report> = .None
-    let next_step = "Await the pinned fixture. No current assessment."
+    let next_step = ""
     let needs_comparison = false
     if std.sys.Fs.exists(m.fixture)? {
         let actual = fingerprint(m.fixture) ?? ""
@@ -59,6 +59,22 @@ fn handoff(dir: str, plan: Plan, h: History) -> u8 needs { std.sys.Fs, std.sys.S
 
     if p.pending {
         next_step = "Reconcile the pending effect before considering another attempt."
+    } else if fixture == "missing" {
+        if allowance == "exhausted" {
+            next_step = "The pinned fixture is missing. No attempts remain."
+        } else if allowance == "expired" {
+            next_step = "The pinned fixture is missing. The delegation has expired."
+        } else if allowance == "paused" {
+            next_step = "The pinned fixture is missing. Work is paused. Wait for the operator."
+        } else if allowance == "stopped" {
+            next_step = "The pinned fixture is missing. Work stopped after the recorded finding. Review it before drawing conclusions."
+        } else if h.results.is_empty() {
+            next_step = "Full comparison needs the pinned fixture. The first step can cost one comparison attempt even while the fixture is missing."
+        } else if !plan.allow_header_check {
+            next_step = "Full comparison needs the pinned fixture. This delegation does not permit a header check. Recheck eligibility after restoration."
+        } else {
+            next_step = "Full comparison needs the pinned fixture. If it stays missing, this plan permits a header check on an eligible step. It can cost the last attempt even if the first lines are unusable. If the pinned fixture returns before the step, full comparison takes priority. Request a step only if either use is acceptable."
+        }
     } else if needs_comparison {
         if allowance == "exhausted" || allowance == "expired" {
             next_step = "Cause unknown. Ask ${p.agreement.owner} whether to authorize a new comparison on the verified inputs."

@@ -59,6 +59,8 @@ class Assess(unittest.TestCase):
         for role, path in self.p["manifest"].items():
             expected = sha256((self.root / path).read_bytes()).hexdigest()
             self.assertEqual(result["snapshot"]["files"][role], expected)
+            if role == "candidate":
+                self.assertIn(f"Candidate: {expected}", text.splitlines())
 
     def test_owner(self):
         key = self.ready()

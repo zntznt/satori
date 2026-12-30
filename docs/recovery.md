@@ -42,8 +42,8 @@ sed "s/\"expires_unix\": 0/\"expires_unix\": $(($(date +%s) + 600))/" \
 
 If the pinned fixture arrives before the second step, comparison takes
 priority. Set `allow_header_check` false **before the first step** for a strict
-run: the missing fixture then leaves the second attempt unspent. To reproduce
-the complete test matrix, run `python3 tests/recovery.py -v` after the build.
+run: the missing fixture then leaves the second attempt unspent. To run
+the recovery suite, use `python3 tests/recovery.py -v` after the build.
 
 ## Read the handoff after a restart
 
@@ -57,12 +57,27 @@ attempt or write an owner decision. In the walkthrough above the JSON says:
 - Both attempts were consumed. Ask the owner whether to authorize a new
   comparison on the verified inputs.
 
-An unresolved reservation returns reconcile before assessing files. Input
-drift returns hold with history, not a verdict based on stale evidence.
-When the fixture is missing, assessment is null. Unspent capacity is not
-permission to launch: dispatch still checks eligibility. This handoff does
-not read the private owner store; use the separate owner review command for
-that. Worker observations never become passing evidence automatically.
+The top-level `next_step` is advice for an authorized human, not a command
+for automation. An unresolved reservation returns `reconcile` before file
+assessment. Input drift returns `hold` with history. Otherwise, reconcile
+any pending effect first. The handoff reports the first applicable allowance:
+`exhausted`, `expired`, `paused`, `stopped`, or `unspent`.
+
+With a missing fixture, `assessment` is null. Even with `unspent` capacity,
+`step` rechecks eligibility and chooses the probe; you cannot select it.
+
+- The worker tries a full comparison first. It can charge an attempt just
+  to record that the fixture is missing.
+- After that result, if the fixture stays absent, `allow_header_check` must
+  be true for a first-line check. Otherwise wait for the pinned fixture.
+  The check can spend the last attempt even if the headers are unusable.
+- If the pinned fixture returns before dispatch, full comparison takes
+  priority. When both uses are possible, request a step only if either is
+  acceptable. Neither waiting nor reading the handoff reserves an attempt.
+
+The handoff does not read the private owner store; use the separate owner
+review command for that. Worker observations never become passing evidence
+automatically.
 
 ## What the probes establish
 
@@ -81,6 +96,31 @@ checks eligibility against those *expected* inputs, not a claim that a missing
 file was verified. Only an incomplete packet missing the csv-diff comparison
 qualifies. Pending effects, conflicting evidence and embedded votes cannot
 authorize dispatch. A decision store is never an input to this worker.
+
+## When a missing fixture returns
+
+After a recorded missing fixture, an otherwise eligible step checks the
+fixture again **before reserving**. No preceding handoff is required.
+
+| Current fixture | What the step does |
+| --- | --- |
+| Still absent | Use the existing header permission rule. |
+| Matches the pin | Reserve for full comparison. |
+| Present but different | Return `hold` (exit 0); do not spend or fall back. |
+| Lookup failed, unsafe entry or unreadable file | Return an I/O error (exit 2); do not spend or fall back. |
+
+This check can read up to 8 MiB under the run lock on every request. It
+precedes reading export files, so a mismatch can hide a separate export
+error. A hold does not mean the exports are valid. Rejection before a
+claim leaves no request record. Repeating that ID checks conditions anew:
+if the fixture disappears again, an authorized header check may spend the
+slot instead. Check current status before retrying an uncertain request.
+
+The initial probe still costs an attempt even if the fixture is missing
+or changed. After reservation the probe reads its inputs afresh. A late
+mismatch or failure does not refund the attempt or switch probes. The run
+lock serializes callers, not external file changes; keep inputs stable
+during each step.
 
 ## Recovery contract
 

@@ -1,0 +1,200 @@
+namespace satori
+
+// Fixed, trusted local fixture. The packet cannot choose a program or arguments.
+fn fixture_known(adapter: str) -> bool {
+    adapter == "fixture-v1" || adapter == "fixture-empty" || adapter == "fixture-fail" ||
+        adapter == "fixture-slow" || adapter == "fixture-timeout"
+}
+
+// Internal child entry: no process capability, no writes except stdout.
+// The only control input outside the packet is the cooperative stop flag.
+fn fixture_child(adapter: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    if !fixture_known(adapter) || adapter == "fixture-fail" { return 7 }
+    if adapter == "fixture-empty" { return 0 }
+    if adapter == "fixture-slow" || adapter == "fixture-timeout" {
+        for i in 0..60 {
+            if std.sys.Fs.exists("../cancelled.json")? { return 8 }
+            std.sys.Clock.sleep(std.time.millis(25))
+        }
+    }
+    let .Some(a) = read_assignment("assignment.json")? else { return 9 }
+    if manual_order(a) || work_revision("source", "")? != a.base { return 9 }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("source/src/satori.blood", 131072)?
+    let text = raw.to_str() ?? ""
+    let at = text.find("    out.push(\"Next: ") ?? return 10
+    if (text.find("out.push(\"Candidate:") ?? text.len()) < text.len() { return 10 }
+    let replacement = text[0..at].clone()
+    replacement.push("    out.push(\"Candidate: ")
+    replacement.push("$")
+    replacement.push("{r.snapshot.files.candidate}\\n\")\n")
+    replacement.push(text[at..text.len()])
+    if replacement.len() > 131072 { return 10 }
+    let .Some(p) = worker_return(a, replacement, "Deterministic formatter edit only. No model, build or tests.",
+        "fixture-worker", adapter) else { return 10 }
+    send(std.json.encode(p))?
+    0
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct LaunchClaim {
+    packet: str,
+    adapter: str,
+    binary: str,
+    started: i64,
+    deadline: i64,
+    timeout_ns: u64,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct LaunchEnd {
+    claim: str,
+    state: str,
+    finished: i64,
+    elapsed_ms: u64,
+    output: str,
+    detail: str,
+}
+
+fn fixture_budget(adapter: str) -> u64 {
+    if adapter == "fixture-timeout" { 200000000 } else { 5000000000 }
+}
+
+fn launch_hold(d: Delivery, state: str, next: str, json: bool) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if json {
+        send("{\"id\":\"${d.assignment.id}\",\"mode\":\"native\",\"launch\":\"reserved\",\"remaining\":0,\"status\":${std.json.encode(state)},\"next\":${std.json.encode(next)}}")?
+    } else { send("${d.assignment.id} | $state | launch spent\nNext: $next")? }
+    3
+}
+
+fn run_fixture(d: Delivery, c: LaunchClaim, lock: std.os.Fd)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let dir = d.job
+    let claim = std.json.encode(c)
+    save_event(dir, "launch", claim)?
+    let lease = std.sys.Fs.open("$dir/launch.json", .Read)?
+    defer std.sys.Fs.close_quiet(move lease)
+    std.sys.Fs.lock(lease, .Exclusive)?
+    let end = LaunchEnd { claim: hash(std.bytes.of_str(claim)), state: "expired", finished: now_s(),
+        elapsed_ms: 0, output: "", detail: "Deadline passed before launch." }
+    if now_s() < c.deadline {
+        let cmd = std.sys.Command {
+            program: "/proc/self/exe", args: ["work", "fixture-child", c.adapter.clone()],
+            cwd: "$dir/delivery", env: .Some([]), stdout: .Capture, stderr: .Null, timeout_ns: c.timeout_ns,
+        }
+        std.sys.Fs.lock(lock, .Unlock)?
+        let began = std.sys.Clock.now()
+        let result = try std.sys.Process.run_status(cmd)
+        std.sys.Fs.lock(lock, .Exclusive)?
+        // Blood can surface a timeout as an I/O failure rather than an Output.
+        if result is .Err(e) {
+            end.finished = now_s()
+            end.elapsed_ms = (std.sys.Clock.now() - began) / 1000000
+            if e.kind is .TimedOut {
+                end.state = "timeout"
+                end.detail = "Fixture exceeded its time limit. Do not retry."
+            } else {
+                end.state = "reconcile"
+                end.detail = "Worker I/O failure. Inspect the spent launch; do not retry."
+            }
+            save_event(dir, "completion", std.json.encode(end))?
+            return
+        }
+        let .Ok(out) = result else { return }
+        end.finished = now_s()
+        end.elapsed_ms = out.elapsed_ms
+        if fingerprint("$dir/launch.json")? != end.claim || fingerprint("$dir/packet.json")? != c.packet ||
+            packet_inventory("$dir/delivery", d.assignment)? != d.manifest ||
+            !real_directory("$dir/drop")? || !std.sys.Fs.list("$dir/drop")?.is_empty() {
+            end.state = "conflict"
+            end.detail = "Packet, reservation or drop changed. Inspect the job."
+        } else if std.sys.Fs.exists("$dir/cancelled.json")? {
+            end.state = "cancelled"
+            end.detail = "Cancellation recorded. No proposal accepted."
+        } else if end.finished < c.started || end.finished >= c.deadline {
+            end.state = "expired"
+            end.detail = "Clock or deadline invalid at completion. No proposal accepted."
+        } else if out.timed_out {
+            end.state = "timeout"
+            end.detail = "Fixture exceeded its time limit. Do not retry."
+        } else if !work_ok(out) {
+            end.state = "failed"
+            end.detail = match out.status {
+                .Code { code } => "Worker exited with code $code. Inspect the packet.",
+                _ => "Worker terminated abnormally. Inspect the job.",
+            }
+        } else if out.stdout.is_empty() || out.stdout.len() > 1048576 {
+            end.state = "no_return"
+            end.detail = "Expected one bounded proposal. No retry."
+        } else {
+            save_event("$dir/drop", "return", out.stdout)?
+            end.state = "completed"
+            end.output = hash(std.bytes.of_str(out.stdout))
+            end.detail = "Fixture exited successfully."
+        }
+    }
+    save_event(dir, "completion", std.json.encode(end))?
+}
+
+// Caller owns the job lock. Only run_fixture releases it, after publishing
+// the sole launch claim. An absent completion never authorizes another spawn.
+fn native_dispatch(d: Delivery, packet: str, args: Vec<str>, lock: std.os.Fd, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let dir = d.job
+    let dispatch = args[1] == "dispatch"
+    let cancel = args[1] == "cancel"
+    if dispatch && !fixture_known(args[3]) { return invalid("expected a fixed fixture adapter", json)? }
+    let reserved = std.sys.Fs.exists("$dir/launch.json")?
+    let completed = std.sys.Fs.exists("$dir/completion.json")?
+    if !reserved && (completed || std.sys.Fs.exists("$dir/admitted.json")? || std.sys.Fs.exists("$dir/collected.json")? ||
+        !std.sys.Fs.list("$dir/drop")?.is_empty() || !std.sys.Fs.list("$dir/inbox")?.is_empty()) {
+        return dispatch_state(d, "blocked", "Evidence without a native launch. Do not collect.", json)?
+    }
+    if cancel && !completed && !std.sys.Fs.exists("$dir/cancelled.json")? {
+        save_event(dir, "cancelled", std.json.encode(packet))?
+    }
+    if !reserved {
+        if std.sys.Fs.exists("$dir/cancelled.json")? { return dispatch_state(d, "cancelled", "Launch cancelled.", json)? }
+        if now_s() >= d.deadline { return dispatch_state(d, "expired", "Deadline passed. No launch.", json)? }
+        if !dispatch { return dispatch_state(d, "prepared", "Use work dispatch JOB fixture-v1.", json)? }
+        if work_revision(d.root, "")? != d.assignment.base { return invalid("base changed before dispatch", json)? }
+        let c = LaunchClaim { packet: packet.clone(), adapter: args[3].clone(), binary: verifier_id()?,
+            started: now_s(), deadline: d.deadline, timeout_ns: fixture_budget(args[3]) }
+        if c.started >= d.deadline { return dispatch_state(d, "expired", "Deadline passed. No launch.", json)? }
+        run_fixture(d, c, lock)?
+    }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/launch.json", 4096)?
+    let parsed = try std.json.decode_bytes<LaunchClaim>(bytes.view_of())
+    let .Ok(c) = parsed else { return invalid("invalid launch reservation", json)? }
+    if c.packet != packet || !fixture_known(c.adapter) || !digest(c.binary) || c.started >= c.deadline ||
+        c.deadline != d.deadline || c.timeout_ns != fixture_budget(c.adapter) || (dispatch && c.adapter != args[3]) {
+        return invalid("launch reservation mismatch", json)?
+    }
+    if !std.sys.Fs.exists("$dir/completion.json")? {
+        let lease = std.sys.Fs.open("$dir/launch.json", .Read)?
+        defer std.sys.Fs.close_quiet(move lease)
+        let free = try std.sys.Fs.lock(lease, .ExclusiveNonBlocking)
+        if free is .Ok(_) {
+            return launch_hold(d, "reconcile", "Supervisor lost. Inspect the spent claim; never relaunch.", json)?
+        }
+        if std.sys.Fs.exists("$dir/cancelled.json")? {
+            return launch_hold(d, "cancelling", "Await supervisor completion.", json)?
+        }
+        return launch_hold(d, "running", "Launch reserved. Wait for completion.", json)?
+    }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/completion.json", 4096)?
+    let result = try std.json.decode_bytes<LaunchEnd>(raw.view_of())
+    let .Ok(end) = result else { return invalid("invalid worker completion", json)? }
+    if end.claim != hash(bytes.view_of()) { return invalid("unlinked completion", json)? }
+    if end.state != "completed" { return launch_hold(d, end.state, end.detail, json)? }
+    if end.finished < c.started || end.finished >= c.deadline || !digest(end.output) ||
+        std.sys.Fs.exists("$dir/cancelled.json")? || !real_directory("$dir/inbox")? {
+        return invalid("invalid or cancelled completion", json)?
+    }
+    if !std.sys.Fs.exists("$dir/admitted.json")? &&
+        (fingerprint("$dir/drop/return.json") ?? "") != end.output {
+        return launch_hold(d, "reconcile", "Worker return missing or changed. No retry.", json)?
+    }
+    collect_delivery(d, packet, dispatch || args[1] == "collect", end.output, json)?
+}

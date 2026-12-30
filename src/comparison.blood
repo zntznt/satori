@@ -1,0 +1,232 @@
+namespace satori
+
+// One approved ordered pair, not a mutable queue. The first reservation
+// freezes both targets. The second is linked through A's completed record.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct WorkTarget {
+    source: str,
+    revision: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct PairBrief {
+    check: str,
+    before: WorkTarget,
+    after: WorkTarget,
+    attempts: u64,
+    expires_unix: i64,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct PairStart {
+    plan: PairBrief,
+    compiler: str,
+    compiler_hash: str,
+    linker: str,
+    linker_hash: str,
+    verifier: str,
+    started: i64,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct PairNext {
+    previous: str,
+    started: i64,
+}
+
+@derive(std.Json)
+struct PairReport {
+    plan: PairBrief,
+    authorization: str,
+    status: str,
+    spent: u64,
+    remaining: u64,
+    results: Vec<WorkResult>,
+    next: str,
+}
+
+fn pair_valid(p: PairBrief) -> bool {
+    p.check == check_name() && (p.attempts == 1 || p.attempts == 2) &&
+        p.before.source.starts_with("/") && p.after.source.starts_with("/") &&
+        digest(p.before.revision) && digest(p.after.revision) && p.before.revision != p.after.revision
+}
+
+fn pair_draft(a: str, b: str, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if !a.starts_with("/") || !b.starts_with("/") { return invalid("absolute source paths required", json)? }
+    let plan = PairBrief {
+        check: check_name(), attempts: 2, expires_unix: 0,
+        before: WorkTarget { source: a.clone(), revision: work_revision(a, "")? },
+        after: WorkTarget { source: b.clone(), revision: work_revision(b, "")? },
+    }
+    if !pair_valid(plan) { return invalid("expected two distinct Satori revisions", json)? }
+    send(std.json.encode(plan))?
+    0
+}
+
+fn verifier_id() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    work_binary(std.sys.Fs.read_link("/proc/self/exe")?)?
+}
+
+fn target_current(t: WorkTarget) -> bool needs { std.sys.Fs } {
+    (work_revision(t.source, "") ?? "") == t.revision
+}
+
+fn pair_execute(dir: str, slot: str, c: PairStart, target: WorkTarget, started: i64, key: str)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
+    let claim = WorkClaim {
+        brief: WorkBrief {
+            check: c.plan.check.clone(), source: target.source.clone(), revision: target.revision.clone(),
+            attempts: 1, expires_unix: c.plan.expires_unix,
+        },
+        compiler: c.compiler_hash.clone(), linker: c.linker.clone(), started: started,
+    }
+    let dest = "$dir/$slot"
+    std.sys.Fs.create_dir_mode(dest, 448)?
+    let result = run_work(dest, dir, claim, c.compiler, key)?
+    save_event(dir, "result-$slot", std.json.encode(result))?
+}
+
+fn pair_result(dir: str, slot: str, key: str) -> Option<WorkResult> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/result-$slot.json", 8192)?
+    let parsed = try std.json.decode_bytes<WorkResult>(bytes.view_of())
+    let .Ok(r) = parsed else { return .None }
+    if r.claim != key || (r.outcome != "blocked" && r.outcome != "failed" && r.outcome != "passed") ||
+        (r.outcome != "blocked" && !digest(r.binary)) { return .None }
+    .Some(r.clone())
+}
+
+fn pair_current(dir: str, slot: str, target: WorkTarget, result: WorkResult) -> bool needs { std.sys.Fs } {
+    let root = "$dir/$slot/build"
+    target_current(target) && (result.binary.is_empty() ||
+        ((work_revision(root, "") ?? "") == target.revision && (work_binary("$root/satori") ?? "") == result.binary))
+}
+
+fn pair_emit(owner: str, mut report: PairReport, state: str, next: str, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    report.status = state.clone()
+    report.next = next.clone()
+    if !owner.is_empty() { return owner_report(owner, report, json)? }
+    if json {
+        send(std.json.encode(report))?
+    } else {
+        let text = "${report.plan.check} | $state\n"
+        if !report.authorization.is_empty() { text.push("Authorization: ${report.authorization}\n") }
+        for i in 0..2 {
+            let name = if i == 0 { "A" } else { "B" }
+            let id = if i == 0 { report.plan.before.revision.clone() } else { report.plan.after.revision.clone() }
+            text.push("$name $id: ")
+            if i < report.results.len() {
+                let r = report.results[i]
+                text.push("${r.outcome} — ${r.detail}\n")
+            } else if i < report.spent { text.push("reserved, completion unknown\n") }
+            else { text.push("not run\n") }
+        }
+        text.push("Attempts: ${report.spent}/${report.plan.attempts} spent; ${report.remaining} remaining\nNext: $next")
+        send(text)?
+    }
+    if state == "ready" || state == "passed" { 0 } else { 3 }
+}
+
+// Called only with the original run directory locked. Both readers and
+// resume derive eligibility from the same records, never from a cursor.
+fn pair_read(dir: str, advance: bool, expected: str, auth: str, owner: str, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let name = if auth.is_empty() { "work-a" } else { "verification-a" }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/$name.json", 32768)?
+    let parsed = try std.json.decode_bytes<PairStart>(raw.view_of())
+    let .Ok(c) = parsed else { return invalid("invalid comparison reservation", json)? }
+    let p = c.plan
+    if !auth.is_empty() && !approval_current(dir, auth, p) {
+        return invalid("authorization, proposal or plan changed", json)?
+    }
+    if !expected.is_empty() && std.json.encode(p) != expected {
+        return invalid("brief differs from the reserved comparison; inspect work handoff", json)?
+    }
+    if !pair_valid(p) || c.started >= p.expires_unix || !digest(c.compiler_hash) ||
+        !digest(c.linker_hash) || !digest(c.verifier) { return invalid("invalid comparison terms", json)? }
+    let h = PairReport { plan: p.clone(), authorization: auth.clone(), status: "", spent: 1, remaining: p.attempts - 1, results: [], next: "" }
+    let second = std.sys.Fs.exists("$dir/work-b.json")?
+    if !second && (std.sys.Fs.exists("$dir/b")? || std.sys.Fs.exists("$dir/result-b.json")?) {
+        return invalid("B evidence without reservation", json)?
+    }
+    if !std.sys.Fs.exists("$dir/result-a.json")? {
+        if second { return invalid("B reservation without A result", json)? }
+        return pair_emit(owner, mut h, "reconcile", "Inspect A. Its attempt is spent; do not retry or advance.", json)?
+    }
+    let .Some(a) = pair_result(dir, "a", claim_binding(auth, hash(raw.view_of())))? else { return invalid("invalid A evidence", json)? }
+    h.results.push(a.clone())
+    let current = pair_current(dir, "a", p.before, a)
+    let previous = fingerprint("$dir/result-a.json")?
+    if second {
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/work-b.json", 4096)?
+        let decoded = try std.json.decode_bytes<PairNext>(bytes.view_of())
+        let .Ok(b) = decoded else { return invalid("invalid B reservation", json)? }
+        if p.attempts != 2 || a.outcome == "blocked" || b.previous != previous ||
+            b.started < c.started || b.started >= p.expires_unix { return invalid("invalid comparison chain", json)? }
+        h.spent = 2
+        h.remaining = 0
+        if !std.sys.Fs.exists("$dir/result-b.json")? {
+            return pair_emit(owner, mut h, "reconcile", "Inspect B. Both attempts are spent. Do not retry.", json)?
+        }
+        let .Some(r) = pair_result(dir, "b", hash(bytes.view_of()))? else { return invalid("invalid B evidence", json)? }
+        h.results.push(r.clone())
+        if !current || !pair_current(dir, "b", p.after, r) {
+            return pair_emit(owner, mut h, "stale", "Source or build changed. Results are historical only.", json)?
+        }
+        if r.outcome == "blocked" { return pair_emit(owner, mut h, "blocked", "Resolve the B blocker before requesting new work.", json)? }
+        if r.outcome == "failed" { return pair_emit(owner, mut h, "failed", "B failed the check. Review the mismatch; no attempts remain.", json)? }
+        let next = if a.outcome == "passed" { "Both passed. No improvement demonstrated. Review only; no merge." }
+            else { "B passed where A failed. Review the change; other behavior unverified. No merge." }
+        return pair_emit(owner, mut h, "passed", next, json)?
+    }
+    if !current { return pair_emit(owner, mut h, "stale", "A changed or is unavailable. Restore the pinned inputs and build.", json)? }
+    if a.outcome == "blocked" { return pair_emit(owner, mut h, "blocked", "A did not complete the check. Review the blocker before new work.", json)? }
+    if h.remaining == 0 { return pair_emit(owner, mut h, "exhausted", "B needs a new authorization. A cannot stand in for B.", json)? }
+    if !target_current(p.after) { return pair_emit(owner, mut h, "stale", "Restore the approved B revision before resuming.", json)? }
+    if std.sys.Fs.exists("$dir/cancelled")? { return pair_emit(owner, mut h, "cancelled", "Stop. Review cancellation with the owner.", json)? }
+    if now_s() >= p.expires_unix { return pair_emit(owner, mut h, "expired", "Request a new deadline from the owner.", json)? }
+    if (verifier_id() ?? "") != c.verifier || !(work_tool(c.compiler) ?? false) || !(work_tool(c.linker) ?? false) ||
+        (work_binary(c.compiler) ?? "") != c.compiler_hash || (work_binary(c.linker) ?? "") != c.linker_hash {
+        return pair_emit(owner, mut h, "blocked", "Restore the original verifier and build tools.", json)?
+    }
+    if !advance {
+        let action = if auth.is_empty() { "Run work resume on this directory to verify B once." }
+            else { "Repeat work verify with the original authorization digest to check B." }
+        return pair_emit(owner, mut h, "ready", action, json)?
+    }
+    if !auth.is_empty() && !approval_current(dir, auth, p) { return invalid("authorization changed", json)? }
+    let started = now_s()
+    if started < c.started || started >= p.expires_unix || std.sys.Fs.exists("$dir/cancelled")? {
+        return pair_emit(owner, mut h, "hold", "Check the clock, deadline and cancellation before resuming.", json)?
+    }
+    let reservation = std.json.encode(PairNext { previous: move previous, started: started })
+    save_event(dir, "work-b", reservation)?
+    pair_execute(dir, "b", c, p.after, started, hash(std.bytes.of_str(reservation)))?
+    pair_read(dir, false, "", auth, "", json)?
+}
+
+fn pair_start(dir: str, plan: PairBrief, advance: bool, auth: str, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
+    if !pair_valid(plan) || now_s() >= plan.expires_unix || !target_current(plan.before) || !target_current(plan.after) {
+        return invalid("invalid, stale or expired comparison", json)?
+    }
+    let compiler = std.sys.Env.var("SATORI_BLOOD") ?? ""
+    let linker = std.sys.Env.var("BLOOD_CC") ?? "/usr/bin/clang"
+    if !(work_tool(compiler) ?? false) || !(work_tool(linker) ?? false) {
+        return invalid("set SATORI_BLOOD and BLOOD_CC to resolved executable paths", json)?
+    }
+    let c = PairStart {
+        plan: plan.clone(), compiler: compiler.clone(), compiler_hash: work_binary(compiler)?,
+        linker: linker.clone(), linker_hash: work_binary(linker)?, verifier: verifier_id()?, started: now_s(),
+    }
+    if c.started >= plan.expires_unix || std.sys.Fs.exists("$dir/cancelled")? { return invalid("expired or cancelled", json)? }
+    let reservation = std.json.encode(c)
+    if !auth.is_empty() && !approval_current(dir, auth, plan) { return invalid("authorization changed", json)? }
+    let name = if auth.is_empty() { "work-a" } else { "verification-a" }
+    save_event(dir, name, reservation)?
+    pair_execute(dir, "a", c, plan.before, c.started, claim_binding(auth, hash(std.bytes.of_str(reservation))))?
+    pair_read(dir, advance, std.json.encode(plan), auth, "", json)?
+}

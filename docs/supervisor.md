@@ -45,8 +45,21 @@ to reach the provider. The only user payload is the [preview](inference.md).
    about the route, available usage, additional billing or other sessions.
    The provider account must report an eligible personal ChatGPT plan,
    no available or unlimited credits, no spending restriction or additional
-   individual cap, and live Codex windows below 75% usage. The Fleet guard
-   is an additional check, not a guarantee against charges.
+   individual cap, and live Codex windows below 75% usage. Both `check-route`
+   and `supervise` require the top-level `ordinaryUsageAllowed` field in the
+   rate-limit result to be the boolean `true`. A denial, missing field (even
+   on older servers), null or wrong type stops the request before reservation.
+   The pilot requires both `rateLimits` and `rateLimitsByLimitId.codex` to
+   identify the same Codex plan and independently pass the safeguards.
+   Compare primary with primary and secondary with secondary **within the
+   same reply**: usage, duration and reset must match exactly, even below
+   75%. Both secondaries may be explicitly null. One-sided omissions of
+   individual caps, reached reasons or credit balances also block dispatch.
+   Balances are compared as optional text, not parsed as money. Matching
+   text does not prove credit availability or authorize usage. This check
+   compares the Codex pair only, not other entries in the quota map.
+   A successful route check does not authorize a later dispatch. Neither
+   this permission nor the Fleet guard guarantees that no charges will occur.
 3. **Independently verify that automatic credit purchases are off or
    unavailable.** This is an operator attestation, not a field verified by
    the rate-limit endpoint. Do not alter billing settings for the test.
@@ -92,11 +105,39 @@ After any interruption inspect status, never resubmit automatically.
   before sending. It binds the permit, brief, timestamp and thread. A
   disconnect can leave it uncertain whether a billable turn started.
 - A meter binds the dispatch to a completed turn and provider-reported
-  total tokens. A corroborated move is reported under supported; otherwise
-  it is null. Neither proves the underlying cause or authorizes acceptance.
+  cumulative tokens for the fresh, single-turn thread. Repeated reports
+  are not added. The total proves neither billing nor physical attempt count.
+  Only a locally corroborated move without an observed veto appears under
+  supported. This never authorizes acceptance.
   A missing meter is not zero spend. Raw provider messages are not archived.
 - **included / not-sent:** operator settlement, not an automatic refund.
   All post-reservation states have zero remaining turns.
+
+### When a result is withheld
+
+The supervisor binds notifications to the expected thread and acknowledged
+turn, including notifications received before acknowledgement. It retains
+at most 64 KiB of compact fact payloads while waiting (64 frames including
+the acknowledgement), then reads at most 512 further frames. The first
+matching completion freezes the answer and cumulative usage. If completion
+preceded acknowledgement, the supervisor checks the rest of the facts it
+already buffered before writing a meter. They can disqualify a result, not
+supply a missing answer or usage report. A conflicting answer withholds
+support; a changed cumulative count or contradictory completion also
+prevents metering. The supervisor does not wait for any more notifications
+after both completion and acknowledgement. This is not a provider flush.
+
+A matching model reroute, retry notice or other turn error permanently
+disqualifies the answer. If completion and positive cumulative usage are
+still reliable, the supervisor saves the meter with `supported: null`,
+writes a short reason to stderr and exits 3. An ordinary unsupported answer
+alone exits 0 with the same null field. After restart the ledger does not
+distinguish those reasons. Missing or contradictory usage, broken framing,
+failed completion or ambiguous binding leaves no meter and exits 3.
+Neither outcome permits redispatch. Silence does not rule out transport
+retries, and a retry notice does not establish an extra charge.
+
+### Settlement
 
 For settlement, independently reconcile the thread, time, turn and usage
 against provider records. If unresolved, leave the hold. Otherwise save a

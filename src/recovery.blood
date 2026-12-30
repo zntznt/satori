@@ -149,13 +149,26 @@ fn dispatch(dir: str, plan: Plan, key: str, request: str, mut h: History) -> u8 
     }
     let m = p.manifest
     let task = "compare"
-    if !h.results.is_empty() && !std.sys.Fs.exists(m.fixture)? {
-        if !plan.allow_header_check { return emit(h, "blocked", "Await the fixture. No fallback authorized.")? }
-        task = "headers"
+    // Only a prior missing finding gates admission. Observe again after reservation.
+    if !h.results.is_empty() {
+        let io_error = "run I/O error: inspect status before retry"
+        let info = try std.sys.Fs.lstat(m.fixture)
+        if info is .Err(e) {
+            if !(e.kind is .NotFound) { return invalid(io_error, true)? }
+            if !plan.allow_header_check { return emit(h, "blocked", "Await the fixture. No fallback authorized.")? }
+            task = "headers"
+        } else {
+            let .Ok(meta) = info else { return invalid(io_error, true)? }
+            if !(meta.kind is .File) { return invalid(io_error, true)? }
+            if fingerprint(m.fixture)? != plan.inputs.fixture {
+                return emit(h, "hold", "Restored fixture does not match the pinned fixture. Restore the original before retrying.")?
+            }
+        }
     }
     let i = h.claims.len() + 1
     let c = Reservation { plan: key.clone(), slot: i, request: request.clone(), task: task.clone() }
     if expired(plan) { return emit(h, "expired", "Request new authority.")? }
+    if std.sys.Fs.exists("$dir/paused")? { return emit(h, "paused", "Wait for the operator.")? }
     save_event(dir, "claim-$i", std.json.encode(c))?
     h.claims.push(move c)
     h.remaining -= 1

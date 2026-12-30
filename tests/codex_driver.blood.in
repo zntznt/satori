@@ -1,0 +1,34 @@
+namespace satori
+
+// Linux PR_SET_PDEATHSIG + parent recheck close the fork-to-guard race.
+extern service ParentGuard {
+    fn set(option: i32, signal: u64, x: u64, y: u64, z: u64) -> i32 = "prctl"
+    fn parent() -> i32 = "getppid"
+}
+
+fn parent_alive(expected: str) -> bool needs { ParentGuard } {
+    if ParentGuard.set(1, 9, 0, 0, 0) != 0 { return false }
+    let pid = ParentGuard.parent()
+    "$pid" == expected && pid > 1
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, ParentGuard } {
+        let args = std.os.args()
+        if args.len() >= 2 && args[0] == "work" && (args[1] == "coding-plan" || args[1] == "approve-coding") {
+            return work(args, true)?
+        }
+        if args.len() == 4 && args[0] == "offline-child" {
+            if !parent_alive(args[3]) { return 3 }
+            return coding_child(args[1], args[2], args[3]) ?? 3
+        }
+        if args.len() == 3 && args[0] == "simulate-settlement" && !args[2].is_empty() {
+            return replay_reconcile(args[1], args[2]) ?? 3
+        }
+        if args.len() == 2 && args[0] == "simulate-collect" {
+            return replay_reconcile(args[1], "") ?? 3
+        }
+        if args.len() != 3 { return 2 }
+        provide { std.sys.ProcSys } { offline_coding(args[0], args[1], args[2]) ?? 3 }
+    }
+}

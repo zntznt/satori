@@ -1,0 +1,13 @@
+#!/bin/sh
+# Build only in a separate private test directory, never in the production package.
+set -eu
+umask 077
+test "$#" = 1
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+mkdir "$1"
+cd "$1"
+cp -R "$root/src" .
+sed -i '/^pub fn main()/,$d' src/satori.blood
+cp "$root/tests/codex_driver.blood.in" src/codex_driver.blood
+printf '%s\n' 'Package { name: "satori", entry: "satori.main", ffi: Ffi { symbols: ["prctl", "getppid"] } }' > package.blood
+blood build --release -o driver

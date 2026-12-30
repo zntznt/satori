@@ -263,6 +263,7 @@ fn explain(r: Report) -> str {
     }
     for note in r.excluded { out.push("Excluded: $note\n") }
     if r.receipt is .Some(d) { out.push("Decision: ${d.actor} ${d.choice} — ${std.json.encode(d.reason)}\n") }
+    out.push("Candidate: ${r.snapshot.files.candidate}\n")
     out.push("Next: ${r.next_step}\nPacket: ${r.packet}")
     out
 }
@@ -380,6 +381,13 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let args = std.os.args()
         let n = args.len()
         let json = n > 0 && args[n - 1] == "--json"
+        if n > 0 && args[0] == "workspace" {
+            if n != 2 || json { return invalid("usage: satori workspace STORE", json)? }
+            return terminal_workspace(args[1]) ?? invalid("workspace I/O failed; inspect history before retrying", false)?
+        }
+        if n > 0 && args[0] == "work" {
+            return work(args, json) ?? invalid("work I/O failed; inspect the run before retrying", json)?
+        }
         if n > 0 && args[0] == "investigate" && (n == 1 || n == 2 && args[1] == "--observe") {
             return run(args, "", true)?
         }

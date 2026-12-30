@@ -1,0 +1,319 @@
+namespace satori
+
+// One trusted local Satori checkout, one check. The brief selects no executable.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct WorkBrief {
+    check: str,
+    source: str,
+    revision: str,
+    attempts: u64,
+    expires_unix: i64,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct WorkClaim {
+    brief: WorkBrief,
+    compiler: str,
+    linker: str,
+    started: i64,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct WorkResult {
+    claim: str,
+    binary: str,
+    outcome: str,
+    detail: str,
+    diagnostic: str,
+    build_ms: u64,
+}
+
+fn check_name() -> str { "satori-assess-candidate-v1" }
+
+fn work_write(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .CreateNew)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, bytes)?
+}
+
+// Hash the same bounded bytes we copy, not a Git label. The staged tree
+// contains only the reviewed package, flat Blood sources and four inputs.
+fn work_revision(root: str, dest: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    work_manifest(root, dest, "", "")?
+}
+
+// Substitute one proposed file digest for review without creating a build.
+fn work_manifest(root: str, dest: str, base: str, replacement: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    target_manifest(root, dest, base, replacement, "src/satori.blood")?
+}
+
+fn target_manifest(root: str, dest: str, base: str, replacement: str, target: str) -> str
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = ["package.blood", "examples/export/packet.json",
+        "examples/export/candidate.csv", "examples/export/baseline.csv", "examples/export/fixture.json"]
+    for e in std.sys.Fs.list("$root/src")? {
+        if !(e.kind is .File) || !identifier(e.name) || !e.name.ends_with(".blood") || names.len() >= 69 { return "" }
+        names.push("src/${e.name}")
+    }
+    if !names.contains("src/satori.blood") || !names.contains(target) { return "" }
+    names.sort()
+    let manifest = ""
+    let proposed = ""
+    for name in names {
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow("$root/$name", 1048576)?
+        let key = hash(bytes.view_of())
+        manifest.push("$name $key\n")
+        if !replacement.is_empty() {
+            if name == target { proposed.push("$name $replacement\n") }
+            else { proposed.push("$name $key\n") }
+        }
+        if !dest.is_empty() && (replacement.is_empty() || name != target) { work_write("$dest/$name", bytes.view_of())? }
+    }
+    let actual = hash(std.bytes.of_str(manifest))
+    if replacement.is_empty() { return actual }
+    if actual != base { return "" }
+    hash(std.bytes.of_str(proposed))
+}
+
+fn work_binary(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path, 100663296)?
+    hash(data.view_of())
+}
+
+fn work_tool(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !path.starts_with("/") { return false }
+    let tool = std.sys.Fs.stat(path)?
+    tool.kind is .File && (tool.mode % 2 == 1 || tool.mode / 8 % 2 == 1 || tool.mode / 64 % 2 == 1)
+}
+
+fn work_ok(out: std.sys.Output) -> bool {
+    if out.timed_out { return false }
+    match out.status {
+        .Code { code } => code == 0,
+        _ => false,
+    }
+}
+
+// The verifier lives in the invoking binary, not the candidate. Check
+// machine and human output against independently read bytes on both inputs.
+fn work_probe(binary: str, dir: str, run_dir: str, expires: i64) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let expected = fingerprint("$dir/candidate.csv")?
+    for machine in [true, false] {
+        let args: Vec<str> = ["assess"]
+        if machine { args.push("--json") }
+        let cmd = std.sys.Command {
+            program: binary.clone(), cwd: dir.clone(), args: move args,
+            env: .Some(["PATH=/usr/bin:/bin"]), stdout: .Capture, stderr: .Null, timeout_ns: 4000000000,
+        }
+        if std.sys.Fs.exists("$run_dir/cancelled")? || now_s() >= expires { return "assessment cancelled or expired" }
+        let out = std.sys.Process.run_status(cmd)?
+        if out.timed_out { return "assessment timeout" }
+        if !work_ok(out) || out.stdout.len() > 65536 { return "assessment unavailable" }
+        if machine {
+            let parsed = try std.json.decode<Report>(out.stdout)
+            let .Ok(report) = parsed else { return "invalid assessment JSON" }
+            if report.snapshot.files.candidate != expected { return "JSON digest mismatch" }
+        } else {
+            let count: u64 = 0
+            for line in out.stdout.split("\n") {
+                if line.starts_with("Candidate:") {
+                    if line != "Candidate: $expected" { return "text digest mismatch" }
+                    count += 1
+                }
+            }
+            if count != 1 { return "expected one Candidate line" }
+        }
+    }
+    ""
+}
+
+fn run_work(dir: str, control: str, claim: WorkClaim, compiler: str, reservation: str) -> WorkResult needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let root = "$dir/build"
+    let result = WorkResult {
+        claim: reservation.clone(), binary: "", outcome: "blocked",
+        detail: "inputs changed before build", diagnostic: "", build_ms: 0,
+    }
+    for path in [root.clone(), "$root/src", "$root/examples", "$root/examples/export", "$dir/changed"] {
+        std.sys.Fs.create_dir_mode(path, 448)?
+    }
+    if work_revision(claim.brief.source, root)? != claim.brief.revision { return result }
+    let sample = "$root/examples/export"
+    for name in ["packet.json", "baseline.csv", "fixture.json"] {
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow("$sample/$name", 1048576)?
+        work_write("$dir/changed/$name", bytes.view_of())?
+    }
+    let csv = std.sys.Fs.read_regular_bounded_nofollow("$sample/candidate.csv", 1048576)?
+    let text = csv.to_str() ?? ""
+    work_write("$dir/changed/candidate.csv", std.bytes.of_str("$text\n"))?
+    if fingerprint("$dir/changed/candidate.csv")? == fingerprint("$sample/candidate.csv")? {
+        result.detail = "second input not distinct"
+        return result
+    }
+    let cmd = std.sys.Command {
+        program: compiler.clone(), args: ["build", "--release", "-o", "satori"], cwd: root.clone(),
+        env: .Some(["PATH=/usr/bin:/bin", "HOME=$dir", "BLOOD_CC=${claim.linker}"]),
+        stdout: .Null, stderr: .Capture, timeout_ns: 90000000000,
+    }
+    if std.sys.Fs.exists("$control/cancelled")? || now_s() >= claim.brief.expires_unix {
+        result.detail = "cancelled or expired before build"
+        return result
+    }
+    let out = std.sys.Process.run_status(cmd)?
+    result.build_ms = out.elapsed_ms
+    if !work_ok(out) {
+        if out.stderr.len() <= 1024 { result.diagnostic = out.stderr.clone() }
+        else {
+            let end = std.bytes.utf8_safe_prefix_len(std.bytes.of_str(out.stderr), 1024)
+            result.diagnostic = out.stderr[0..end].clone()
+        }
+        result.detail = if out.timed_out { "build timeout" } else { "build failed" }
+        return result
+    }
+    let binary = "$root/satori"
+    result.binary = work_binary(binary)?
+    for fixture in [sample.clone(), "$dir/changed"] {
+        let problem = work_probe(binary, fixture, control, claim.brief.expires_unix)?
+        if !problem.is_empty() {
+            result.detail = move problem
+            if !result.detail.starts_with("assessment ") { result.outcome = "failed" }
+            return result
+        }
+    }
+    result.outcome = "passed"
+    result.detail = "text and JSON match both candidate digests"
+    result
+}
+
+fn work_status(dir: str, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/work-claim.json", 16384)?
+    let parsed = try std.json.decode_bytes<WorkClaim>(bytes.view_of())
+    let .Ok(c) = parsed else { return invalid("invalid work claim", json)? }
+    let key = hash(bytes.view_of())
+    if c.brief.check != check_name() || c.brief.attempts != 1 || !digest(c.brief.revision) ||
+        !digest(c.compiler) || !c.brief.source.starts_with("/") || c.started >= c.brief.expires_unix {
+        return invalid("inconsistent work claim", json)?
+    }
+    let status = "reconcile"
+    let report = "null"
+    let detail = "no completed record"
+    let next = "Inspect the interrupted attempt. Do not retry."
+    if std.sys.Fs.exists("$dir/work-result.json")? {
+        let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/work-result.json", 8192)?
+        let decoded = try std.json.decode_bytes<WorkResult>(raw.view_of())
+        let .Ok(r) = decoded else { return invalid("invalid work result", json)? }
+        if r.claim != key || (r.outcome != "passed" && r.outcome != "failed" && r.outcome != "blocked") ||
+            (r.outcome != "blocked" && !digest(r.binary)) { return invalid("unlinked work result", json)? }
+        report = std.json.encode(r)
+        detail = r.detail.clone()
+        status = r.outcome.clone()
+        next = "Inspect the blocker before authorizing new work."
+        if r.outcome == "passed" { next = "Review this revision. No merge or publication authorized." }
+        if r.outcome == "failed" { next = "Review the mismatch before authorizing a fix." }
+        if (work_revision(c.brief.source, "") ?? "") != c.brief.revision ||
+            (!r.binary.is_empty() && ((work_binary("$dir/build/satori") ?? "") != r.binary ||
+                (work_revision("$dir/build", "") ?? "") != c.brief.revision)) {
+            status = "stale"
+            next = "Source or build changed or unavailable. Treat this result as historical."
+        }
+    }
+    if json {
+        send("{\"status\":${std.json.encode(status)},\"remaining\":0,\"claim\":${std.json.encode(c)},\"result\":$report,\"next\":${std.json.encode(next)}}")?
+    } else {
+        send("${c.brief.check} | $status\nRevision: ${c.brief.revision}\nAttempt: 1/1 spent\nRecorded: $detail\nNext: $next")?
+    }
+    if status == "passed" { 0 } else { 3 }
+}
+
+fn work(args: Vec<str>, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
+    let n = if json { args.len() - 1 } else { args.len() }
+    if n >= 2 && (args[1] == "register" || args[1] == "situations" || args[1] == "situation" ||
+        args[1] == "preview-intervention" || args[1] == "intervene" || args[1] == "history" ||
+        args[1] == "eligibility" || args[1] == "references" || args[1] == "preference") {
+        return workspace(args, n, json)?
+    }
+    if ((n == 6 || (n == 7 && args[6] == "--included-only")) && args[1] == "coding-plan") ||
+        ((n == 7 || (n == 8 && args[7] == "--included-only")) && args[1] == "approve-coding") ||
+        ((n == 3 || n == 4) && args[1] == "admission") {
+        return dispatch_job(args[2], args, json)?
+    }
+    if n == 3 && args[1] == "fixture-child" { return fixture_child(args[2])? }
+    if n == 4 && (args[1] == "dispatch" || args[1] == "adapter-preview") || n == 3 && args[1] == "cancel" {
+        return dispatch_job(args[2], args, json)?
+    }
+    if n == 7 && args[1] == "prepare" { return dispatch_job(args[4], args, json)? }
+    if n == 3 && (args[1] == "collect" || args[1] == "dispatch-status") {
+        return dispatch_job(args[2], args, json)?
+    }
+    if n == 5 && args[1] == "assign" { return assign_order(args[2], args[3], args[4], json)? }
+    if n == 4 && args[1] == "assign" { return assign_work(args[2], args[3], json)? }
+    if n == 7 && args[1] == "propose" { return propose_work(args, json)? }
+    if n == 6 && args[1] == "import" { return import_work(args, json)? }
+    if n == 4 && args[1] == "brief" { return pair_draft(args[2], args[3], json)? }
+    if n == 3 && args[1] == "brief" {
+        if !args[2].starts_with("/") { return invalid("absolute source required", json)? }
+        let revision = work_revision(args[2], "")?
+        if !digest(revision) { return invalid("expected a flat Satori source tree", json)? }
+        let b = WorkBrief { check: check_name(), source: args[2].clone(), revision: move revision, attempts: 1, expires_unix: 0 }
+        send(std.json.encode(b))?
+        return 0
+    }
+    let run = n == 4 && args[1] == "run"
+    let start = run || (n == 4 && args[1] == "start")
+    let authorize = n == 7 && args[1] == "authorize"
+    let verify = n == 4 && args[1] == "verify"
+    if !start && !authorize && !verify && !(n == 3 && (args[1] == "status" || args[1] == "resume" || args[1] == "handoff")) {
+        return invalid("work prepare BASE ASSIGNMENT JOB MODE DEADLINE | work adapter-preview JOB codex | work coding-plan JOB MODEL HARNESS EXPIRES [--included-only] | work approve-coding JOB MODEL HARNESS EXPIRES DIGEST [--included-only] | work admission JOB [OBSERVATIONS] | work dispatch JOB ADAPTER | work cancel|collect|dispatch-status JOB | work assign ROOT ID [ORDER.json] | work propose ASSIGNMENT FILE AUTHOR ORIGIN EVIDENCE | work import ROOT ASSIGNMENT PROPOSAL STORE | work authorize ROOT ASSIGNMENT PROPOSAL_SHA DEADLINE INBOX | work verify AUTH_SHA INBOX | work brief ROOT [SECOND] | work start|run BRIEF RUN | work status|resume|handoff RUN [--json]", json)?
+    }
+    let dir = args[n - 1]
+    if !dir.starts_with("/") || dir.ends_with("/") { return invalid("absolute private run path required", json)? }
+    let meta = std.sys.Fs.lstat(dir)?
+    if !(meta.kind is .Dir) || meta.mode % 64 != 0 { return invalid("private run directory required", json)? }
+    let lock = std.sys.Fs.open(dir, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    std.sys.Fs.sync(lock, .Stable)?
+    if authorize { return authorize_proposal(dir, args, json)? }
+    if verify { return verify_proposal(dir, args[2], true, false, json)? }
+    if std.sys.Fs.exists("$dir/authorization.json")? || std.sys.Fs.exists("$dir/verification-a.json")? {
+        if start || args[1] == "resume" { return invalid("use work verify AUTH_SHA INBOX", json)? }
+        return verify_proposal(dir, "", false, args[1] == "handoff", json)?
+    }
+    if !start {
+        if std.sys.Fs.exists("$dir/work-a.json")? { return pair_read(dir, args[1] == "resume", "", "", "", json)? }
+        // A one-attempt run has no successor. Even resume only reads it.
+        return work_status(dir, json)?
+    }
+    let empty = std.sys.Fs.list(dir)?.is_empty()
+    if !empty && !run { return invalid("run already used or not empty; inspect work status", json)? }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(args[2], 8192)?
+    let pair = try std.json.decode_bytes<PairBrief>(raw.view_of())
+    if pair is .Ok(plan) {
+        // One locked invocation: at most A plus the same single step as resume.
+        if empty { return pair_start(dir, plan, run, "", json)? }
+        if !std.sys.Fs.exists("$dir/work-a.json")? { return invalid("expected a comparison run", json)? }
+        return pair_read(dir, true, std.json.encode(plan), "", "", json)?
+    }
+    if run { return invalid("work run requires a comparison brief", json)? }
+    let decoded = try std.json.decode_bytes<WorkBrief>(raw.view_of())
+    let .Ok(b) = decoded else { return invalid("invalid work brief", json)? }
+    if b.check != check_name() || b.attempts != 1 || !b.source.starts_with("/") ||
+        b.expires_unix <= now_s() || !digest(b.revision) || work_revision(b.source, "")? != b.revision {
+        return invalid("expired, unsupported or stale work brief", json)?
+    }
+    let compiler = std.sys.Env.var("SATORI_BLOOD") ?? ""
+    if !compiler.starts_with("/") { return invalid("set SATORI_BLOOD to the trusted absolute compiler path", json)? }
+    let linker = std.sys.Env.var("BLOOD_CC") ?? "/usr/bin/clang"
+    if !(work_tool(compiler) ?? false) || !(work_tool(linker) ?? false) {
+        return invalid("check SATORI_BLOOD and BLOOD_CC; need absolute executable paths", json)?
+    }
+    let tool = work_binary(compiler)?
+    let claim = WorkClaim { brief: b.clone(), compiler: move tool, linker: move linker, started: now_s() }
+    if claim.started >= b.expires_unix || std.sys.Fs.exists("$dir/cancelled")? { return invalid("expired or cancelled", json)? }
+    save_event(dir, "work-claim", std.json.encode(claim))?
+    let result = run_work(dir, dir, claim, compiler, hash(std.bytes.of_str(std.json.encode(claim))))?
+    save_event(dir, "work-result", std.json.encode(result))?
+    work_status(dir, json)?
+}

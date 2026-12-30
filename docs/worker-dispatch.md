@@ -1,0 +1,801 @@
+# Increment 5: dispatch one assignment and collect one proposal
+
+**5A–5C available locally; 5D offline adapter in progress.** In [4E](../experiments/acceptance/independent-worker.md)
+a fresh coding session solved the task. The coordinator still copied the
+source, explained the return format, launched the session and moved the
+response. Remove that work without transferring the owner's authority.
+
+## User outcome
+
+One explicit delegation should end with **one reviewable diff or one
+actionable blocker**. A fresh owner session can tell whether a worker ran,
+what came back and what to do next. No chat transcript or manual file
+copying required. Keep one source file, one Linux host and one private job per delegation.
+Only the original Candidate task has a native worker and verification recipe. Implement in Blood.
+
+Local CLI:
+
+```sh
+satori work prepare BASE ASSIGNMENT JOB MODE DEADLINE
+satori work adapter-preview JOB codex
+satori work dispatch JOB ADAPTER
+satori work cancel JOB
+satori work collect JOB
+satori work dispatch-status JOB --json
+```
+
+MODE is manual or native; DEADLINE is an absolute Unix timestamp.
+Manual jobs cannot use dispatch. Prepare and status never launch a worker. Dispatch is the only launch
+point; on normal completion it calls the same collector as standalone
+collect. Collect only recovers an already published return. Status is
+read-only. Preserve all existing commands and record formats.
+
+## Prepare and collect a manual job
+
+Use the current Linux CLI with either an [owner-defined work order](work.md#define-a-manual-work-order)
+or the [original Candidate assignment](work.md#exchange-a-worker-proposal). Use an owner-controlled local directory outside
+the checkout. Keep the original base and job paths stable. One job is one
+assignment, one mode, one deadline and a single admitted return.
+
+```sh
+umask 077
+job=$(mktemp -d)
+deadline=$(( $(date +%s) + 1800 ))
+./satori work prepare "$base" "$assignment" "$job" manual "$deadline"
+./satori work dispatch-status "$job" --json
+```
+
+Preparation is local. It assembles `delivery/source`, `delivery/assignment.json`
+and `delivery/instructions.txt`. The owner-only `packet.json` is the
+publication record. It lists relative file names, byte counts and SHA-256
+digests. A missing or inconsistent record means stop, not permission to
+use a partial directory. Repeat the same prepare command to check the
+existing packet. Do not modify the delivery tree or work in place.
+
+Inspect the contents for sensitive data before any approved transfer.
+The allowlist limits **which files** are copied; it cannot detect secrets
+inside source text. Give a separately approved worker only a copy of
+`delivery/` and access to a trusted proposal packager. Do not share the
+job, compiler credentials, owner inbox or ledger. No worker is launched
+or authenticated. The manual launch label is always external and unobserved.
+
+After receiving one regular JSON return, have the owner publish it as
+`drop/return.json` in one local rename. For example, with a trusted
+owner-side copy at `reply` and a single publisher:
+
+```sh
+test ! -e "$job/drop/return.json" &&
+  cp "$reply" "$job/incoming" &&
+  mv -n "$job/incoming" "$job/drop/return.json"
+./satori work collect "$job" --json
+./satori work dispatch-status "$job"
+```
+
+Collection must admit the proposal **before** the deadline (Unix seconds),
+not just find a file with an earlier timestamp. Allow at most 1 MiB for the
+return; reject linked files and extra entries. An invalid return stays in
+the drop for inspection. Do not overwrite or retry it as a new proposal.
+A durable admission stores the validated return. If interrupted, repeat
+collect to finish importing those same bytes even after the deadline.
+The normalized proposal alone goes into `inbox/`; the job holds admission
+and collection records. A conflicting later file is an error, not a new
+proposal. Preserve the job and original sources; this is not a sandbox.
+
+### Use the terminal workspace
+
+Start with a private directory as described below. This is a local,
+line-oriented Blood interface; press Enter after each choice. No service,
+provider login or model is needed.
+
+```sh
+store="$HOME/.satori-manual-workspace"
+mkdir -m 700 "$store"    # once, only for a new workspace
+./satori workspace "$store"
+```
+
+1. Use **+** to register an already collected manual job. Enter a short
+   name and the absolute job directory. Check the path before typing
+   `yes`. An existing workspace starts on its saved view (**P** to change).
+2. Filter with **N** (needs review), **B** (blocked), **D** (deferred),
+   **S** (answered) or **A** (all). Blocked includes invalid evidence
+   and can overlap deferred. Enter a displayed number to open a situation.
+3. Review the request, constraints and worker claim. **V** shows the full
+   changed span, not just the CLI excerpt. Minus denotes frozen lines;
+   plus denotes proposed lines. Matching outer lines are omitted, so there
+   may be unchanged lines between edits. Long lines continue under the
+   same number. **E** shows evidence identities. **F** checks references. **H** shows history,
+   newest first. Enter continues a page; **B** returns.
+4. Choose an eligible action by number. Supply a reason or note when
+   prompted. Only `yes` at the preview records the action. Blank input
+   cancels. No token copying, shell commands or worker launches are needed.
+5. **R** refreshes. **B** from detail returns to the same filter. **Q**
+   exits at a menu. EOF discards unfinished input, not earlier records.
+
+The menu releases locks before prompting. A confirmation rechecks the
+review, source health and owner history; if another session intervened,
+check **H** and the refreshed situation before deciding again. For
+automation use the text/JSON commands below, not menu numbers.
+
+### Browse owner situations
+
+Use a new, dedicated private directory outside all checkouts and jobs. Keep
+its parent directories trusted. Use absolute paths without links, trailing
+slashes or dot segments. Run these commands after collecting a custom manual
+order, with `job` set to its absolute job directory:
+
+```sh
+store="$HOME/.satori-manual-workspace"
+mkdir -m 700 "$store"    # first use only
+./satori work register "$store" draft "$job"
+./satori work situations "$store"
+./satori work situation "$store" draft --json
+```
+
+All three commands support text and JSON. The owner picks a short ID such
+as `draft`; the assignment's own label is not a unique review identity.
+Registration pins the delivery and collection receipt. Repeating the same
+registration is safe. A different job, review or ID cannot replace it.
+The pilot accepts up to 64 collected custom orders; not pending returns,
+native jobs or the original Candidate task. Keep the registry private:
+its writers are trusted, not authenticated.
+
+The list is ordered by ID. Detail includes the checked manual decision
+below. Opening either view rechecks the evidence without modifying the job.
+Health is independent of attention. Initial states before intervention:
+
+| Health | Attention | What to do |
+| --- | --- | --- |
+| current | needs_review | Compare the full change with the order. |
+| stale | resolve_blocker | Reissue against the new base. |
+| unavailable | resolve_blocker | Restore access to the original checkout. |
+| invalid | inspect | Check the job path, permissions and frozen evidence. No decision is shown. |
+
+A successful list (exit 0) may contain blocked or invalid rows. Detail exits
+0 for current, 3 for historical and 2 for invalid or unknown. A damaged
+registry is an error, not an empty workspace. Use `situation.next` and
+`situation.eligible` for the current owner view. The nested `decision`
+preserves the underlying manual report, including its original guidance.
+
+### Record an owner intervention
+
+With a registered situation, preview the exact action first:
+
+```sh
+./satori work situation "$store" draft
+reason='The report needs to distinguish claims from evidence.'
+./satori work preview-intervention "$store" draft request_changes "$reason"
+```
+
+Read the effect, scope and resulting attention. Stop here to cancel; a preview
+writes nothing. To confirm, substitute the displayed token below. In JSON
+mode it is `receipt.token`. Use the same kind and input as the preview.
+
+```sh
+./satori work intervene "$store" draft request_changes "$reason" TOKEN
+./satori work history "$store" draft
+./satori work situations "$store"
+```
+
+All three new commands support `--json`. Supply one nonblank argument
+(up to 1536 UTF-8 bytes without control characters) for a reason or note.
+Avoid secrets: arguments may appear in shell history or process listings.
+
+| Kind | Input | Local consequence |
+| --- | --- | --- |
+| `plan_scope_check` | FIRST:LAST | Plan a frozen-line comparison as the first receipt. No permission or execution. |
+| `allow_scope_check` | Unix deadline | Allow one planned comparison on a future Keep draft. |
+| `revoke_scope_check` | none | Permanently revoke that permission before disposition. |
+| `keep_draft` | reason | Mark answered; trigger a separately permitted comparison if still eligible. This is not approval. |
+| `request_changes` | reason | Record requested revisions and mark answered. No message is sent. |
+| `add_context` | note | Preserve context without changing attention or frozen evidence. |
+| `supply_reference` | absolute file path | Pin a local reference without copying it or changing attention. |
+| `defer` | optional reason | Set attention to deferred. Health and blockers remain visible. |
+| `resume` | optional reason | Restore attention using current health; do not restart a worker. |
+
+Only a current, unanswered review can receive a disposition. An answered
+review can still receive notes and references. Historical reviews allow deferral; deferred reviews allow resumption.
+Both also allow revoking pending permission. Invalid evidence permits no new
+action. A changed checkout takes precedence over a previous disposition.
+No action here authorizes running code, merging, spending or contacting a worker.
+
+The owner workspace serializes confirmations and rechecks the job under
+its lock. A changed review, health, input or intervening receipt requires a
+fresh preview. Repeating the exact confirmed request returns the original
+receipt as `already_recorded`, not a new effect. A token is not a credential.
+
+History is ordered, local to the registered review and append-only through
+this CLI. Keep `.history` with the registry. The pilot supports 128 receipts
+per review, reserving room to resume and answer if needed.
+Replay validates the chain and rejects gaps or altered records;
+it cannot detect a trusted writer removing a suffix or rewriting the entire
+store. After interruption, inspect history and retry the same confirmation
+rather than editing files. Historical receipts describe what was recorded,
+not whether the checkout is still current.
+
+### Complete owner loop
+
+For a fresh, collected manual review, use **V** to find the original
+line numbers. Decide which original lines may change independently of
+what the worker happened to edit. Choose **Plan scope check** as the first
+recorded action and confirm the inclusive range. Optionally **Allow one
+scope check** before deciding. This is a separate, expiring permission.
+You can quit and reopen between these steps.
+
+Review the draft on its merits. **Keep draft** triggers the comparison
+only if the plan and permission still apply. **Request changes** closes
+the permission without running a check. Neither sends a message or merges.
+Quit and reopen the same workspace. **Answered** means you responded,
+not that the comparison passed. Inspect **E** for the finding and **H**
+for the reason you gave. If interrupted, preserve the evidence and do not
+repeat the decision as a way to restart work.
+
+The offline regression suite `python3 -B tests/owner_loop.py` uses the
+built executable and disposable local jobs. It exercises registration,
+planning, permission, review and recovery across separate terminal
+processes, including mismatch, revocation, revision request, checkout
+drift and simulated missing-result recovery. Only the fault-injection
+test removes a result from a disposable job. This validates one local
+follow-up, not unattended scheduling, worker delivery or code correctness.
+
+### Plan a scope check
+
+On a fresh, current manual review choose **Plan scope check** before
+recording anything else. Enter the allowed range of lines in the original
+file, for example `12:18` (one-based, inclusive, no spaces). Both endpoints
+must exist. Review the preview and confirm. Alternatively:
+
+```sh
+./satori work preview-intervention "$store" draft plan_scope_check 12:18
+./satori work intervene "$store" draft plan_scope_check 12:18 TOKEN
+# Optional read-only inspection; not a trigger:
+./satori work eligibility "$store" draft --json
+```
+
+Use the returned preview token, not a digest from the worker. The plan
+is the first receipt, bound to the exact review and the fixed
+`frozen-line-scope-v1` recipe. It cannot be added after a decision, note,
+reference or deferral. An older decision preview cannot be confirmed
+after the plan changes the history. A new plan requires a fresh review.
+
+| Situation | Eligibility status |
+| --- | --- |
+| No prior plan, even if the owner kept the draft | `unplanned` |
+| Plan, no disposition (notes and references do not count) | `awaiting_decision` |
+| Deferred | `deferred` until resumed and rechecked |
+| Revisions requested | `revision_requested` |
+| Kept draft with a matching plan and current base | `decision_met` |
+| Planned but the base changed or is unavailable | `blocked` |
+
+The read-only report distinguishes the plan receipt, disposition receipt
+and latest history token. A later note does not become a second decision.
+Only `decision_met` sets `decision_eligible`; `authorized` and `runnable`
+remain false. Exit 0 means a current report, not approval. Historical
+reports exit 3; invalid evidence or history exits 2 without a decision.
+
+### Authorize one comparison
+
+After planning, choose **Allow one scope check** and enter 1–60 minutes.
+Confirm the exact deadline. For the CLI use the same absolute Unix time
+in seconds for preview and confirmation, in the future by at most one hour:
+
+```sh
+until_s=$(( $(date +%s) + 600 ))
+./satori work preview-intervention "$store" draft allow_scope_check "$until_s"
+./satori work intervene "$store" draft allow_scope_check "$until_s" TOKEN
+```
+
+Permission is optional. Revoke it before answering with **Revoke scope
+check**. No renewal, retroactive permission, or transfer to another review.
+Only a fresh **Keep draft** can trigger the operation. Deferring does not
+pause the clock. Requesting changes closes unused permission.
+
+Satori locks the workspace and job, records the decision, revalidates the
+review and reserves one attempt under `.history/.scope-ID/`. It checks the
+frozen inputs, current base and deadline again before comparing in memory.
+The replacement must preserve the exact prefix and suffix outside the
+range without overlap. Lines end at LF or EOF; a protected suffix must
+still start on a line boundary. The edited region may grow or disappear.
+A pass says nothing about correctness. No proposed code is executed.
+
+Read `permission`, `expires_unix`, `grant` and `outcome` separately from
+decision eligibility. A missing claim means no attempt (`not_run`); a
+claim without a validly published result after interruption is
+`interrupted`. Malformed records fail validation. Neither recovery nor
+retry executes the check. A result (`pass` or `mismatch`) is bound to the
+recipe, review, plan, grant and decision under the private-store trust model.
+
+### Inspect comparison evidence
+
+Open **E** on the review or run
+`./satori work eligibility "$store" draft --json`. Read `health` first:
+a stale or unavailable checkout makes a result historical, not evidence
+for the new checkout. The decision, plan and grant identify the trigger.
+The `evidence` object describes the attempt, not the worker's claim.
+
+| Durable records | Evidence phase | Interpretation |
+| --- | --- | --- |
+| Neither claim nor result | `not_started` | No reserved attempt. Reopening a decision cannot start one. |
+| Valid claim only | `interrupted` | Attempt spent. No verified finding. Preserve the files; no automatic retry. |
+| Valid claim and linked result | `completed` | Inspect `outcome` and `evidence.reason`. |
+| Invalid or unlinked records | No trusted report | Eligibility exits 2. The list marks this review invalid. Inspect owner history; do not retry. |
+
+New claims identify the review, recipe, plan, grant, decision, file, range
+and SHA-256 digests of the frozen original and proposal JSON. Each result
+references the exact claim and checksums the reason. This detects accidental
+corruption, not deliberate rewriting by someone who controls the private
+store. Evidence contains no source excerpts.
+
+`outside_preserved` means the scope check passed. A mismatch identifies
+the first failed condition: `overlap` (too short for both protected regions),
+`prefix` (before the allowed lines), `suffix` (after them), or `boundary`
+(the suffix is joined to a preceding line). This is not an exact edit
+location or a correctness test. Use **V** for the full change.
+Older claims and results are read as `legacy` without inventing a mismatch
+location. Reading, reopening and retrying confirmations never run the
+comparison to fill gaps or rewrite old evidence.
+
+### Automatic reevaluation
+
+When a review has a plan, confirming an intervention now returns both the
+saved receipt and the current follow-up. The list and detail views show
+that same result without requiring a second command. For example, after
+**Keep draft**, owner attention is **answered** while the follow-up is
+**decision met**. Without prior permission no check runs.
+
+- In JSON, planned confirmations and exact retries include `followup`.
+  `work situations` exposes it on the row; `work situation` exposes it
+  under `situation.followup`. Absent or null means there is no validated
+  follow-up to present. Check health before interpreting an empty result.
+- The saved receipt is the recovery point. There is no separate status
+  file, queue or watcher. On refresh or restart, Satori validates the job,
+  replays the owner receipts and rechecks the source and frozen line range.
+  If the checkout changed, the earlier decision remains historical and
+  the follow-up is blocked.
+- After a lost reply, retry the exact confirmation. An `already_recorded`
+  reply identifies the original receipt, but its follow-up reflects the
+  latest history and current source, not the original response. A successful
+  confirmation acknowledges storage, not eligibility. If Satori reports
+  that the receipt was recorded but the follow-up is unavailable, inspect
+  history and evidence rather than issuing a new decision.
+
+### Reference files and opening view
+
+**One review.** Choose **Supply reference** from the numbered actions
+on a current review. Enter the absolute path to a trusted, regular local
+file up to 8 MiB. Use a stable path without symlinks, hard links or dot
+segments. The path has the same 1536-byte text limit as notes. Check the
+path and SHA-256 digest before confirming. If the bytes change between
+preview and confirmation, preview again.
+
+```sh
+./satori work preview-intervention "$store" draft supply_reference "$file"
+./satori work intervene "$store" draft supply_reference "$file" TOKEN
+./satori work references "$store" draft --json
+```
+
+**F** (references) checks the saved pins on demand. `unchanged` means
+matching bytes, not scientific validity or approval. `changed` means a
+different digest. `unavailable` includes missing, unreadable, oversized
+or linked files. Historical receipts still replay without the file. The
+private receipt holds the path and digest, never the file bytes. Nothing
+is added to a job, shared with a worker or treated as verified evidence.
+Use trusted local paths; this does not sandbox other same-account processes.
+
+**One workspace.** Choose **P** in the list, preview an opening filter,
+then confirm. This affects the next session, not the current filter.
+**Reset** restores the built-in **All** view. The CLI accepts `All`,
+`Needs review`, `Blocked`, `Deferred`, `Answered` or `Reset`.
+
+```sh
+./satori work preference "$store" --json
+./satori work preference "$store" "Needs review"
+./satori work preference "$store" "Needs review" TOKEN
+```
+
+The first command reports the effective filter, source and preference
+history. Replace TOKEN with the preview token only after checking the
+effect. Preferences have their own receipt chain under `.history/.preferences`,
+bound to the absolute store path. Keep that path stable. This pilot allows
+128 preference records, reserving the final one for reset. Neither setting
+a filter nor resetting it changes any review, worker policy or permission.
+
+### Read a manual decision view
+
+For an owner-defined assignment, `work collect JOB` and a fresh
+`work dispatch-status JOB` show the same decision view on a current base.
+Only collection can admit a return. The view needs no conversation, worker
+connection or original work-order file. Add `--json` for structured output.
+
+- Read the objective, constraints and acceptance criteria from the frozen
+  assignment. `unverified_evidence` is the worker's declaration, not a
+  finding. The CLI checks packet and proposal integrity, not correctness.
+  A manual launch is unobserved and usage is unknown.
+- `review` identifies the original base, candidate and proposal digests.
+  The existing first-difference `preview` is retained. `change` trims common
+  leading and trailing lines and shows the intervening region against the
+  frozen file, including any unchanged lines between edits. Each side is
+  limited to 4096 UTF-8 bytes. Check `truncated` before relying on it.
+  Text additionally shows at most 24 quoted lines per side, marked
+  when shortened. The next action precedes the code, not inside it.
+- Read the **top-level** status and `base_state` first. If the checkout
+  changes or disappears after collection, status returns `blocked` (exit 3)
+  with `stale` or `unavailable`. The nested review is historical, not an
+  approval. Restore access or reissue against the new base. No stale
+  collection is permitted. Corrupt frozen evidence is an error, not a
+  historical review.
+- Neither the decision view nor a retained proposal grants permission
+  to execute or merge. The original Candidate and native fixture reports
+  retain their prior format.
+
+On success, inspect the complete change, not just the bounded preview:
+
+```sh
+jq -j .replacement "$job/inbox/proposal.json" > "$job/review.blood"
+target=$(jq -r .file "$job/delivery/assignment.json")  # checked frozen assignment
+diff -u "$job/delivery/source/$target" "$job/review.blood"
+```
+
+A diff exit code of 1 indicates differences. Store the reviewed digest
+from `review.proposal` independently. The review records collection only:
+`authorized` and `verified` are false at import, not a live verification
+status. Custom orders stop here. For the original Candidate task only,
+continue separately with [owner authorization](work.md#authorize-a-reviewed-proposal)
+using the original base and assignment and this job's inbox. No automatic
+build, execution, verification, merge or provider call.
+
+Exit 0 means prepared or collected for review. Exit 3 means pending,
+delivered but unchecked, expired, interrupted or blocked. Exit 2 means
+invalid input, conflict or I/O failure. Status is read-only. Native jobs
+require a matching supervisor completion before accepting any return.
+
+## Dispatch the local fixture
+
+Use an older trusted Satori snapshot that lacks the Candidate line and
+still has the original Next line in its formatter. The fixture performs
+one hard-coded edit. It is not an AI session, and will refuse a source
+that already contains that edit. Use a new private job on local Linux
+storage, outside the source tree:
+
+```sh
+umask 077
+job=$(mktemp -d)
+./satori work prepare "$base" "$assignment" "$job" native "$(( $(date +%s) + 600 ))"
+./satori work dispatch "$job" fixture-v1 --json
+./satori work dispatch-status "$job"
+```
+
+The foreground supervisor reserves the only launch in `launch.json`
+before spawning the same trusted executable as a child with an empty
+environment, a fixed argument list and the delivery directory as its
+working directory. It never runs the returned code. Do not substitute
+an untrusted binary: this is **not** a sandbox. The fixed worker reads
+the packet and a cancellation flag, and returns bounded JSON on stdout.
+No packet-supplied commands, credentials or model calls are involved.
+
+The supervisor releases the job lock during execution and holds a separate
+lock on the claim. Another caller can inspect status or request a stop
+with `work cancel JOB`. Cancellation before launch prevents it. During
+execution it is cooperative: the slow worker polls the flag and the
+supervisor rejects output if cancellation wins the lock before completion.
+It does not undo completed work. A supervisor crash may leave the bounded
+fixture finishing independently; a reservation without a live supervisor
+or completion means `reconcile`, never relaunch. Do not delete the claim.
+
+`completion.json` records the claim digest, outcome, elapsed time, bounded
+diagnostic and output digest on success. A return must match the completed
+launch, packet and deadline. A normal dispatch calls the same collector as
+`work collect JOB`. After an interruption, collect can finish a trusted
+completion; without one, a file in the drop is not sufficient. Review the
+full replacement as above. Only a separate owner authorization can permit
+verification.
+
+For tests only, fixed adapter names `fixture-fail`, `fixture-empty`,
+`fixture-slow` and `fixture-timeout` exercise nonzero exit, missing output,
+a short cooperative delay and timeout. The timeout case has a 200 ms cap;
+the other cases have a five-second cap. Each consumes a separate job.
+The job deadline limits acceptance, not immediate process termination.
+No fixture is a provider adapter.
+
+## Preview the coding adapter
+
+**5D.1 and the offline protocol portion of 5D.2.** The production CLI
+does not start Codex for a coding assignment. Use a fresh, unspent
+native job from above, before dispatching any fixture:
+
+```sh
+./satori work adapter-preview "$job" codex --json
+```
+
+Preview checks the delivery inventory and current base. It reports the
+assignment payload's byte count and digest, the selected file digest and
+the two instruction strings. It does not print the source. The payload
+is the canonical assignment plus the UTF-8 contents of src/satori.blood
+(up to 64 KiB). No checkout path, other source files, tools, credentials
+or ledger are added. This is **not** a secret scanner; review the actual
+file and assignment before permitting any delivery. The payload digest
+alone is not an approval of the transport, model, instructions or schema.
+
+`work dispatch JOB codex` on an eligible job returns **blocked** (3)
+without starting a server, sending source, making a claim or substituting
+a fixture. There is no switch to enable live dispatch. Existing export
+permissions and the export-only supervisor do not cover coding tasks.
+
+### Contract and offline evidence
+
+The Blood client uses the [Codex app-server protocol](https://developers.openai.com/codex/app-server/)
+over stdio. It requests a fresh ephemeral, no-tools thread and checks
+the session, ChatGPT account route and reported limits using the existing
+supervisor logic. Its one turn asks for a strict JSON object containing
+`id`, `before`, `after` and `evidence`. The existing bounded turn reader
+requires completion and usage evidence. Answers above 4096 bytes, unexpected
+tools, ambiguous edits, wrong assignment IDs and unchanged replacements
+are not accepted. Retries and reroutes withhold the proposal.
+
+Satori replaces one unique literal fragment in memory. It supplies the
+file path, assignment binding, provenance label and digests locally and
+validates the full replacement under the same contract as the fixture.
+This does not build, verify, authorize or apply the proposal.
+
+To exercise the client without a provider, build the separate test entry
+point in a new private directory outside the repository, under your normal
+build-resource controls:
+
+```sh
+tmp=$(mktemp -d)
+sh tests/build-codex-driver "$tmp/client"
+SATORI_TEST_DRIVER="$tmp/client/driver" python3 -B tests/codex_adapter.py -v
+```
+
+For a local request-field check, export a matching Codex CLI schema to
+a separate folder with `codex app-server generate-json-schema --experimental --out DIR`.
+Set `SATORI_CODEX_SCHEMA=DIR` for the Python test. It compares top-level
+parameter names and required keys, not full runtime compatibility.
+The 0.180.0 thread schema exposes `allowProviderModelFallback` (sent as
+false), not the former `disableImplicitProjectTrust` field. Neither an
+empty thread nor these fields prove process isolation.
+
+The driver substitutes a test-only main in a copy of the sources. Use
+only the included local test peer with disposable packets. The driver
+sends source on stdout; never attach it to a real provider. The peer
+simulates protocol frames and quota data, not actual account eligibility.
+The interactive test waits for the request, returns an edit, compares the
+reconstructed file byte-for-byte and imports it for review in a separate
+test inbox. Replay outputs are labeled `codex-replay`. They are not trusted
+native completion records, nor evidence of a live coding session.
+
+## Review coding consent and admission
+
+**5D.3A–B, offline policy.** A plan describes the exact proposed disclosure
+and one coding turn. Owner consent records agreement with those terms.
+Admission is a separate decision. Neither is permission to execute a
+returned proposal. This release **never admits live inference**, even if
+every simulated check passes. The offline policy and supervisor digest
+prevent a future launcher from silently inheriting these approvals.
+
+Use an unused private native job. Choose an exact model ID and the absolute
+path to a trusted Linux **native executable**, not a shell or Node wrapper.
+The CLI hashes a regular non-symlink ELF file up to 512 MiB in chunks;
+it does not execute the file or establish its publisher or model availability.
+A hash is not a signature. Keep storage, parent directories and executables
+under trusted owner control. Do not approve a path supplied by a worker.
+
+```sh
+expires=$(( $(date +%s) + 300 ))  # must not exceed the job deadline
+./satori work coding-plan "$job" "$model" "$harness" "$expires" --json
+./satori work admission "$job" --json
+```
+
+Review the actual source and assignment, model, subscription-only route,
+harness identity, instructions, output schema and limits. The plan also
+binds the packet, payload, exact Satori executable, expiry and policy.
+It fixes one turn, 80 seconds and 4096 response bytes. A planned limit
+is not runtime enforcement. Plans do not create consent. Only the owner
+should issue the following command, supplying the independently reviewed
+plan digest, not the adapter preview hash or an export permit:
+
+```sh
+./satori work approve-coding "$job" "$model" "$harness" "$expires" "$reviewed_digest"
+```
+
+The owner has up to ten minutes and never beyond the job deadline. The
+CLI recomputes the plan under the job lock and publishes one immutable
+`coding-consent.json`. Keep its digest separately. A second approval
+cannot replace the first. A job with coding consent cannot fall back to
+the deterministic fixture. Use `work cancel JOB` to stop the job, not
+deletion or replacement of records. After consent, `work dispatch-status`
+also reports coding holds.
+
+### Included-only review
+
+Omitting the flag preserves `coding-v1-offline`, including the original
+mandatory settlement and positive meter checks. For a fresh job only,
+select `coding-v2-included-only-offline` on **both** operations:
+
+```sh
+./satori work coding-plan "$job" "$model" "$harness" "$expires" --included-only --json
+# Review those terms. Use only the digest of that exact plan.
+./satori work approve-coding "$job" "$model" "$harness" "$expires" "$reviewed_digest" --included-only --json
+```
+
+The digest covers the policy. Neither version accepts the other's approval.
+The [approved exception](subscription-policy-proposal.md) changes private
+review, not live permission. In the separate local driver, v2 requires
+a route-bound immutable control through expiry, with credits, overages,
+alternate billing, reload and paid fallback disabled. It rechecks the
+pinned observations before sending and validates their original binding
+before publication. No user JSON can establish this for production.
+
+A complete matching answer with confirmed normal shutdown may be retained
+once even without a meter or a separate settlement. Missing tokens display
+as null, never zero. Malformed or mismatched reports, uncertain delivery,
+invalid proposals and stale sources do not qualify. A v2 review receipt
+links to completion, so a later consistent settlement does not require
+republication. A late dispute or lost billing evidence flags quarantine
+without erasing previously published evidence. Inspect status before using
+a proposal: quarantine does not recall copies already made.
+
+`accounting_unresolved` concerns the offline ledger only; even simulated
+settlement never sets `provider_confirmed`. `autonomy_blocked` stays true.
+Review cannot grant execution, verification, merge, retry or another job.
+
+### Diagnosing a hold
+
+```sh
+./satori work admission "$job" --json
+scripts/check-coding "$job"
+```
+
+The first command reads only local records. The second is an optional
+Codeboy Linux diagnostic using a trusted PATH, Fleet and jq. It runs
+`fleet admit codex` (not `fleet agent`) and samples RAM, free space on
+the job filesystem and cgroup memory/I/O pressure. The thresholds are
+5 GiB available RAM, 2 GiB available storage and both full avg10 values
+below 5. These snapshots do not reserve capacity or prove the provider
+will bill a turn to a subscription. Missing or failed checks add holds.
+Exit 3 means blocked, 2 denotes an invalid request or I/O error.
+
+For testing, both commands accept an optional final local observations
+file (before `--json` for the CLI). See `Admission.snapshot` in
+[tests/admission.py](../tests/admission.py) for a synthetic example.
+Use no account identifiers, authentication data or raw provider logs.
+The file is bounded to 64 KiB and is not saved. The observation must
+refer to the consent digest, be no older than 30 seconds, not predate
+approval and not come from the future. Checks include:
+
+- ChatGPT subscription type, ordinary usage, consistent limit projections,
+  windows below 75%, credit restrictions, reload and paid fallback disabled.
+- Current shared quota, most restrictive usage below 75%, local capacity.
+- Exact model, empty history, isolated tools, read-only sandbox, no workspace
+  network, separate workspace, owner-store isolation and no substitution.
+- Bounded termination and resolved prior work for both policies. Strict v1
+  also checks settlement readiness; v2 requires the included-only control.
+
+These are checks on **reported fields**, not independently established
+facts. Synthetic or owner-edited JSON cannot clear
+`live_admission_not_connected`. A missing observation must not cause a
+server to start to obtain one. There is no live billing, isolation or
+settlement proof here.
+
+**[5D.3C–E](coding-launch.md):** the test-only launcher now checks admission
+before setup and again before reserving a single turn. Its Blood parent
+supervises a fixed local process. Offline `dispatch-status` separates
+`process` from `launch_spent` and `turn_spent`. Use `cancel` to request
+shutdown. An `inspect` result is not permission to retry. Offline `collect`
+is status-only, even for `simulated` completion. The separate driver tests
+simulated settlement and one-time review publication. Status shows `usage`,
+`reported_tokens` and `collection` separately. `provider_confirmed` remains
+false. [Integrated offline validation](coding-validation.md) passed.
+Live dispatch (5D.5) is still blocked. Existing export permissions never apply.
+
+## Build order and exit tests
+
+### 5A — Prepare the worker packet
+
+Use an existing `work assign` document. Recompute its base using the same
+bounded input list as `work brief`. Copy only those inputs, the validated
+assignment and explicit return instructions into a separate delivery
+directory. Pin their names, sizes and digests in an owner-only manifest.
+Provide the trusted proposal packager separately; never use a binary from
+the snapshot. Do not include checkout history, environment, logs, absolute
+owner paths, credentials, prior answers or the owner's store. Treat source
+as private: local preparation does not authorize external delivery.
+
+**Exit:** reproduce the 4E packet from the original source without hand
+copying. Compare the complete delivered file list and hashes. Reject stale
+bases, oversized or unexpected inputs, links and partial publication.
+A repeat with identical inputs returns the existing packet; changed inputs
+cannot silently replace it. Test with paths containing spaces.
+
+### 5B — Collect a return before automating launch
+
+Define a single bounded return file published atomically in a dedicated
+drop directory. The worker never selects an owner-side path. Support an
+explicit manual delivery mode for an already approved external session;
+record launch as external, not as observed by Satori. Reuse the existing
+[proposal validation and import](work.md#exchange-a-worker-proposal) into
+a separate, initially empty private inbox. Keep dispatch metadata outside
+that inbox: authorization expects the proposal alone.
+
+Show the assignment ID, declared origin, proposal and candidate digests,
+bounded escaped diff preview, how to inspect the full diff and the next
+owner decision. Mark truncation. Do not interpret worker prose as a command.
+An absent return is pending until the deadline; reject late, conflicting,
+wrong-assignment, malformed or oversized returns. Preserve rejected evidence
+privately within limits. Never silently replace a reviewed proposal.
+
+**Exit:** replay the preserved 4E return against its original assignment,
+then test a mismatched return. Two collectors and a restart after import
+but before receipt publication must converge on one immutable proposal.
+No launch, candidate execution, attempt consumption or merge. This is the
+first usable release even if provider access remains blocked.
+
+### 5C — Launch one fixed local adapter
+
+Start with a trusted deterministic test worker, not a model. Bind the
+packet, adapter identity and digest, deadline, timeout and one launch
+allowance to the job. No arbitrary command strings or inherited secrets.
+Lock and publish the reservation before spawning. Release the lock during
+the worker's bounded run so status and cancellation remain usable.
+Persist bounded diagnostics and completion separately from the return.
+A disposable directory alone is not isolation. Never give an untrusted
+worker access to the owner's account or evidence.
+
+**Exit:** exercise successful delivery through automatic collection, no
+return, nonzero exit, cancellation, timeout, a process killed after
+reservation and two simultaneous dispatches. At most one launch. An
+uncertain launch remains spent: reconcile, never automatically relaunch.
+A late return or a return without trusted completion cannot turn an
+uncertain native dispatch into success. Do not call this AI integration.
+
+### 5D — Connect one real coding harness, conditionally
+
+First candidate: a subscription-backed Codex session, following the 4E
+workflow. Recheck the [supervised trial restrictions](supervised-trial.md)
+and applicable policy for this different task. Existing export-trial
+permissions do not authorize coding or source disclosure. Require explicit
+approval of the exact data and route, current quota and billing evidence,
+no paid fallback, demonstrated worker isolation, bounded termination and
+independent settlement under v1 or proven included-only enforcement
+and outstanding-hold checks under v2. If any prerequisite is missing,
+report the specific hold **before launch**. No provider substitution.
+
+**Exit:** one authorized run with a fresh session, no previous solution,
+no coaching and no manual packet transfer. Verify that Satori itself
+launched and collected it. A rejected or incorrect proposal is a worker
+outcome, not automatically an orchestration failure. Report the two
+separately. Only claim native AI dispatch after this live test.
+
+### 5E — Recover the owner decision
+
+**5E.2:** [The manual decision view](#read-a-manual-decision-view) is
+available without authorization. [5E.3](roadmap.md#5e3--local-operator-workspace)
+first tests uncoached navigation and owner action, then measures owner time
+against a fresh manual control. A manual result is not a live pilot.
+
+Custom manual orders end at review. Keeping a draft or requesting changes
+does not launch a worker or authorize a check. The steps below apply only
+to the original Candidate task with its supported verification recipe.
+
+From a fresh process, inspect dispatch status and the actual diff. Only
+after explicit owner review use the existing `authorize`, `verify` and
+`handoff` path. The worker allowance is independent of the two verification
+attempts. No import, timeout, recovery or worker claim grants permission
+to execute the replacement.
+
+**Exit:** demonstrate a complete live chain or label it blocked at 5D.
+Record manual transfers, interventions, owner setup and reconstruction time,
+and whether the owner can identify the next decision within two minutes.
+4E did not measure owner time; use a timed manual control before claiming a
+speedup. Keep fixture, manual and native-live results distinct.
+
+## State and scope
+
+Persist separate facts for delivery, launch, return, review and verification.
+A collected proposal is not an accepted change. Each status reports what
+is known, what is uncertain, remaining allowance and the next permitted
+action. Retain the owner-controlled records across restarts. No global
+deduplication across independent jobs is claimed.
+
+No daemon, Fleet scheduling, provider registry, automatic repair, retries,
+multi-file changes, work stealing or automatic merge in this increment.
+Start with **5A and 5B together**; do not wait for hosted access.

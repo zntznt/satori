@@ -1,0 +1,125 @@
+namespace satori
+
+// Only canonical owner-generated records are accepted. Never execute the
+// predicate to reconstruct evidence, even for a legacy or incomplete run.
+@derive(std.Json)
+struct ScopeClaim {
+    version: str,
+    recipe: str,
+    review: str,
+    plan: str,
+    grant: str,
+    decision: str,
+    file: str,
+    lines: str,
+    original_sha256: str,
+    proposal_sha256: str,
+}
+
+@derive(std.Json)
+struct ScopeResult {
+    version: str,
+    claim_sha256: str,
+    outcome: str,
+    reason: str,
+    checksum: str,
+}
+
+@derive(std.Json)
+struct ScopeEvidence {
+    phase: str,
+    format: str,
+    original_sha256: str,
+    proposal_sha256: str,
+    claim_sha256: str,
+    result_sha256: str,
+    reason: str,
+}
+
+fn empty_evidence() -> ScopeEvidence {
+    ScopeEvidence { phase: "not_started", format: "", original_sha256: "",
+        proposal_sha256: "", claim_sha256: "", result_sha256: "", reason: "" }
+}
+
+fn scope_claim(r: Eligibility, original: str, proposal: str) -> str {
+    std.json.encode(ScopeClaim {
+        version: "scope-claim-v1", recipe: r.check.clone(), review: r.revision.clone(),
+        plan: r.plan.clone(), grant: r.grant.clone(), decision: r.decision.clone(),
+        file: r.file.clone(), lines: r.lines.clone(),
+        original_sha256: original.clone(), proposal_sha256: proposal.clone(),
+    })
+}
+
+fn scope_result(claim: str, reason: str) -> str {
+    std.json.encode(ScopeResult { version: "scope-result-v1", claim_sha256: claim.clone(),
+        outcome: if reason == "outside_preserved" { "pass" } else { "mismatch" },
+        reason: reason.clone(),
+        checksum: hash(std.bytes.of_str("scope-result-v1:$claim:$reason")) })
+}
+
+fn scope_reason(reason: str) -> str {
+    if reason == "prefix" { return "Protected bytes before the allowed lines differ." }
+    if reason == "suffix" { return "Protected bytes after the allowed lines differ." }
+    if reason == "overlap" { return "Replacement too short to preserve both protected regions." }
+    if reason == "boundary" { return "The protected suffix no longer starts on a line boundary." }
+    if reason == "outside_preserved" { return "Both protected regions and their boundaries are intact." }
+    if reason == "legacy" { return "Earlier result: no location recorded." }
+    if reason == "missing_result" { return "Attempt reserved; no verified result. Do not retry." }
+    "No attempt recorded."
+}
+
+fn scope_evidence_text(r: Eligibility) -> str {
+    let e = r.evidence
+    let text = "Scope evidence: ${e.phase} | ${r.outcome} | ${r.health}\n${r.check} | ${r.file} lines ${r.lines}\n${scope_reason(e.reason)}\nPlan: ${r.plan}\nGrant: ${r.grant}\nDecision: ${r.decision}"
+    if !e.claim_sha256.is_empty() {
+        text.push("\nFormat: ${e.format}\nOriginal SHA-256: ${e.original_sha256}\nProposal SHA-256: ${e.proposal_sha256}\nClaim SHA-256: ${e.claim_sha256}\nResult SHA-256: ${e.result_sha256}")
+    }
+    text.push("\nFrozen review only. Not proof of correctness or permission to merge.")
+    text
+}
+
+fn recover_scope(dir: str, job: str, proposal: str, mut r: Eligibility) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let claimed = false
+    let finished = false
+    for f in std.sys.Fs.list(dir)? {
+        if !(f.kind is .File) { return false }
+        if f.name == "claim.json" { claimed = true }
+        else if f.name == "result.json" { finished = true }
+        else if f.name != ".satori-event.tmp" { return false }
+    }
+    // Before the atomic claim link, even a staging file grants no attempt.
+    if !claimed { return !finished }
+    let original = fingerprint("$job/delivery/source/${r.file}")?
+    let claim = fingerprint("$dir/claim.json")?
+    let key = scope_key(r)
+    let legacy = claim == hash(std.bytes.of_str(std.json.encode(key)))
+    if !legacy && claim != hash(std.bytes.of_str(scope_claim(r, original, proposal))) { return false }
+    r.permission = "consumed"
+    r.outcome = "interrupted"
+    r.evidence = ScopeEvidence {
+        phase: "interrupted", format: if legacy { "legacy" } else { "v1" },
+        original_sha256: original.clone(), proposal_sha256: proposal.clone(),
+        claim_sha256: claim.clone(), result_sha256: "", reason: "missing_result",
+    }
+    if !finished { return true }
+    let result = fingerprint("$dir/result.json")?
+    if legacy {
+        if result == hash(std.bytes.of_str(std.json.encode("$key:pass"))) { r.outcome = "pass" }
+        else if result == hash(std.bytes.of_str(std.json.encode("$key:mismatch"))) { r.outcome = "mismatch" }
+        else { return false }
+        r.evidence.reason = "legacy"
+    } else {
+        for reason in ["outside_preserved", "prefix", "suffix", "boundary", "overlap"] {
+            if result == hash(std.bytes.of_str(scope_result(claim, reason))) {
+                r.outcome = if reason == "outside_preserved" { "pass" } else { "mismatch" }
+                r.evidence.reason = reason.clone()
+                break
+            }
+        }
+        if r.outcome == "interrupted" { return false }
+    }
+    r.evidence.phase = "completed"
+    r.evidence.result_sha256 = result.clone()
+    true
+}

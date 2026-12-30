@@ -1,0 +1,144 @@
+namespace satori
+
+// Parsing is deterministic for receipt replay. Only a fresh permission
+// and the actual comparison consult the clock.
+fn scope_expiry(text: str) -> i64 {
+    if text.is_empty() || text.len() > 12 { return 0 }
+    let end = std.json.decode<i64>(text) ?? return 0
+    if end <= 0 || text != "$end" { return 0 }
+    end
+}
+
+fn scope_granted(state: OwnerState) -> str {
+    let token = ""
+    for r in state.records {
+        if r.action.kind == "allow_scope_check" { token = r.token.clone() }
+        if r.action.kind == "revoke_scope_check" { return "revoked" }
+    }
+    token
+}
+
+fn owner_choices(health: str, state: OwnerState) -> Vec<str> {
+    let options = base_choices(health, state)
+    if !has_followup(state) || !state.disposition.is_empty() { return options }
+    let grant = scope_granted(state)
+    let count = state.records.len()
+    if grant.is_empty() {
+        if health == "current" && !state.deferred && count <= 125 { options.push("allow_scope_check") }
+    } else if grant != "revoked" {
+        // Leave space for revocation, resumption and an answer.
+        if !state.deferred && count >= 125 {
+            options = []
+            if health == "current" { options = ["keep_draft", "request_changes"] }
+        }
+        options.push("revoke_scope_check")
+    }
+    options
+}
+
+// Freeze both outside byte ranges, including line delimiters. The suffix
+// must still begin on a line boundary, even if the entire range was deleted.
+fn compare_scope(original: str, replacement: str, lines: str) -> str {
+    let last = scope_end(lines)
+    let colon = lines.find(":") ?? return ""
+    let first = std.json.decode<u64>(lines[0..colon]) ?? return ""
+    let left: u64 = 0
+    let right = original.len()
+    let line: u64 = 1
+    for i in 0..original.len() {
+        if original.byte(i) == 10 {
+            if line == last { right = i + 1; break }
+            line += 1
+            if line == first { left = i + 1 }
+        }
+    }
+    let tail = original.len() - right
+    if line != last { return "" }
+    if replacement.len() < left + tail { return "overlap" }
+    if !replacement.starts_with(original[0..left]) { return "prefix" }
+    if !replacement.ends_with(original[right..original.len()]) { return "suffix" }
+    let split = replacement.len() - tail
+    if tail > 0 && split > 0 && replacement.byte(split - 1) != 10 { return "boundary" }
+    "outside_preserved"
+}
+
+fn scope_key(r: Eligibility) -> str {
+    hash(std.bytes.of_str("${r.check}:${r.revision}:${r.plan}:${r.grant}:${r.decision}"))
+}
+
+fn scope_progress(store: str, job: str, proposal: str, state: OwnerState, mut r: Eligibility) -> bool
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    for a in state.records {
+        if a.action.kind == "allow_scope_check" {
+            r.grant = a.token.clone()
+            r.expires_unix = scope_expiry(a.action.text)
+            r.permission = "active"
+        }
+        if a.action.kind == "revoke_scope_check" { r.permission = "revoked" }
+    }
+    let dir = "$store/.history/.scope-${r.id}"
+    if std.sys.Fs.exists(dir)? {
+        if !owner_dir(dir)? || state.disposition != "keep_draft" || r.permission != "active" { return false }
+        if !recover_scope(dir, job, proposal, mut r)? { return false }
+    }
+    if r.permission == "active" {
+        if now_s() >= r.expires_unix { r.permission = "expired" }
+        else if !state.disposition.is_empty() { r.permission = "closed" }
+    }
+    if r.status == "decision_met" {
+        r.next = "No check ran. Permission cannot be added after the decision."
+        if r.outcome == "pass" { r.next = "Scope passed. Outside bytes match; correctness and merge remain unverified." }
+        if r.outcome == "mismatch" { r.next = "Scope mismatch. ${scope_reason(r.evidence.reason)} Inspect the full change." }
+        if r.outcome == "interrupted" { r.next = "Comparison interrupted. No verified result or automatic retry." }
+    } else if r.status == "awaiting_decision" && r.permission == "none" {
+        r.next = "To compare scope, allow one check before Keep draft. Otherwise only the decision is recorded."
+    } else if r.status == "awaiting_decision" && r.permission == "active" {
+        r.next = "Keep draft triggers one comparison before Unix ${r.expires_unix}. Revoke to prevent it."
+    } else if r.status == "awaiting_decision" {
+        r.next = "Permission is ${r.permission}. Keep draft records your decision without a comparison."
+    }
+    true
+}
+
+// Called only on the fresh Keep edge, with workspace and job locked.
+// The owner receipt is already durable. Neither opening nor replay dispatches.
+fn run_scope(store: str, entry: Registration, receipt: OwnerReceipt) -> bool
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(state) = replay_owner(store, review_target(entry))? else { return false }
+    let grant = scope_granted(state)
+    if grant.is_empty() || grant == "revoked" { return true }
+    if state.head != receipt.token || state.disposition != "keep_draft" || !has_followup(state) { return false }
+    let job = entry.job
+    let .Some(item) = inspect_locked(store, job, 4096)? else { return false }
+    if item.revision != entry.revision || item.view.base_state != "current" { return false }
+    let r = followup_state(entry, item.view, state)
+    if !r.decision_eligible || !scope_fits(job, r.file, r.lines)? { return false }
+    for a in state.records {
+        if a.token == grant { r.expires_unix = scope_expiry(a.action.text) }
+    }
+    r.grant = grant.clone()
+    if now_s() >= r.expires_unix { return true }
+    let original_key = fingerprint("$job/delivery/source/${r.file}")?
+    let claim = scope_claim(r, original_key, item.view.review.proposal)
+    if now_s() >= r.expires_unix { return true }
+    let dir = "$store/.history/.scope-${entry.id}"
+    if std.sys.Fs.exists(dir)? { return false }
+    std.sys.Fs.create_dir_mode(dir, 448)?
+    if !owner_dir(dir)? { return false }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str("$store/.history"))?
+    save_event(dir, "claim", claim)?
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$job/delivery/source/${r.file}", 131072)?
+    if hash(raw.view_of()) != original_key { return false }
+    let original = raw.to_str() ?? return false
+    let data = std.sys.Fs.read_regular_bounded_nofollow("$job/inbox/proposal.json", 1048576)?
+    if hash(data.view_of()) != item.view.review.proposal { return false }
+    let decoded = try std.json.decode_bytes<WorkProposal>(data.view_of())
+    let .Ok(p) = decoded else { return false }
+    let .Some(check) = inspect_locked(store, job, 4096)? else { return false }
+    if check.revision != entry.revision || check.view.base_state != "current" ||
+        fingerprint("$job/delivery/source/${r.file}")? != hash(raw.view_of()) || now_s() >= r.expires_unix { return false }
+    let reason = compare_scope(original, p.replacement, r.lines)
+    if reason.is_empty() { return false }
+    save_event(dir, "result", scope_result(hash(std.bytes.of_str(claim)), reason))?
+    true
+}

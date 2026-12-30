@@ -1,0 +1,57 @@
+namespace satori
+
+// One task, one file. The provider never chooses paths, identity, permissions
+// or digests. This projection deliberately omits the private job and ledger.
+@derive(std.Json)
+struct AdapterTask {
+    assignment: WorkAssignment,
+    source: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct WorkerEdit {
+    id: str,
+    before: str,
+    after: str,
+    evidence: str,
+}
+
+fn adapter_task(d: Delivery) -> Option<AdapterTask> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let a = d.assignment
+    if !identifier(a.id) || std.json.encode(a) != std.json.encode(assignment_for(a.id, a.base)) ||
+        work_revision(d.root, "")? != a.base { return .None }
+    let root = "${d.job}/delivery/source"
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$root/src/satori.blood", 65536)?
+    let source = bytes.to_str() ?? ""
+    if source.is_empty() || work_manifest(root, "", a.base, hash(bytes.view_of()))? != a.base { return .None }
+    .Some(AdapterTask { assignment: a.clone(), source: move source })
+}
+
+fn worker_return(a: WorkAssignment, replacement: str, evidence: str, author: str, origin: str) -> Option<WorkProposal> {
+    let p = WorkProposal {
+        version: "satori-proposal-v1", assignment: hash(std.bytes.of_str(std.json.encode(a))),
+        base: a.base.clone(), file: a.file.clone(), author: author.clone(), origin: origin.clone(),
+        evidence: evidence.clone(), replacement: replacement.clone(), digest: hash(std.bytes.of_str(replacement)),
+    }
+    if !proposal_ok(a, p) { return .None }
+    .Some(move p)
+}
+
+// Require a single exact edit, including overlapping occurrences. Assemble
+// the complete replacement locally, not by trusting a worker-supplied path.
+fn apply_worker_edit(task: AdapterTask, edit: WorkerEdit, origin: str) -> Option<WorkProposal> {
+    if edit.id != task.assignment.id || edit.before.is_empty() || edit.before == edit.after { return .None }
+    let pos = task.source.find(edit.before) ?? return .None
+    let tail = pos + edit.before.len()
+    let skip: u64 = 1
+    while pos + skip < tail && task.source.byte(pos + skip) >= 128 && task.source.byte(pos + skip) < 192 {
+        skip += 1
+    }
+    let rest = task.source[pos + skip..task.source.len()]
+    if (rest.find(edit.before) ?? rest.len()) < rest.len() { return .None }
+    let replacement = task.source[0..pos].clone()
+    replacement.push(edit.after)
+    replacement.push(task.source[tail..task.source.len()])
+    worker_return(task.assignment, replacement, edit.evidence, "coding-worker", origin)
+}

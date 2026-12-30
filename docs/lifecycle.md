@@ -1,30 +1,40 @@
 # The life of an objective
 
-An objective can outlive permission to pursue it.
+An objective can outlive permission to pursue it. A session can end while both remain in force.
 
-| Question | Record | Example |
+## Proposed model
+
+Preserve six distinctions. A versioned brief, runner history, evidence bundle and review receipt might suffice. These are not six required storage systems or a description of the current file format.
+
+| Concept | Question | Export example |
 | --- | --- | --- |
-| Why do we care? | Intent | Restore confidence before a release. |
-| What should be established? | Objective | Explain a regression. |
-| What must survive replanning? | Commitment | Reproduce the failure, compare against a control, justify the explanation. Owner accepts. |
-| What may happen now? | Delegation | Two attempts until morning, no publication. |
-| How might we proceed? | Plan | Inspect the fixture, run the comparison, review the finding. |
-| What happened? | Attempt | The required input was missing. |
-| What can we conclude? | Evaluation | The cause is still unknown. |
+| Objective | What should we establish, and which decision would it change? | Locate a regression before deciding whether to release. |
+| Commitment revision | Which criteria, methods and stopping rules bind the work? Who judges fulfillment? | Compare against a control and distinguish upstream from serializer changes. Owner judges. |
+| Delegation | Which actions and alternatives may proceed, on what inputs, until when and at what cost? | Two local attempts until morning. No publication. |
+| Attempt | What was reserved, tried, observed and spent? Which effects remain uncertain? | First attempt blocked by a missing fixture. |
+| Review packet | Which terms, subject revision and evidence are presented together? | Schema check and comparison for the pinned candidate. |
+| Decision | Who accepted or rejected what, on which packet, and why? | Owner accepts a separately scoped comparison packet. The causal commitment remains open. |
 
-A model, harness, context and tools can form an agent for one attempt. Its session is useful for continuity. It is not the owner of the commitment, the proof of success or the source of authority.
+A replaceable plan proposes a route. Reordering independent checks can be replanning. Selecting a favorable sample after seeing results changes what the method can establish. Record the deviation; amending the commitment cannot retroactively make an exploratory finding confirmatory.
 
-## Decisions at a handoff
+A model, harness, context and tools can form an agent for one attempt. A mode selects among permitted actions. A work type supplies methods and criteria. An assessment interprets evidence; a handoff presents what a successor needs. None of these grants authority.
 
-1. Preserve observations against the exact inputs. If an external effect may have occurred but its acknowledgment is missing, reconcile before retrying. If reconciliation needs new authority, ask.
-2. Respect pauses, revocations and deadlines. Cancellation doesn't undo earlier effects.
-3. Evaluate the approved subject. Missing, contradictory and negative evidence mean different things. Report disagreement rather than taking the last answer.
-4. If criteria are met, ask the designated acceptor. Acceptance applies to one packet. It grants no additional authority.
-5. Otherwise check scope, allowance, budget and dependencies before continuing. An explicitly eligible fallback may advance a different part of the plan. Report the original blocker even if the fallback succeeds.
-6. If no action is eligible, explain what would change that. Don't burn inference waiting for a condition software can observe.
+## Proposed invariants at a handoff
 
-Changing the order of tests is replanning. Requesting more attempts is an amendment. Pursuing an unrelated discovery is a new objective.
+1. **Account for effects.** A lost reply proves neither failure nor cancellation. Reconcile before retrying. If reconciliation needs new permission, ask. A pause or revocation does not undo earlier effects.
+2. **Preserve expenditure.** Replacing a worker, moving machines or revising evidence cannot replenish or redirect an allowance. Recheck authority, resources and access together in the actual execution environment.
+3. **Explain changes.** Compare explicitly related snapshots. Show additions, withdrawals, reasons and affected claims. Distinguish missing, negative and conflicting observations. An omitted contradiction is not a resolved conflict; withdrawing support does not establish the opposite.
+4. **Name the judgment.** Report delivery, support for the claim and permission to act separately. Keep old decisions historical when review identity changes. Acceptance does not authorize release; rejection does not authorize retry.
+5. **Choose a bounded next step.** Continue only if eligible. An approved alternative may advance another part of the plan without resolving the original blocker. Record unrelated discoveries separately. Explain what would change a hold; interrupt the owner only for a consequential choice or required report.
 
-## Two different experiments
+## What the local pilot actually checks
 
-[Lifecycle](../experiments/lifecycle.mjs) assumes evidence and permissions have already been evaluated. It explores a single quiet decision point. [Acceptance](../experiments/acceptance/README.md) examines whether a particular result can count. These are separate sketches, not an integrated state machine. Neither verifies authority, persists history or dispatches work. In particular, rejection and conflict must remain explicit in a future integration, not be collapsed into a generic review request.
+[Assessment](assess.md) checks snapshots and declared origins. A digest identifies content; it does not prove a check ran. Disjoint origin labels do not verify independent collection.
+
+[Recovery](recovery.md) serializes cooperative claimants in one canonical run directory. A copy is not a shared reservation. Recovery pins raw packet bytes; formatting alone may stop dispatch even when the decoded review identity is unchanged. A late pinned fixture demonstrates recovery, not revision.
+
+[Owner decisions](decide.md) bind to an exact packet, not arbitrary subsets of its claims. Keep inputs stable and the private store inaccessible to workers. A store writer can impersonate the owner. The worker handoff does not read that store or reconcile [supervised usage](supervisor.md).
+
+The [lifecycle sketch](../experiments/lifecycle.mjs) assumes evidence and permission have already been evaluated. The [acceptance exercise](../experiments/acceptance/README.md) examines whether results count. Neither is an integrated dispatcher. Preserve rejection and conflict as distinct outcomes in any integration.
+
+[Decision register](decisions.md) · [Proposed counterexamples](casebook.md)

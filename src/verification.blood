@@ -1,0 +1,98 @@
+namespace satori
+
+// One owner-controlled inbox is one allowance. No worker-supplied paths.
+// An authorization pins the imported bytes, the fixed recipe and both trees.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct VerificationGrant {
+    assignment: WorkAssignment,
+    proposal: str,
+    verifier: str,
+    plan: PairBrief,
+}
+
+fn claim_binding(auth: str, key: str) -> str {
+    if auth.is_empty() { return key.clone() }
+    hash(std.bytes.of_str("verification-v1:$auth:$key"))
+}
+
+fn approval_current(dir: str, auth: str, plan: PairBrief) -> bool needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/authorization.json", 32768) ?? return false
+    if hash(bytes.view_of()) != auth { return false }
+    let parsed = try std.json.decode_bytes<VerificationGrant>(bytes.view_of())
+    let .Ok(g) = parsed else { return false }
+    std.json.encode(g.plan) == std.json.encode(plan) && plan.after.source == "$dir/candidate" &&
+        g.proposal == (fingerprint("$dir/proposal.json") ?? "")
+}
+
+// The caller holds the exclusive inbox lock. No Process capability here.
+fn authorize_proposal(dir: str, args: Vec<str>, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let root = args[2]
+    let key = args[4]
+    let expiry = try std.json.decode<i64>(args[5])
+    let .Ok(deadline) = expiry else { return invalid("expected Unix deadline", json)? }
+    if !root.starts_with("/") || !digest(key) || deadline <= now_s() || std.sys.Fs.list(dir)?.len() != 1 {
+        return invalid("expected original source, reviewed digest, future deadline and unused proposal inbox", json)?
+    }
+    let .Some(a) = read_assignment(args[3])? else { return invalid("invalid assignment", json)? }
+    if manual_order(a) { return invalid("manual review only; no matching verification recipe", json)? }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/proposal.json", 1048576)?
+    if hash(raw.view_of()) != key { return invalid("reviewed proposal digest mismatch", json)? }
+    let decoded = try std.json.decode_bytes<WorkProposal>(raw.view_of())
+    let .Ok(p) = decoded else { return invalid("invalid proposal", json)? }
+    if !proposal_ok(a, p) { return invalid("wrong assignment or proposal", json)? }
+    let expected = work_manifest(root, "", a.base, p.digest)?
+    if !digest(expected) || expected == a.base { return invalid("stale base or unchanged proposal", json)? }
+    let dest = "$dir/candidate"
+    let plan = PairBrief {
+        before: WorkTarget { source: root.clone(), revision: a.base.clone() },
+        after: WorkTarget { source: dest.clone(), revision: expected.clone() },
+        check: check_name(), attempts: 2, expires_unix: deadline,
+    }
+    let grant = VerificationGrant {
+        assignment: a.clone(), proposal: key.clone(), verifier: verifier_id()?, plan: plan.clone(),
+    }
+    let data = std.json.encode(grant)
+    if data.len() > 32768 { return invalid("authorization too large", json)? }
+    for path in [dest.clone(), "$dest/src", "$dest/examples", "$dest/examples/export"] {
+        std.sys.Fs.create_dir_mode(path, 448)?
+    }
+    if work_manifest(root, dest, a.base, p.digest)? != expected { return invalid("base changed while staging", json)? }
+    work_write("$dest/src/satori.blood", std.bytes.of_str(p.replacement))?
+    if !target_current(plan.after) || fingerprint("$dir/proposal.json")? != key ||
+        std.sys.Fs.exists("$dir/cancelled")? || now_s() >= deadline {
+        return invalid("candidate or approval changed during staging; inspect inbox", json)?
+    }
+    save_event(dir, "authorization", data)?
+    let auth = hash(std.bytes.of_str(data))
+    if json { send("{\"authorization\":\"$auth\",\"grant\":${data}}")? }
+    else { send("Authorized comparison only: $auth\nNo builds started. Use work verify AUTH_SHA INBOX.")? }
+    0
+}
+
+fn verify_proposal(dir: str, expected: str, advance: bool, handoff: bool, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/authorization.json", 32768)?
+    let auth = hash(raw.view_of())
+    if advance && expected != auth { return invalid("expected original authorization digest", json)? }
+    let parsed = try std.json.decode_bytes<VerificationGrant>(raw.view_of())
+    let .Ok(g) = parsed else { return invalid("invalid authorization", json)? }
+    let plan = g.plan
+    if !pair_valid(plan) || plan.attempts != 2 || plan.before.revision != g.assignment.base ||
+        !approval_current(dir, auth, plan) { return invalid("proposal or authorization changed", json)? }
+    if std.sys.Fs.exists("$dir/verification-a.json")? {
+        let owner = if handoff { dir.clone() } else { "" }
+        return pair_read(dir, advance, std.json.encode(plan), auth, owner, json)?
+    }
+    if handoff { return owner_pending(dir, g, auth, json)? }
+    if std.sys.Fs.exists("$dir/cancelled")? { return invalid("cancelled before verification", json)? }
+    if std.sys.Fs.list(dir)?.len() != 3 { return invalid("unexpected inbox evidence; reconcile before execution", json)? }
+    if !advance {
+        if json { send("{\"status\":\"not_started\",\"authorization\":\"$auth\",\"spent\":0}")? }
+        else { send("Verification not started. No attempts spent.")? }
+        return 3
+    }
+    if g.verifier != verifier_id()? { return invalid("restore the authorized verifier", json)? }
+    pair_start(dir, plan, true, auth, json)?
+}

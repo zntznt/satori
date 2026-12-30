@@ -1,0 +1,41 @@
+namespace satori
+
+// Offline stand-in only. The CLI never accepts these assertions for live use.
+// Requiring a locked route until expiry is stronger than inspecting a balance.
+fn simulated_bounds(v: std.json.Value, t: CodingTerms) -> bool {
+    let b = field(v, "included_only")
+    label(b, "source") == "offline-control-v2" && label(b, "route") == t.route &&
+        number(b, "locked_until") >= t.expires && flag(b, "immutable", true) &&
+        flag(b, "credits_disabled", true) && flag(b, "overages_disabled", true) &&
+        flag(b, "alternate_billing_disabled", true) && flag(v, "automatic_reload_off", true) &&
+        flag(v, "paid_fallback_off", true)
+}
+
+// Reconstruct the admission facts pinned by the parent. This checks historical
+// coverage, not today's account state. A fresh snapshot cannot replace them.
+fn review_policy(d: Delivery, packet: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = d.job
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/coding-consent.json", 32768)?
+    let parsed = try std.json.decode_bytes<CodingConsent>(raw.view_of())
+    let .Ok(c) = parsed else { return "" }
+    let t = c.terms
+    if c.reviewed != hash(std.bytes.of_str(std.json.encode(t))) || t.packet != packet ||
+        t.assignment != d.assignment.id || t.turns != 1 || t.expires > d.deadline { return "" }
+    if t.policy == "coding-v1-offline" { return t.policy.clone() }
+    if !included_review(t.policy) || t.route != "codex-app-server/chatgpt/subscription-only/no-fallback" { return "" }
+    let launch = std.sys.Fs.read_regular_bounded_nofollow("$dir/coding-launch.json", 4096)?
+    let record = try std.json.decode_bytes<CodingLaunch>(launch.view_of())
+    let .Ok(l) = record else { return "" }
+    let obs = std.sys.Fs.read_regular_bounded_nofollow("$dir/offline-observations.json", 65536)?
+    if l.consent != hash(raw.view_of()) || l.observations != hash(obs.view_of()) ||
+        l.started < c.approved_at || l.started >= t.expires { return "" }
+    let v = std.json.Value.parse_bytes(obs.view_of()) ?? .Null
+    let holds: Vec<str> = []
+    check_observations(v, c, l.consent, l.started, d, mut holds)
+    if !holds.is_empty() { return "" }
+    if std.sys.Fs.exists("$dir/coding-turn.json")? && std.sys.Fs.exists("$dir/coding-completion.json")? {
+        let .Some(end) = settlement_end(dir)? else { return "" }
+        if end.finished >= t.expires || end.finished < l.started || end.elapsed_ms >= 80000 { return "" }
+    }
+    t.policy.clone()
+}

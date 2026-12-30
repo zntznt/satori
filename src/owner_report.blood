@@ -1,0 +1,117 @@
+namespace satori
+
+// These declarations come from the return, not the verifier.
+@derive(std.Json)
+struct DeclaredWorker {
+    author: str,
+    origin: str,
+    evidence: str,
+}
+
+@derive(std.Json)
+struct OwnerSummary {
+    assignment: WorkAssignment,
+    declared: DeclaredWorker,
+    proposal: str,
+    replacement_digest: str,
+    finding: str,
+    limits: str,
+    merge_authorized: bool,
+}
+
+fn owner_pending(dir: str, g: VerificationGrant, auth: str, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.name != "proposal.json" && entry.name != "candidate" &&
+            entry.name != "authorization.json" && entry.name != "cancelled" {
+            return invalid("unexpected evidence without a reservation; reconcile the inbox", json)?
+        }
+    }
+    let h = PairReport { plan: g.plan.clone(), authorization: auth.clone(), status: "", spent: 0,
+        remaining: g.plan.attempts, results: [], next: "" }
+    if std.sys.Fs.exists("$dir/cancelled")? {
+        return pair_emit(dir, mut h, "cancelled", "Review cancellation with the owner.", json)?
+    }
+    if now_s() >= g.plan.expires_unix {
+        return pair_emit(dir, mut h, "expired", "Request a new deadline from the owner.", json)?
+    }
+    if !target_current(g.plan.before) || !target_current(g.plan.after) {
+        return pair_emit(dir, mut h, "stale", "Restore the approved source and candidate.", json)?
+    }
+    if (verifier_id() ?? "") != g.verifier {
+        return pair_emit(dir, mut h, "blocked", "Restore the authorized verifier.", json)?
+    }
+    pair_emit(dir, mut h, "not_started", "Use work verify with the original authorization digest and trusted tools.", json)?
+}
+
+fn owner_finding(h: PairReport) -> str {
+    if h.status == "passed" {
+        return "Proposal text and JSON matched the candidate file digest on both tested inputs."
+    }
+    if h.status == "failed" { return "The proposal failed the candidate digest check." }
+    if h.status == "stale" { return "Inputs or builds changed. Recorded outcomes are historical only." }
+    if h.status == "reconcile" { return "Completion is uncertain. The reserved attempt remains spent." }
+    "No completed verification of the proposal is established."
+}
+
+// Called only under the inbox lock. No process or environment capability.
+fn owner_report(dir: str, h: PairReport, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/authorization.json", 32768)?
+    let parsed = try std.json.decode_bytes<VerificationGrant>(raw.view_of())
+    let .Ok(g) = parsed else { return invalid("invalid grant", json)? }
+    let a = g.assignment
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/proposal.json", 1048576)?
+    let decoded = try std.json.decode_bytes<WorkProposal>(bytes.view_of())
+    let .Ok(p) = decoded else { return invalid("invalid proposal", json)? }
+    if hash(raw.view_of()) != h.authorization || hash(bytes.view_of()) != g.proposal ||
+        !identifier(a.id) || std.json.encode(a) != std.json.encode(assignment_for(a.id, h.plan.before.revision)) ||
+        !proposal_ok(a, p) || !digest(g.verifier) {
+        return invalid("assignment, grant and proposal do not agree", json)?
+    }
+    if (h.status == "passed" || h.status == "failed" || h.status == "ready" || h.status == "not_started") &&
+        (work_manifest(h.plan.before.source, "", a.base, p.digest) ?? "") != h.plan.after.revision {
+        return invalid("reviewed replacement does not match the comparison", json)?
+    }
+    if h.spent > 0 {
+        let first = std.sys.Fs.read_regular_bounded_nofollow("$dir/verification-a.json", 32768)?
+        let start = try std.json.decode_bytes<PairStart>(first.view_of())
+        let .Ok(c) = start else { return invalid("invalid first reservation", json)? }
+        if c.verifier != g.verifier { return invalid("reservation used a different verifier", json)? }
+    }
+    for result in h.results {
+        if (result.outcome == "passed") != (result.detail == "text and JSON match both candidate digests") {
+            return invalid("inconsistent verification outcome", json)?
+        }
+    }
+    let summary = OwnerSummary {
+        assignment: a.clone(), proposal: g.proposal.clone(), replacement_digest: p.digest.clone(),
+        declared: DeclaredWorker { author: p.author.clone(), origin: p.origin.clone(), evidence: p.evidence.clone() },
+        finding: owner_finding(h), limits: "Worker claims and other behavior are unverified. No merge authorized.",
+        merge_authorized: false,
+    }
+    if json {
+        // Preserve the existing comparison fields at the top level.
+        let frame = std.json.encode(h)
+        let prefix = frame[0..frame.len() - 1]
+        send("$prefix,\"owner\":${std.json.encode(summary)}}")?
+    } else {
+        let text = "Assignment ${a.id} | ${h.status}\n${a.objective}\nChange: ${a.file}\n"
+        text.push("Declared by ${p.author} (${p.origin}): ${std.json.encode(p.evidence)}\n")
+        for i in 0..2 {
+            let label = if i == 0 { "Original" } else { "Proposal" }
+            let revision = if i == 0 { h.plan.before.revision.clone() } else { h.plan.after.revision.clone() }
+            text.push("$label $revision: ")
+            if i < h.results.len() {
+                let r = h.results[i]
+                text.push("${r.outcome} — ${std.json.encode(r.detail)}\n")
+            } else if i < h.spent { text.push("reserved, completion unknown\n") }
+            else { text.push("not run\n") }
+        }
+        text.push("Attempts: ${h.spent}/${h.plan.attempts} spent; ${h.remaining} remaining\n")
+        text.push("Finding: ${summary.finding}\n${summary.limits}\n")
+        text.push("Proposal record: ${g.proposal}\nAuthorization: ${h.authorization}\nNext: ${h.next}")
+        send(text)?
+    }
+    if h.status == "ready" || h.status == "passed" { 0 } else { 3 }
+}

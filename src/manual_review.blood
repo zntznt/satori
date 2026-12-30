@@ -1,0 +1,118 @@
+namespace satori
+
+// A single changed span, not a minimal edit script. Matching full lines
+// outside the span are omitted. Preserve newline and UTF-8 boundaries.
+@derive(std.Json)
+struct ReviewSpan {
+    line: u64,
+    before: str,
+    after: str,
+    truncated: bool,
+}
+
+fn review_span(original: str, replacement: str, start: u64, line: u64, limit: u64) -> ReviewSpan {
+    let suffix: u64 = 0
+    let common: u64 = 0
+    while suffix < original.len() - start && suffix < replacement.len() - start {
+        let a = original.len() - suffix - 1
+        let b = replacement.len() - suffix - 1
+        if original.byte(a) != replacement.byte(b) { break }
+        suffix += 1
+        if (a == start || original.byte(a - 1) == 10) && (b == start || replacement.byte(b - 1) == 10) {
+            common = suffix
+        }
+    }
+    let old = original[start..original.len() - common]
+    let new_text = replacement[start..replacement.len() - common]
+    let left = std.bytes.utf8_safe_prefix_len(std.bytes.of_str(old), limit)
+    let right = std.bytes.utf8_safe_prefix_len(std.bytes.of_str(new_text), limit)
+    ReviewSpan { line: line, before: old[0..left].clone(), after: new_text[0..right].clone(),
+        truncated: left < old.len() || right < new_text.len() }
+}
+
+// JSON quoting keeps newlines and terminal controls out of the surrounding
+// report. Also neutralize Unicode line breaks and directional overrides.
+fn review_quote(value: str) -> str {
+    let text = ""
+    for c in std.json.encode(value).chars() {
+        if (c >= 127 && c <= 159) || (c >= 8232 && c <= 8238) || (c >= 8294 && c <= 8297) {
+            text.push("[control]")
+        } else { std.text.push_scalar(mut text, c) }
+    }
+    text
+}
+
+// Prefix and quote each line separately so a source line cannot pose as
+// owner guidance. Bound vertical output even for thousands of blank lines.
+fn review_lines(prefix: str, value: str) -> str {
+    let out = ""
+    let start: u64 = 0
+    let count: u64 = 0
+    for i in 0..value.len() {
+        if value.byte(i) == 10 {
+            out.push("$prefix ${review_quote(value[start..i])}\n")
+            start = i + 1
+            count += 1
+            if count == 24 && start < value.len() {
+                out.push("$prefix ... more lines in JSON or the full diff\n")
+                return out.clone()
+            }
+        }
+    }
+    if start < value.len() { out.push("$prefix ${review_quote(value[start..value.len()])} [end of excerpt]\n") }
+    out
+}
+
+@derive(std.Json)
+struct ManualDecision {
+    status: str,
+    launch: str,
+    review: ProposalReview,
+    preview: ReviewSpan,
+    change: ReviewSpan,
+    objective: str,
+    constraints: str,
+    acceptance: str,
+    unverified_evidence: str,
+    base_state: str,
+    usage: str,
+    check: str,
+    next: str,
+}
+
+fn manual_decision(a: WorkAssignment, r: ProposalReview, p: WorkProposal, preview: ReviewSpan,
+    change: ReviewSpan, base_state: str) -> ManualDecision {
+    let current = base_state == "current"
+    let status = if current { "review" } else { "blocked" }
+    let next = if current {
+        "Manual review only: compare delivery/source/${r.file} with inbox/proposal.json. Decide whether to keep the draft or request changes."
+    } else if base_state == "stale" {
+        "Stop. The checkout changed. Reissue the order against the current base before considering this change."
+    } else {
+        "Stop. Restore access to the original checkout and check status again."
+    }
+    ManualDecision {
+        status: status.clone(), launch: "external_unobserved", review: r.clone(),
+        preview: preview.clone(), change: change.clone(), objective: a.objective.clone(),
+        constraints: a.constraints.clone(), acceptance: a.acceptance.clone(),
+        unverified_evidence: p.evidence.clone(), base_state: base_state.clone(),
+        usage: "unknown", check: a.check.clone(), next: next.clone(),
+    }
+}
+
+fn manual_decision_text(view: ManualDecision) -> str {
+    let r = view.review
+    let change = view.change
+    let text = "${r.id} | ${view.status} | ${r.file} | base: ${view.base_state}\n"
+    text.push("Objective: ${review_quote(view.objective)}\nConstraints: ${review_quote(view.constraints)}\n")
+    text.push("Acceptance: ${review_quote(view.acceptance)}\n")
+    text.push("Declared by ${r.author} (${r.origin}), unverified: ${review_quote(view.unverified_evidence)}\n")
+    text.push("Checked: frozen packet and proposal digests. Manual delivery; launch unobserved, usage unknown.\n")
+    text.push("No verification recipe. Not verified or authorized for execution or merge.\n")
+    text.push("Next: ${view.next}\n\n")
+    text.push("Change against frozen source from line ${change.line} (truncated: ${change.truncated}):\n")
+    text.push(review_lines("-", change.before))
+    text.push(review_lines("+", change.after))
+    text.push("Base: ${r.base}\nCandidate: ${r.candidate}\nProposal: ${r.proposal}")
+    text
+}

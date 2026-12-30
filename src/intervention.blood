@@ -1,0 +1,295 @@
+namespace satori
+
+// Single trusted local operator. The preview is the entire proposed record.
+// Its digest binds the confirmation to this review, history and effect;
+// it is a concurrency check, not a credential or an execution grant.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Intervention {
+    version: str,
+    actor: str,
+    scope: str,
+    id: str,
+    revision: str,
+    health: str,
+    sequence: u64,
+    previous: str,
+    kind: str,
+    text: str,
+    effect: str,
+    attention: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct OwnerReceipt {
+    token: str,
+    action: Intervention,
+}
+
+struct OwnerState {
+    head: str,
+    disposition: str,
+    deferred: bool,
+    records: Vec<OwnerReceipt>,
+}
+
+fn initial_owner() -> OwnerState {
+    OwnerState { head: "", disposition: "", deferred: false, records: [] }
+}
+
+// A blocker stays visible even when its owner's attention is deferred.
+// Historical decisions never substitute for a review of a different base.
+fn owner_attention(health: str, state: OwnerState) -> str {
+    if state.deferred { return "deferred" }
+    if health != "current" { return "resolve_blocker" }
+    if !state.disposition.is_empty() { return "answered" }
+    "needs_review"
+}
+
+fn base_choices(health: str, state: OwnerState) -> Vec<str> {
+    let count = state.records.len()
+    if count >= 128 { return [] }
+    if state.deferred { return ["resume"] }
+    // Do not let notes or deferral consume the last opportunity to
+    // answer. Even a historical review might become current again.
+    let pending = state.disposition.is_empty()
+    let can_defer = if pending { count <= 125 } else { count <= 126 }
+    if health != "current" {
+        if can_defer { return ["defer"] }
+        return []
+    }
+    if !pending { return ["add_context", "supply_reference"] }
+    if count == 127 { return ["keep_draft", "request_changes"] }
+    if !can_defer { return ["keep_draft", "request_changes", "add_context", "supply_reference"] }
+    let choices: Vec<str> = ["keep_draft", "request_changes", "add_context", "defer", "supply_reference"]
+    if count == 0 { choices.push("plan_scope_check") }
+    choices
+}
+
+fn apply_owner_choice(mut state: OwnerState, kind: str) {
+    if kind == "keep_draft" || kind == "request_changes" { state.disposition = kind.clone() }
+    if kind == "defer" { state.deferred = true }
+    if kind == "resume" { state.deferred = false }
+}
+
+// The same transition validates both a preview and each step of replay.
+fn plan_owner(entry: OwnerTarget, health: str, state: OwnerState, kind: str, text: str) -> Option<OwnerReceipt> {
+    let spec = action_spec(kind)
+    if spec.scope != entry.scope || spec.effect.is_empty() { return .None }
+    if entry.scope == "workspace" {
+        if health != "local" || !filter_values().contains(text) || state.records.len() >= 128 ||
+            (state.records.len() == 127 && text != "Reset") { return .None }
+    } else {
+        if health != "current" && health != "stale" && health != "unavailable" { return .None }
+        if !owner_choices(health, state).contains(kind) { return .None }
+        if kind == "plan_scope_check" {
+            if scope_end(text) == 0 { return .None }
+        } else if kind == "allow_scope_check" {
+            if scope_expiry(text) == 0 { return .None }
+        } else if kind == "revoke_scope_check" {
+            if !text.is_empty() { return .None }
+        } else if kind == "supply_reference" {
+            if decode_pin(text) is .None { return .None }
+        } else if text.is_empty() {
+            if !spec.input.is_empty() { return .None }
+        } else if !order_text(text) { return .None }
+    }
+    let after = initial_owner()
+    after.disposition = state.disposition.clone()
+    after.deferred = state.deferred
+    apply_owner_choice(mut after, kind)
+    let effect = spec.effect.clone()
+    if kind == "keep_draft" && has_followup(state) && digest(scope_granted(state)) {
+        effect = "Keep draft and trigger one read-only scope comparison if permission remains valid. No approval or merge."
+    }
+    let action = Intervention {
+        version: "owner-intervention-v1", actor: "local-owner", scope: entry.scope.clone(),
+        id: entry.id.clone(), revision: entry.revision.clone(), health: health.clone(),
+        sequence: state.records.len() + 1, previous: state.head.clone(),
+        kind: kind.clone(), text: text.clone(), effect: move effect,
+        attention: if entry.scope == "workspace" { "unchanged" } else { owner_attention(health, after) },
+    }
+    let token = hash(std.bytes.of_str(std.json.encode(action)))
+    .Some(OwnerReceipt { token: move token, action: move action })
+}
+
+// The publisher may have died before or after linking the last record.
+// Only numbered final names count. A staging alias is never truncated.
+fn replay_owner(store: str, entry: OwnerTarget) -> Option<OwnerState>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$store/.history/${entry.id}"
+    let state = initial_owner()
+    if !std.sys.Fs.exists(dir)? { return .Some(move state) }
+    if !owner_dir(dir)? { return .None }
+    let count: u64 = 0
+    for file in std.sys.Fs.list(dir)? {
+        if !(file.kind is .File) { return .None }
+        if file.name == ".satori-event.tmp" { continue }
+        count += 1
+        if count > 128 { return .None }
+    }
+    for i in 0..count {
+        let slot = i + 1
+        let path = "$dir/$slot.json"
+        let meta = std.sys.Fs.lstat(path)?
+        if meta.nlink != 1 {
+            let stage = std.sys.Fs.lstat("$dir/.satori-event.tmp")?
+            if slot != count || meta.nlink != 2 || stage.inode != meta.inode || stage.dev != meta.dev { return .None }
+        }
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 8192)?
+        let parsed = try std.json.decode_bytes<OwnerReceipt>(bytes.view_of())
+        let .Ok(saved) = parsed else { return .None }
+        let a = saved.action
+        let .Some(expected) = plan_owner(entry, a.health, state, a.kind, a.text) else { return .None }
+        if hash(bytes.view_of()) != hash(std.bytes.of_str(std.json.encode(expected))) { return .None }
+        apply_owner_choice(mut state, a.kind)
+        state.head = saved.token.clone()
+        state.records.push(saved.clone())
+    }
+    .Some(move state)
+}
+
+fn owner_summary(mut row: Situation, state: OwnerState) {
+    row.attention = owner_attention(row.health, state)
+    row.eligible = owner_choices(row.health, state)
+    if state.deferred {
+        row.next = "Resume this review when ready. Source health is unchanged by deferral."
+    } else if row.attention == "answered" {
+        row.next = "Recorded ${state.disposition}. No worker contacted or execution authorized."
+    }
+}
+
+fn emit_owner(status: str, receipt: OwnerReceipt, json: bool) -> u8
+    needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if json {
+        send("{\"status\":\"$status\",\"receipt\":${std.json.encode(receipt)},\"authorized\":false}")?
+    } else {
+        let a = receipt.action
+        send("$status | ${a.id} | ${a.kind} | ${a.scope}: ${a.revision}\nInput: ${review_quote(a.text)}\n${a.effect}\nAttention at this step: ${a.attention}\nNo execution of proposed code, spending or assignment changes.\nToken: ${receipt.token}")?
+    }
+    0
+}
+
+fn owner_command(store: str, entry: Registration, args: Vec<str>, n: u64, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let target = review_target(entry)
+    let history = replay_owner(store, target) ?? .None
+    let .Some(state) = history else { return invalid("invalid owner history", json)? }
+    if args[1] == "references" { return show_references(state, json)? }
+    if args[1] == "history" {
+        if json { send(std.json.encode(state.records))? }
+        else {
+            if state.records.is_empty() { send("No interventions recorded.")? }
+            for r in state.records {
+                send("#${r.action.sequence} | ${r.action.health} | ${r.action.kind} | ${review_quote(r.action.text)}\n${r.action.effect}")?
+            }
+        }
+        return 0
+    }
+    let commit = args[1] == "intervene"
+    let inspecting = args[1] == "eligibility"
+    let kind = if inspecting { "" } else { args[4].clone() }
+    let end = if commit { n - 1 } else { n }
+    let text = if end == 6 { args[5].clone() } else { "" }
+    let planned: Option<Registration> = .None
+    if has_followup(state) || kind == "plan_scope_check" { planned = .Some(entry.clone()) }
+    if commit {
+        let prior = retry_owner(store, target, state, planned, kind, text, args[n - 1], args[0] == "workspace", json)?
+        if prior != 1 { return prior }
+    }
+    // Workspace lock is held. Keep the cooperative job lock until publication.
+    if !owner_dir(entry.job)? || !plain_file("${entry.job}/packet.json")? { return invalid("invalid job", json)? }
+    let fd = std.sys.Fs.open(entry.job, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd, .Shared)?
+    let inspected = inspect_locked(store, entry.job, 4096) ?? .None
+    let .Some(item) = inspected else { return invalid("cannot validate registered review", json)? }
+    if item.revision != entry.revision { return invalid("registered review changed", json)? }
+    if inspecting { return show_eligibility(store, entry, item.view, state, json)? }
+    if has_followup(state) && checked_followup(store, entry, item.view, state)? is .None {
+        return invalid("invalid scope evidence; inspect history", json)?
+    }
+    if kind == "plan_scope_check" && !scope_fits(entry.job, item.view.review.file, text)? {
+        return invalid("expected FIRST:LAST within the frozen file", json)?
+    }
+    if kind == "allow_scope_check" {
+        let now = now_s()
+        let end = scope_expiry(text)
+        if end <= now || end > now + 3600 { return invalid("expected Unix deadline within one hour", json)? }
+    }
+    let input = action_input(kind, text)
+    let .Some(receipt) = plan_owner(target, item.view.base_state, state, kind, input) else {
+        return invalid("ineligible intervention or missing/invalid input; inspect situation", json)?
+    }
+    return finish_owner(store, receipt, planned, args, n, commit, json)?
+}
+
+fn retry_owner(store: str, entry: OwnerTarget, state: OwnerState, planned: Option<Registration>,
+    kind: str, text: str, token: str,
+    menu: bool, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let dir = "$store/.history/${entry.id}"
+    if !digest(token) { return invalid("expected preview token", json)? }
+    for old in state.records {
+        if old.token == token {
+            if old.action.kind != kind || original_input(old.action) != text { return invalid("different intervention", json)? }
+            std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
+            return confirmed_owner(store, planned, old, true, menu, json)?
+        }
+    }
+    1
+}
+
+fn finish_owner(store: str, receipt: OwnerReceipt, planned: Option<Registration>,
+    args: Vec<str>, n: u64, commit: bool, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let dir = "$store/.history/${receipt.action.id}"
+    let menu = args[0] == "workspace"
+    if !commit { return emit_owner("preview", receipt, json)? }
+    if args[n - 1] != receipt.token { return invalid("preview changed; review again", json)? }
+    for path in ["$store/.history", dir.clone()] {
+        if !std.sys.Fs.exists(path)? { std.sys.Fs.create_dir_mode(path, 448)? }
+        if !owner_dir(path)? { return invalid("invalid history directory", json)? }
+    }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(store))?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str("$store/.history"))?
+    save_event(dir, "${receipt.action.sequence}", std.json.encode(receipt))?
+    confirmed_owner(store, planned, receipt, false, menu, json)?
+}
+
+// The receipt is already durable. Fresh commits still hold the shared job
+// lock, while a retry holds only the workspace lock. Never reapply a retry
+// or use the original receipt as a substitute for the current history head.
+fn confirmed_owner(store: str, planned: Option<Registration>, receipt: OwnerReceipt,
+    retry: bool, menu: bool, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let status = if retry { "already_recorded" } else { "recorded" }
+    let message = if retry { "Already recorded. No duplicate action." } else { "Recorded. No worker contacted." }
+    let .Some(entry) = planned else {
+        if menu {
+            send(message)?
+            return 0
+        }
+        return emit_owner(status, receipt, json)?
+    }
+    if !retry && receipt.action.kind == "keep_draft" {
+        let completed = run_scope(store, entry, receipt) ?? false
+        // Never repeat a failed attempt. Project the durable facts below.
+    }
+    let inspection = if retry { inspect_manual(store, entry.job, 4096) ?? .None }
+        else { inspect_locked(store, entry.job, 4096) ?? .None }
+    let current = project_item(store, entry, move inspection) ?? .None
+    if current is .Some(item) {
+        if item.row.followup is .Some(report) {
+            if json {
+                send("{\"status\":\"$status\",\"receipt\":${std.json.encode(receipt)},\"authorized\":false,\"followup\":${std.json.encode(report)}}")?
+            } else {
+                if menu { send(message)? }
+                else { let result = emit_owner(status, receipt, false)? }
+                send("Follow-up: ${followup_label(report)}. ${report.next}")?
+            }
+            return 0
+        }
+    }
+    invalid("intervention recorded but follow-up unavailable; inspect history and evidence", json)?
+}

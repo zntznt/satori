@@ -1,0 +1,6 @@
+{
+  "file": "src/dispatch.blood",
+  "objective": "Show the returning owner what was requested and what the worker claims before they decide whether to accept a manual proposal.",
+  "constraints": "Change only the manual review report. Retain the preview, digests and next action. Quote all free text and keep the fixture and legacy JSON contracts unchanged.",
+  "acceptance": "For a custom manual order, both collect and fresh dispatch-status show the original objective, acceptance criteria and explicitly unverified worker evidence. A newline in evidence cannot forge a second Next line. Reading status does not modify the job."
+}

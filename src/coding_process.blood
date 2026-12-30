@@ -1,0 +1,207 @@
+namespace satori
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct CodingLaunch {
+    mode: str, consent: str, observations: str, started: i64, owner: str, packet: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct CodingReceipt {
+    reservation: str, proposal: str, tokens: Option<u64>, turn: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct CodingEnd {
+    launch: str, reservation: str, receipt: str, state: str, elapsed_ms: u64, finished: i64,
+}
+
+fn coding_stop(dir: str, expires: i64, began: u64) -> str
+    needs { std.sys.Fs, std.sys.Clock } {
+    if std.sys.Fs.exists("$dir/cancelled.json") ?? true { return "cancelled" }
+    // Leave time for TERM, KILL and reaping within the same 80 seconds.
+    if now_s() >= expires || std.sys.Clock.now() - began >= 79500000000 { return "timeout" }
+    ""
+}
+
+// Signals target only an owned, unreaped process group. No recovery path
+// signals a PID read from disk. This worker has no child-spawn operation.
+fn supervise_coding(dir: str, claim: str, owner: str, expires: i64, began: u64) -> str
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.ProcSys } {
+    let stop = coding_stop(dir, expires, began)
+    if !stop.is_empty() { return stop.clone() }
+    let cmd = std.sys.Command { program: "/proc/self/exe",
+        args: ["offline-child", dir.clone(), claim.clone(), owner.clone()],
+        cwd: dir.clone(), env: .Some([]), stdout: .Inherit, stderr: .Null, timeout_ns: 80000000000 }
+    let opts = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Null,
+        own_group: true, reset_sigpipe: true }
+    let spawned = try std.sys.spawn_io(cmd, opts)
+    let .Ok(child) = spawned else { return "spawn_failed" }
+    let pid = child.pid().to_i32()
+    let reason = ""
+    loop {
+        reason = coding_stop(dir, expires, began)
+        if !reason.is_empty() { break }
+        let waited = try child.wait_within(20000000)
+        if waited is .Err(_) { reason = "inspect"; break }
+        if waited is .Ok(exit) {
+            if exit is .Some(status) {
+                let ended = try child.wait()
+                if ended is .Err(_) { return "inspect" }
+                if status is .Code(code) {
+                    if code == 0 { return "simulated" }
+                }
+                return "failed"
+            }
+        }
+    }
+    if pid > 1 { let term = std.sys.ProcSys.kill(-pid, 15) }
+    let grace = try child.wait_within(120000000)
+    if grace is .Ok(done) {
+        if done is .Some(_) {
+            let ended = try child.wait()
+            if ended is .Err(_) { return "inspect" }
+            return reason.clone()
+        }
+    }
+    if pid > 1 { let force = std.sys.ProcSys.kill(-pid, 9) }
+    let killed = try child.wait_within(200000000)
+    if killed is .Ok(done) {
+        if done is .Some(_) {
+            let ended = try child.wait()
+            if ended is .Err(_) { return "inspect" }
+            return reason.clone()
+        }
+    }
+    child.abort()
+    "inspect"
+}
+
+fn finish_coding(d: Delivery, c: CodingConsent, claim: str, key: str, evidence: str,
+    started: i64, began: u64, result: str) -> u8 needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let dir = d.job
+    let state = result.clone()
+    let reservation = if std.sys.Fs.exists("$dir/coding-turn.json")? { fingerprint("$dir/coding-turn.json")? } else { "" }
+    let receipt = ""
+    let proposal = ""
+    if fingerprint("$dir/coding-launch.json")? != claim { return 3 }
+    if state != "inspect" && std.sys.Fs.exists("$dir/cancelled.json")? { state = "cancelled" }
+    if fingerprint("$dir/packet.json")? != c.terms.packet && state != "inspect" { state = "conflict" }
+    if state == "simulated" {
+        if !digest(reservation) || !(replay_current(d, c, key, evidence, started) ?? false) ||
+            !coding_stop(dir, c.terms.expires, began).is_empty() { state = "conflict" }
+        else {
+            receipt = fingerprint("$dir/coding-reply.json") ?? ""
+            proposal = checked_coding_result(d, reservation, receipt) ?? ""
+            if proposal.is_empty() { state = "conflict" }
+        }
+    }
+    if state == "failed" && std.sys.Fs.exists("$dir/coding-reply.json")? {
+        receipt = fingerprint("$dir/coding-reply.json")?
+    }
+    let end = CodingEnd { launch: claim.clone(), reservation: reservation.clone(), receipt: receipt.clone(),
+        state: state.clone(), elapsed_ms: (std.sys.Clock.now() - began) / 1000000, finished: now_s() }
+    save_event(dir, "coding-completion", std.json.encode(end))?
+    if state != "simulated" { return 3 }
+    0
+}
+
+// Re-read the linked private result rather than treating exit(0) as evidence.
+fn checked_coding_result(d: Delivery, reservation: str, receipt: str) -> str
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = d.job
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/coding-reply.json", 4096)?
+    let parsed = try std.json.decode_bytes<CodingReceipt>(raw.view_of())
+    let .Ok(r) = parsed else { return "" }
+    if hash(raw.view_of()) != receipt || !digest(reservation) || r.reservation != reservation ||
+        !identifier(r.turn) || (r.tokens is .Some(0)) { return "" }
+    let proposal = std.sys.Fs.read_regular_bounded_nofollow("$dir/coding-proposal.json", 262144)?
+    let decoded = try std.json.decode_bytes<WorkProposal>(proposal.view_of())
+    let .Ok(p) = decoded else { return "" }
+    if hash(proposal.view_of()) != r.proposal || p.origin != "codex-replay" || !proposal_ok(d.assignment, p) { return "" }
+    proposal.to_str() ?? ""
+}
+
+fn coding_process_state(d: Delivery, packet: str, turn: bool) -> str
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = d.job
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/coding-launch.json", 4096)?
+    let decoded = try std.json.decode_bytes<CodingLaunch>(raw.view_of())
+    let .Ok(l) = decoded else { return "inspect" }
+    let claim = hash(raw.view_of())
+    if l.mode != "offline" || l.packet != packet || l.consent != fingerprint("$dir/coding-consent.json")? ||
+        !digest(l.observations) { return "inspect" }
+    let reservation = ""
+    if turn {
+        let body = std.sys.Fs.read_regular_bounded_nofollow("$dir/coding-turn.json", 4096)?
+        let record = std.json.Value.parse_bytes(body.view_of()) ?? .Null
+        if label(record, "launch") != claim || !digest(label(record, "request")) ||
+            !digest(label(record, "payload")) || !identifier(label(record, "thread")) { return "inspect" }
+        reservation = hash(body.view_of())
+    }
+    if !std.sys.Fs.exists("$dir/coding-completion.json")? {
+        let lease = std.sys.Fs.open("$dir/coding-launch.json", .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move lease)
+        let probe = try std.sys.Fs.lock(lease, .ExclusiveNonBlocking)
+        let .Err(e) = probe else { return "inspect" }
+        if !(e.kind is .WouldBlock) {
+            let .Other(code) = e.kind else { return "inspect" }
+            if code != 11 { return "inspect" }
+        }
+        if std.sys.Fs.exists("$dir/cancelled.json")? { return "cancelling" }
+        return "supervising"
+    }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/coding-completion.json", 4096)?
+    let parsed = try std.json.decode_bytes<CodingEnd>(bytes.view_of())
+    let .Ok(end) = parsed else { return "inspect" }
+    if end.launch != claim || end.reservation != reservation || end.finished < l.started { return "inspect" }
+    if end.state == "simulated" {
+        if !digest(end.receipt) || !digest(reservation) { return "inspect" }
+        return "simulated"
+    }
+    for reason in ["failed", "cancelled", "timeout", "conflict", "spawn_failed"] {
+        if end.state == reason { return reason.clone() }
+    }
+    "inspect"
+}
+
+fn coding_status(d: Delivery, packet: str, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let dir = d.job
+    let turn = std.sys.Fs.exists("$dir/coding-turn.json")?
+    let stage = if turn { "turn_reserved" } else { "setup_only" }
+    let state = coding_process_state(d, packet, turn) ?? "inspect"
+    let usage = coding_usage(dir, state, turn) ?? "unknown"
+    let tokens = "null"
+    if turn && state != "inspect" {
+        if (settlement_end(dir) ?? .None) is .Some(end) {
+            if (coding_meter(dir, end) ?? .None) is .Some(meter) {
+                tokens = std.json.encode(meter.tokens)
+            }
+            // A damaged proposal withholds review, not independent usage.
+            if state == "simulated" && (checked_coding_result(d, end.reservation, end.receipt) ?? "").is_empty() {
+                state = "inspect"
+            }
+        }
+    }
+    let policy = review_policy(d, packet) ?? ""
+    let collection = coding_collection(dir, policy) ?? "inspect"
+    let quarantine = usage == "conflict" || policy.is_empty() || state == "conflict" ||
+        (state == "inspect" && std.sys.Fs.exists("$dir/coding-review.json")?)
+    if quarantine && std.sys.Fs.exists("$dir/coding-review.json")? { collection = "quarantined" }
+    let unresolved = turn && usage != "simulated"
+    let next = "Inspect offline records. No retry or collection."
+    if state == "supervising" || state == "cancelling" { next = "Wait for supervisor completion." }
+    if usage == "reported" { next = "Reported only. Await separate peer evidence; do not resend." }
+    if usage == "simulated" && state == "simulated" { next = "Offline review only. No provider settlement." }
+    if included_review(policy) && state == "simulated" && unresolved {
+        next = "Accounting unresolved. Private review only. Stop for owner review; no retry."
+    }
+    if state == "inspect" || quarantine || collection == "inspect" { next = "Hold. Inspect conflicting records; no retry." }
+    if json {
+        send("{\"status\":\"$stage\",\"process\":\"$state\",\"policy\":\"$policy\",\"accounting_unresolved\":$unresolved,\"autonomy_blocked\":true,\"quarantine\":$quarantine,\"usage\":\"$usage\",\"reported_tokens\":$tokens,\"collection\":\"$collection\",\"provider_confirmed\":false,\"launch_spent\":true,\"turn_spent\":$turn,\"mode\":\"offline\",\"admitted\":false,\"retry\":false,\"next\":\"$next\"}")?
+    } else { send("Offline: $stage / $state. Usage: $usage. Collection: $collection. $next")? }
+    3
+}

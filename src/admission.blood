@@ -1,0 +1,216 @@
+namespace satori
+
+// Owner-controlled, coding-only consent. It is neither verification authority
+// nor evidence of admission. No process or environment capability in this file.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct CodingTerms {
+    policy: str,
+    packet: str,
+    assignment: str,
+    source: str,
+    payload: str,
+    instructions: str,
+    rules: str,
+    schema: str,
+    model: str,
+    route: str,
+    harness: str,
+    harness_digest: str,
+    supervisor: str,
+    expires: i64,
+    turns: u64,
+    timeout_seconds: u64,
+    answer_bytes: u64,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct CodingConsent {
+    terms: CodingTerms,
+    reviewed: str,
+    approved_at: i64,
+}
+
+// The installed native harness is larger than the verifier binary limit.
+// Hash the opened regular file incrementally; never run a version probe.
+fn harness_identity(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !path.starts_with("/") { return "" }
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let first = std.sys.Fs.stat_fd(fd)?
+    if !(first.kind is .File) || first.len < 4 || first.len > 536870912 ||
+        (first.mode % 2 == 0 && first.mode / 8 % 2 == 0 && first.mode / 64 % 2 == 0) { return "" }
+    let sha = std.crypto.Sha256.new()
+    let block = std.bytes.Bytes.new()
+    let size: u64 = 0
+    while size < first.len {
+        block.clear()
+        let n = std.sys.Fs.read_some_max(fd, mut block, 65536)?
+        if n == 0 || size + n > first.len { return "" }
+        if size == 0 && (n < 4 || block.byte(0) != 127 || block.byte(1) != 69 ||
+            block.byte(2) != 76 || block.byte(3) != 70) { return "" }
+        std.crypto.Sha256.update(mut sha, block.view_of())
+        size += n
+    }
+    let last = std.sys.Fs.lstat(path)?
+    if first.inode != last.inode || first.dev != last.dev || first.len != last.len ||
+        first.changed.ns != last.changed.ns { return "" }
+    std.enc.hex_32(std.crypto.Sha256.finish(mut sha))
+}
+
+fn included_review(policy: str) -> bool { policy == "coding-v2-included-only-offline" }
+
+fn coding_terms(d: Delivery, packet: str, model: str, harness: str, expires: i64, policy: str) -> Option<CodingTerms>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if policy != "coding-v1-offline" && !included_review(policy) { return .None }
+    if !identifier(model) || harness.len() > 4096 || expires > d.deadline { return .None }
+    let .Some(task) = adapter_task(d)? else { return .None }
+    let binary = harness_identity(harness)?
+    if !digest(binary) { return .None }
+    .Some(CodingTerms {
+        policy: policy.clone(), packet: packet.clone(), assignment: d.assignment.id.clone(),
+        source: hash(std.bytes.of_str(task.source)), payload: hash(std.bytes.of_str(std.json.encode(task))),
+        instructions: coding_instructions(), rules: coding_rules(), schema: hash(std.bytes.of_str(edit_schema())),
+        model: model.clone(), route: "codex-app-server/chatgpt/subscription-only/no-fallback",
+        harness: harness.clone(), harness_digest: move binary, supervisor: verifier_id()?,
+        expires: expires, turns: 1, timeout_seconds: 80, answer_bytes: 4096,
+    })
+}
+
+fn coding_unused(d: Delivery) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    !coding_reserved(d.job)? && coding_clear(d)?
+}
+
+fn coding_reserved(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in ["coding-launch", "coding-worker", "coding-turn", "coding-proposal", "coding-reply", "coding-completion",
+        "coding-settlement", "coding-dispute", "coding-review", "coding-collected"] {
+        if std.sys.Fs.exists("$dir/$name.json")? { return true }
+    }
+    false
+}
+
+fn coding_clear(d: Delivery) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in ["launch", "completion", "admitted", "collected", "dispatch", "meter", "settlement"] {
+        if std.sys.Fs.exists("${d.job}/$name.json")? { return false }
+    }
+    std.sys.Fs.list("${d.job}/inbox")?.is_empty() && std.sys.Fs.list("${d.job}/drop")?.is_empty()
+}
+
+fn coding_approval(d: Delivery, packet: str, args: Vec<str>, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let dir = d.job
+    let approve = args[1] == "approve-coding"
+    let n = if json { args.len() - 1 } else { args.len() }
+    let policy = if args[n - 1] == "--included-only" { "coding-v2-included-only-offline" } else { "coding-v1-offline" }
+    let parsed = try std.json.decode<i64>(args[5])
+    let .Ok(expires) = parsed else { return invalid("expected Unix expiry", json)? }
+    let now = now_s()
+    if expires <= now || expires > now + 600 || expires > d.deadline ||
+        !coding_unused(d)? || std.sys.Fs.exists("$dir/cancelled.json")? ||
+        std.sys.Fs.exists("$dir/coding-consent.json")? {
+        return invalid("expected unused job and expiry within ten minutes and job deadline", json)?
+    }
+    let .Some(t) = coding_terms(d, packet, args[3], args[4], expires, policy) ?? .None else {
+        return invalid("check source, exact model ID and absolute non-linked native executable", json)?
+    }
+    let reviewed = hash(std.bytes.of_str(std.json.encode(t)))
+    if !approve {
+        send("{\"status\":\"plan\",\"terms\":${std.json.encode(t)},\"digest\":\"$reviewed\",\"authorized\":false}")?
+        return 0
+    }
+    if args[6] != reviewed { return invalid("terms differ from the reviewed digest", json)? }
+    let stamp = now_s()
+    if stamp < now || stamp >= expires || !coding_unused(d)? || std.sys.Fs.exists("$dir/cancelled.json")? ||
+        fingerprint("$dir/packet.json")? != packet || packet_inventory("$dir/delivery", d.assignment)? != d.manifest ||
+        work_revision(d.root, "")? != d.assignment.base { return invalid("approval inputs changed", json)? }
+    let record = std.json.encode(CodingConsent { terms: move t, reviewed: reviewed.clone(), approved_at: stamp })
+    save_event(dir, "coding-consent", record)?
+    let key = hash(std.bytes.of_str(record))
+    if json { send("{\"status\":\"consent_recorded\",\"consent\":\"$key\",\"reviewed\":\"$reviewed\",\"admitted\":false}")? }
+    else { send("Coding consent: $key\nNot admitted. No inference or verification launched.")? }
+    0
+}
+
+// A supplied snapshot is diagnostic input only. Never trust an operator
+// JSON document as the live provider, scheduler, or isolation boundary.
+fn check_observations(v: std.json.Value, c: CodingConsent, key: str, now: i64, d: Delivery, mut holds: Vec<str>) {
+    let seen = number(v, "observed_at")
+    if label(v, "consent") != key || seen < c.approved_at || seen > now || seen < now - 30 {
+        holds.push("stale_or_unbound_observation")
+        return
+    }
+    let account = field(v, "account")
+    let plan = label(account, "planType")
+    if label(account, "type") != "chatgpt" || !(plan == "plus" || plan == "pro" || plan == "prolite") {
+        holds.push("subscription_route")
+    }
+    if !flag(v, "automatic_reload_off", true) || !flag(v, "paid_fallback_off", true) {
+        holds.push("billing_unconfirmed")
+    }
+    if !included(field(v, "limits"), plan, now) { holds.push("provider_limits_or_credits") }
+    let fleet = field(v, "fleet")
+    let used = number(fleet, "most_restrictive_percent")
+    if label(fleet, "provider") != "codex" || used < 0 || used >= 75 ||
+        !flag(fleet, "current", true) || !flag(fleet, "allowed", true) { holds.push("shared_quota") }
+    if !flag(fleet, "capacity_available", true) { holds.push("local_capacity") }
+    let workspace = label(v, "workspace")
+    let session = field(v, "session")
+    let history = field(field(session, "thread"), "turns")
+    if !workspace.starts_with("/") || workspace == "/" || workspace == d.job || workspace.starts_with("${d.job}/") ||
+        workspace == d.root || workspace.starts_with("${d.root}/") ||
+        !identifier(label(field(session, "thread"), "id")) || !isolated(session, c.terms.model, workspace) ||
+        !history.is_array() || history.len() != 0 || !flag(v, "owner_store_inaccessible", true) ||
+        !flag(v, "fallback_disabled", true) { holds.push("session_isolation_or_model") }
+    if !flag(v, "termination_bounded", true) { holds.push("termination_unconfirmed") }
+    if included_review(c.terms.policy) && !simulated_bounds(v, c.terms) {
+        holds.push("included_only_not_enforced")
+    }
+    if (!included_review(c.terms.policy) && !flag(v, "settlement_ready", true)) ||
+        !flag(v, "prior_work_resolved", true) {
+        holds.push("settlement_or_unresolved_work")
+    }
+}
+
+fn coding_admission(d: Delivery, packet: str, evidence: str, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let holds: Vec<str> = []
+    let dir = d.job
+    let path = "$dir/coding-consent.json"
+    let key = ""
+    if !coding_unused(d)? { holds.push("job_already_used") }
+    if std.sys.Fs.exists("$dir/cancelled.json")? { holds.push("cancelled") }
+    if !std.sys.Fs.exists(path)? {
+        holds.push("owner_consent_missing")
+    } else {
+        let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 32768)?
+        let parsed = try std.json.decode_bytes<CodingConsent>(raw.view_of())
+        let .Ok(c) = parsed else { return invalid("invalid coding consent", json)? }
+        key = hash(raw.view_of())
+        let t = c.terms
+        if c.reviewed != hash(std.bytes.of_str(std.json.encode(t))) || t.packet != packet ||
+            c.approved_at < 0 || c.approved_at >= t.expires || t.expires - c.approved_at > 600 {
+            holds.push("invalid_consent_binding")
+        } else {
+            let current = coding_terms(d, packet, t.model, t.harness, t.expires, t.policy) ?? .None
+            if current is .Some(expected) {
+                if std.json.encode(expected) != std.json.encode(t) { holds.push("terms_changed") }
+            } else { holds.push("source_or_harness_unavailable") }
+        }
+        let now = now_s()
+        if now < c.approved_at || now >= t.expires { holds.push("expired_or_clock_changed") }
+        if !evidence.is_empty() {
+            let bytes = std.sys.Fs.read_regular_bounded_nofollow(evidence, 65536)?
+            let v = std.json.Value.parse_bytes(bytes.view_of()) ?? .Null
+            check_observations(v, c, key, now, d, mut holds)
+        }
+    }
+    if evidence.is_empty() || key.is_empty() { holds.push("route_observations_missing") }
+    // Never allow a report (even a completely green replay) to launch a turn.
+    holds.push("live_admission_not_connected")
+    let list = std.json.encode(holds)
+    if json {
+        send("{\"id\":\"${d.assignment.id}\",\"status\":\"blocked\",\"launch\":\"not_launched\",\"admitted\":false,\"consent\":\"$key\",\"holds\":$list,\"next\":\"Review holds. No live dispatch or fallback.\"}")?
+    } else { send("Codex not admitted: ${std.text.join(holds, ", ")}. No launch or transfer.")? }
+    3
+}

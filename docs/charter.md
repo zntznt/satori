@@ -27,3 +27,27 @@ The default mode follows the approved plan. Diagnose within its allowance, switc
 Find two situations the current description treats as identical. Show why they require different decisions. Preserve the smallest missing distinction and turn the counterexample into a test.
 
 For example, a failed reproduction and a newly discovered visual effect can describe the same picture. Preserve both judgments. Don't change the brief just to call the attempt a success.
+
+## Why start with a handoff?
+
+A handoff tests whether the work survives the loss of the conversation. Give a successor the result and change one fact. Can they tell what still holds, what they may do and whether the change matters to the original decision?
+
+Two exporters can produce [identical files for different reasons](../experiments/open-investigation/README.md). One reverses the columns. The other preserves an order already reversed upstream. Comparing the files against a baseline can establish a difference without locating its cause. Accepting that comparison as useful work leaves the causal question open.
+
+Three defaults follow:
+
+- **Name the decision.** If neither explanation affects a release and the brief allows stopping, retain the uncertainty without interrupting the owner. If the distinction determines release eligibility, surface it.
+- **Protect promised work.** Give exploration its own allowance and stopping rule. An interesting lead should not consume the last attempt reserved for the original question.
+- **Keep judgment with the right person.** A policy can select a permitted next action. Domain practitioners decide whether the experiment was sound, the tradeoff acceptable or the collection successful.
+
+## What would make Satori unnecessary?
+
+Start with a versioned brief, existing runner, retained evidence and ordinary human review. Compare that workflow with and without a short checklist. Count the effort of preparing, verifying, correcting and resuming work. If a checklist supports equally good decisions at lower total cost, keep it. A scheduler, dashboard, general workflow language and new machine management system are outside this pilot.
+
+The pilot allows a local, navigable handoff for manual jobs the owner selects.
+It should show what needs attention and let the owner respond without reconstructing
+a conversation. Deferring a situation does not clear a blocker. Recording a
+preference does not verify a claim, change the assignment or authorize work.
+This exception does not extend to general monitoring or a network service.
+
+[Design decisions and open questions](decisions.md) · [How to test the proposal](research.md)

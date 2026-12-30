@@ -1,0 +1,123 @@
+namespace satori
+
+// Only the separate pipe driver calls this. Synthetic observations are
+// pinned for replay, never a source of permission in production.
+fn replay_current(d: Delivery, c: CodingConsent, key: str, evidence: str, started: i64) -> bool
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let dir = d.job
+    let t = c.terms
+    if d.mode != "native" || !coding_clear(d)? || !real_directory("$dir/inbox")? ||
+        !real_directory("$dir/drop")? || std.sys.Fs.exists("$dir/cancelled.json")? ||
+        fingerprint("$dir/packet.json")? != t.packet || fingerprint("$dir/coding-consent.json")? != key ||
+        packet_inventory("$dir/delivery", d.assignment)? != d.manifest { return false }
+    let .Some(current) = coding_terms(d, t.packet, t.model, t.harness, t.expires, t.policy)? else { return false }
+    if std.json.encode(current) != std.json.encode(t) || t.harness_digest != t.supervisor ||
+        c.reviewed != hash(std.bytes.of_str(std.json.encode(t))) ||
+        c.approved_at < 0 || c.approved_at > started || t.expires - c.approved_at > 600 { return false }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/offline-observations.json", 65536)?
+    if hash(bytes.view_of()) != evidence { return false }
+    let v = std.json.Value.parse_bytes(bytes.view_of()) ?? .Null
+    let holds: Vec<str> = []
+    let now = now_s()
+    check_observations(v, c, key, now, d, mut holds)
+    holds.is_empty() && now >= started && now < started + 80 && now < t.expires
+}
+
+fn offline_coding(dir: str, key: str, evidence: str) -> u8
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.ProcSys } fails { std.sys.IoError } {
+    if !dir.starts_with("/") || !digest(key) || !digest(evidence) || !real_directory(dir)? ||
+        std.sys.Fs.lstat(dir)?.mode % 64 != 0 { return 2 }
+    let lock = std.sys.Fs.open(dir, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    if coding_reserved(dir)? { return 3 }
+    let began = std.sys.Clock.now()
+    let started = now_s()
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/packet.json", 32768)?
+    let parsed = try std.json.decode_bytes<Delivery>(raw.view_of())
+    let .Ok(d) = parsed else { return 2 }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/coding-consent.json", 32768)?
+    let decoded = try std.json.decode_bytes<CodingConsent>(bytes.view_of())
+    let .Ok(c) = decoded else { return 2 }
+    if d.job != dir || hash(raw.view_of()) != c.terms.packet || hash(bytes.view_of()) != key ||
+        !replay_current(d, c, key, evidence, started)? { return 3 }
+    let owner = std.sys.Process.pid()
+    let launch = std.json.encode(CodingLaunch { mode: "offline", consent: key.clone(),
+        observations: evidence.clone(), started: started, owner: "$owner", packet: c.terms.packet.clone() })
+    save_event(dir, "coding-launch", launch)?
+    let claim = hash(std.bytes.of_str(launch))
+    let lease = std.sys.Fs.open("$dir/coding-launch.json", .Read)?
+    defer std.sys.Fs.close_quiet(move lease)
+    std.sys.Fs.lock(lease, .Exclusive)?
+    std.sys.Fs.lock(lock, .Unlock)?
+    let state = supervise_coding(dir, claim, "$owner", c.terms.expires, began)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    finish_coding(d, c, claim, key, evidence, started, began, state)?
+}
+
+// The only executable is this same test driver. It cannot choose another
+// transport, spawn descendants or release the proposal to the review inbox.
+fn coding_child(dir: str, claim: str, owner: str) -> u8
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let lock = std.sys.Fs.open(dir, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    let data = std.sys.Fs.read_regular_bounded_nofollow("$dir/coding-launch.json", 4096)?
+    let item = try std.json.decode_bytes<CodingLaunch>(data.view_of())
+    let .Ok(l) = item else { return 3 }
+    if l.owner != owner || hash(data.view_of()) != claim || l.mode != "offline" ||
+        std.sys.Fs.exists("$dir/coding-worker.json")? || std.sys.Fs.exists("$dir/coding-completion.json")? ||
+        std.sys.Fs.exists("$dir/coding-turn.json")? { return 3 }
+    let key = l.consent
+    let evidence = l.observations
+    let started = l.started
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/packet.json", 32768)?
+    let parsed = try std.json.decode_bytes<Delivery>(raw.view_of())
+    let .Ok(d) = parsed else { return 2 }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$dir/coding-consent.json", 32768)?
+    let decoded = try std.json.decode_bytes<CodingConsent>(bytes.view_of())
+    let .Ok(c) = decoded else { return 2 }
+    if d.job != dir || hash(raw.view_of()) != c.terms.packet || hash(bytes.view_of()) != key ||
+        !replay_current(d, c, key, evidence, started)? { return 3 }
+    let obs = std.sys.Fs.read_regular_bounded_nofollow("$dir/offline-observations.json", 65536)?
+    if hash(obs.view_of()) != evidence { return 3 }
+    let v = std.json.Value.parse_bytes(obs.view_of()) ?? .Null
+    let plan = label(field(v, "account"), "planType")
+    let expected = label(field(field(v, "session"), "thread"), "id")
+    save_event(dir, "coding-worker", std.json.encode(claim))?
+    std.sys.Fs.lock(lock, .Unlock)?
+    let thread = coding_setup(label(v, "workspace"), c.terms.model, plan)?
+    if !identifier(thread) || thread != expected { return 3 }
+
+    std.sys.Fs.lock(lock, .Exclusive)?
+    if fingerprint("$dir/coding-launch.json")? != claim || std.sys.Fs.exists("$dir/coding-turn.json")? ||
+        !replay_current(d, c, key, evidence, started)? { return 3 }
+    let .Some(task) = adapter_task(d)? else { return 3 }
+    let payload = hash(std.bytes.of_str(std.json.encode(task)))
+    if payload != c.terms.payload { return 3 }
+    let request = coding_request(thread, task)
+    let wire = hash(std.bytes.of_str(request))
+    save_event(dir, "coding-turn", "{\"launch\":\"$claim\",\"thread\":\"$thread\",\"payload\":\"$payload\",\"request\":\"$wire\"}")?
+    let now = now_s()
+    if now < started || now >= c.terms.expires || now >= started + 80 ||
+        std.sys.Fs.exists("$dir/cancelled.json")? { return 3 }
+    std.sys.Fs.lock(lock, .Unlock)?
+    send(request)?
+    let optional = included_review(c.terms.policy)
+    let .Some(reply) = coding_reply(task, thread, "codex-replay", optional)? else { return 3 }
+    std.sys.Fs.lock(lock, .Exclusive)?
+    if (reply.tokens == 0 && !optional) || !identifier(reply.turn) || !replay_current(d, c, key, evidence, started)? { return 3 }
+    let tokens: Option<u64> = if reply.tokens == 0 { .None } else { .Some(reply.tokens) }
+    let .Some(p) = reply.proposal else {
+        let meter = CodingReceipt { reservation: fingerprint("$dir/coding-turn.json")?,
+            proposal: "", tokens: tokens, turn: reply.turn.clone() }
+        save_event(dir, "coding-reply", std.json.encode(meter))?
+        return 3
+    }
+    let result = std.json.encode(p)
+    save_event(dir, "coding-proposal", result)?
+    let receipt = CodingReceipt { reservation: fingerprint("$dir/coding-turn.json")?,
+        proposal: hash(std.bytes.of_str(result)), tokens: tokens, turn: reply.turn.clone() }
+    save_event(dir, "coding-reply", std.json.encode(receipt))?
+    0
+}

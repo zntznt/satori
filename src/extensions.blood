@@ -1,0 +1,158 @@
+namespace satori
+
+// Trusted built-ins only. The input and scope travel with the action, not
+// with a worker's report. The original v1 effect strings are receipt data.
+struct ActionSpec {
+    label: str,
+    input: str,
+    scope: str,
+    effect: str,
+}
+
+fn review_action(label: str, input: str, effect: str) -> ActionSpec {
+    ActionSpec { label: label.clone(), input: input.clone(), scope: "review-only", effect: effect.clone() }
+}
+
+fn action_spec(kind: str) -> ActionSpec {
+    if kind == "keep_draft" { return review_action("Keep draft", "Reason", "Record a preference to keep this draft. No approval or merge.") }
+    if kind == "request_changes" { return review_action("Request changes", "Reason", "Record requested changes locally. No worker will be contacted.") }
+    if kind == "add_context" { return review_action("Add context", "Note", "Attach a private note. The frozen order and evidence stay unchanged.") }
+    if kind == "defer" { return review_action("Defer", "", "Set this review aside. Any blocker remains in force.") }
+    if kind == "resume" { return review_action("Resume", "", "Restore attention according to current health. No work will restart.") }
+    if kind == "supply_reference" {
+        return review_action("Supply reference", "Absolute file path", "Pin the path and content digest for this review only. No copy, verification or worker access.")
+    }
+    if kind == "allow_scope_check" {
+        return review_action("Allow one scope check", "Minutes (1-60)",
+            "Permit one frozen-file comparison on Keep draft before the displayed Unix deadline. No code or merge.")
+    }
+    if kind == "revoke_scope_check" {
+        return review_action("Revoke scope check", "", "Permanently cancel this plan's permission.")
+    }
+    if kind == "plan_scope_check" {
+        return review_action("Plan scope check", "Allowed original lines FIRST:LAST",
+            "Plan a read-only scope comparison if this draft is kept. This neither permits nor runs the check.")
+    }
+    if kind == "opening_filter" {
+        return ActionSpec { label: "Opening view", input: "Filter", scope: "workspace",
+            effect: "Set the opening view for this workspace only. No review, policy or permission changes." }
+    }
+    ActionSpec { label: "Unsupported action", input: "", scope: "", effect: "" }
+}
+
+struct OwnerTarget {
+    id: str,
+    revision: str,
+    scope: str,
+}
+
+fn review_target(entry: Registration) -> OwnerTarget {
+    OwnerTarget { id: entry.id.clone(), revision: entry.revision.clone(), scope: "review-only" }
+}
+
+// A leading dot is forbidden in registration IDs. The preference chain
+// cannot collide with a job or consume that review's history allowance.
+fn preference_target(store: str) -> OwnerTarget {
+    OwnerTarget { id: ".preferences", revision: hash(std.bytes.of_str("workspace-v1:$store")), scope: "workspace" }
+}
+
+fn filter_values() -> Vec<str> { ["All", "Needs review", "Blocked", "Deferred", "Answered", "Reset"] }
+
+fn opening_filter(state: OwnerState) -> str {
+    if state.records.is_empty() { return "All" }
+    let value = state.records[state.records.len() - 1].action.text
+    if value == "Reset" { "All" } else { value.clone() }
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct ReferencePin {
+    path: str,
+    sha256: str,
+}
+
+@derive(std.Json)
+struct ReferenceStatus {
+    sequence: u64,
+    path: str,
+    sha256: str,
+    status: str,
+}
+
+// Only read an explicit local file. Do not follow linked parent directories,
+// accept devices, execute a parser or include file contents in a receipt.
+fn reference_digest(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !clean_location(path) || !order_text(path) { return "" }
+    let prefix = ""
+    for part in path[1..path.len()].clone().split("/") {
+        prefix.push("/$part")
+        if prefix != path && !real_directory(prefix)? { return "" }
+    }
+    if !plain_file(path)? { return "" }
+    fingerprint(path)?
+}
+
+fn decode_pin(text: str) -> Option<ReferencePin> {
+    let parsed = try std.json.decode<ReferencePin>(text)
+    let .Ok(pin) = parsed else { return .None }
+    if !clean_location(pin.path) || !order_text(pin.path) || !digest(pin.sha256) ||
+        std.json.encode(pin) != text { return .None }
+    .Some(pin.clone())
+}
+
+// Resolve live inputs only for a new preview or confirmation. Replay must
+// remain possible if the file has changed, moved or disappeared.
+fn action_input(kind: str, input: str) -> str needs { std.sys.Fs } {
+    if kind != "supply_reference" { return input.clone() }
+    let key = reference_digest(input) ?? ""
+    if !digest(key) { return "" }
+    std.json.encode(ReferencePin { path: input.clone(), sha256: move key })
+}
+
+fn original_input(action: Intervention) -> str {
+    if action.kind != "supply_reference" { return action.text.clone() }
+    let .Some(pin) = decode_pin(action.text) else { return "" }
+    pin.path.clone()
+}
+
+fn show_references(state: OwnerState, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let rows: Vec<ReferenceStatus> = []
+    for r in state.records {
+        if r.action.kind != "supply_reference" { continue }
+        let .Some(pin) = decode_pin(r.action.text) else { return invalid("invalid reference", json)? }
+        let key = reference_digest(pin.path) ?? ""
+        let status = if key == pin.sha256 { "unchanged" } else if key.is_empty() { "unavailable" } else { "changed" }
+        if !json { send("#${r.action.sequence} | $status | ${review_quote(pin.path)}\nPinned SHA-256: ${pin.sha256}")? }
+        rows.push(ReferenceStatus { sequence: r.action.sequence, path: pin.path.clone(),
+            sha256: pin.sha256.clone(), status: status.clone() })
+    }
+    if json { send(std.json.encode(rows))? }
+    else if rows.is_empty() { send("No reference files for this review.")? }
+    0
+}
+
+// Called under the usual workspace lock; there is no job to lock or open.
+fn preference_command(store: str, args: Vec<str>, n: u64, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let target = preference_target(store)
+    let .Some(state) = replay_owner(store, target)? else { return invalid("invalid preference history", json)? }
+    if n == 3 {
+        let filter = opening_filter(state)
+        let source = if state.records.is_empty() || state.records[state.records.len() - 1].action.text == "Reset" {
+            "default"
+        } else { "workspace" }
+        if json { send("{\"opening_filter\":${std.json.encode(filter)},\"source\":\"$source\",\"history\":${std.json.encode(state.records)}}")? }
+        else { send("Opening view: $filter ($source)")? }
+        return 0
+    }
+    let commit = n == 5
+    if commit {
+        let prior = retry_owner(store, target, state, .None, "opening_filter", args[3], args[4], args[0] == "workspace", json)?
+        if prior != 1 { return prior }
+    }
+    let .Some(receipt) = plan_owner(target, "local", state, "opening_filter", args[3]) else {
+        return invalid("expected All, Needs review, Blocked, Deferred, Answered or Reset within the preference limit", json)?
+    }
+    finish_owner(store, receipt, .None, args, n, commit, json)?
+}
