@@ -35,6 +35,17 @@ class Terminal(unittest.TestCase):
     def history(self):
         return self.call("history", self.store, "draft")
 
+    def test_visible_count(self):
+        self.assertIn("Showing 0 of 0", self.session("q\n"))
+        self.finish()
+        out = self.session("b\na\nq\n")
+        screens = out.split("Owner workspace  /  ")[1:]
+        self.assertEqual(len(screens), 3)
+        for page, count in zip(screens, (1, 0, 1)):
+            self.assertEqual(page.count(f"Showing {count} of 1\n"), 1)
+        self.assertIn("No matches", screens[1])
+        self.assertEqual(self.history(), [])
+
     def test_end_to_end(self):
         self.response.replace(self.drop)
         self.collect()
