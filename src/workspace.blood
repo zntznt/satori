@@ -265,6 +265,7 @@ fn project_item(store: str, e: Registration, move inspected: Option<Inspection>)
     }
     if inspected is .Some(check) {
         row.progress = revision_progress(store, e, state, check.view)?
+        if stop_preview(row, state) is .Some(_) { row.eligible.push("stop_revision") }
         if row.progress is .Some(progress) {
             if !progress.assignment.is_empty() { row.next = progress.next.clone() }
         }

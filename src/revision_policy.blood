@@ -98,7 +98,7 @@ fn revision_policy(store: str, entry: Registration, args: Vec<str>, n: u64) -> u
         let marker = std.json.encode(saved.token)
         if revoke && args[5] != saved.token { return invalid("wrong binding token", true)? }
         if std.sys.Fs.exists(stopped)? {
-            if fingerprint(stopped)? != hash(std.bytes.of_str(marker)) { return invalid("invalid revocation", true)? }
+            if !valid_revocation(stopped, saved)? { return invalid("invalid revocation", true)? }
             if n != 4 && !revoke { return invalid("policy permanently revoked", true)? }
             return policy_report("revoked", .Some(saved.clone()), "No further policy work permitted.")?
         }

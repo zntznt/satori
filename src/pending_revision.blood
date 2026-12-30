@@ -16,6 +16,7 @@ struct RevisionProgress {
     assignment: str,
     request: str,
     policy: str,
+    stop: Option<StopReceipt>,
     finished_unix: i64,
     attempts_used: u64,
     attempts_limit: u64,
@@ -99,7 +100,7 @@ fn revision_intent(store: str, entry: Registration, state: OwnerState, view: Man
     if !found { return .None }
     let reason = ""
     if std.sys.Fs.exists(stopped)? {
-        if fingerprint(stopped)? != hash(std.bytes.of_str(std.json.encode(p.token))) { return .None }
+        if !valid_revocation(stopped, p)? { return .None }
         reason = "revoked"
     } else if now_s() >= p.binding.expires_unix { reason = "expired" }
     else if !policy_feedback_fits(p.binding.policy, view, text) { reason = "unsupported" }
@@ -137,6 +138,7 @@ fn revision_progress(store: str, e: Registration, state: OwnerState, view: Manua
         let binding = ""
         let limit: u64 = 0
         let assignment = ""
+        let revoked = false
         if i.policy is .Some(p) {
             binding = p.token.clone()
             limit = p.binding.policy.attempts.len()
@@ -150,6 +152,9 @@ fn revision_progress(store: str, e: Registration, state: OwnerState, view: Manua
                     if p.token == binding { reason = live.blocker.clone() }
                 }
             }
+            // The source can drift after a stop. Preserve the stop receipt
+            // independently from the row's current source health.
+            revoked = reason == "revoked"
             if view.base_state != "current" { reason = "source" }
             else if state.deferred { reason = "deferred" }
         }
@@ -159,7 +164,7 @@ fn revision_progress(store: str, e: Registration, state: OwnerState, view: Manua
         let progress = RevisionProgress {
             status: if pending { "revision_pending" } else { "blocked" },
             request: r.token.clone(), assignment: move assignment, policy: move binding,
-            finished_unix: 0, attempts_used: 0, attempts_limit: limit, blocker: move reason, next: move next, runnable: false,
+            stop: .None, finished_unix: 0, attempts_used: 0, attempts_limit: limit, blocker: move reason, next: move next, runnable: false,
         }
         if controller_version(r.action.version) {
             let valid = controller_progress(store, r, make_revision(e, state, view), mut progress) ?? false
@@ -168,6 +173,9 @@ fn revision_progress(store: str, e: Registration, state: OwnerState, view: Manua
                 progress.blocker = "controller_evidence"
                 progress.next = "Invalid controller evidence. Inspect the reservation; do not retry."
             }
+        }
+        if revoked && progress.blocker != "controller_evidence" {
+            if i.policy is .Some(p) { project_stop(store, p, mut progress)? }
         }
         return .Some(move progress)
     }

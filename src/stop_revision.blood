@@ -1,0 +1,145 @@
+namespace satori
+
+// The stop receipt IS the irrevocable policy marker. One publication, not
+// a journal append followed by a second, independently fallible revocation.
+// Old token-only markers remain valid and never imply an owner stop receipt.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct StopAction {
+    version: str,
+    kind: str,
+    id: str,
+    revision: str,
+    policy: str,
+    request: str,
+    stage: str,
+    attempts_used: u64,
+    attempts_limit: u64,
+    effect: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct StopReceipt {
+    token: str,
+    action: StopAction,
+}
+
+fn stop_effect(used: u64, limit: u64) -> str {
+    "Attempts spent: $used/$limit. Permanently revoke this revision policy. No further attempts or publication. An already reserved worker may finish; its result will be withheld. No refund or deletion of saved evidence."
+}
+
+fn stop_token(action: StopAction) -> str {
+    hash(std.bytes.of_str(std.json.encode(action)))
+}
+
+fn stoppable(stage: str, used: u64, limit: u64) -> bool {
+    if limit < 1 || limit > 2 || used > limit { return false }
+    if stage == "revision_pending" { return used == 0 }
+    if stage == "correction_pending" { return used == 1 && limit == 2 }
+    used > 0 && (stage == "running" || stage == "response_ready")
+}
+
+fn stop_preview(row: Situation, state: OwnerState) -> Option<StopReceipt> {
+    let .Some(p) = row.progress else { return .None }
+    let .Some(request) = queue_request(state) else { return .None }
+    if row.health != "current" || p.request != request.token || !digest(p.policy) ||
+        !stoppable(p.status, p.attempts_used, p.attempts_limit) ||
+        (p.status == "response_ready" && request.action.version == "owner-intervention-v3") { return .None }
+    let a = StopAction { version: "revision-stop-v1", kind: "stop_revision", id: row.id.clone(),
+        revision: row.revision.clone(), policy: p.policy.clone(), request: p.request.clone(),
+        stage: p.status.clone(), attempts_used: p.attempts_used, attempts_limit: p.attempts_limit,
+        effect: stop_effect(p.attempts_used, p.attempts_limit) }
+    .Some(StopReceipt { token: stop_token(a), action: move a })
+}
+
+fn read_stop(path: str, p: PolicyReceipt) -> Option<StopReceipt>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 4096)?
+    let decoded = try std.json.decode_bytes<StopReceipt>(bytes.view_of())
+    let .Ok(receipt) = decoded else { return .None }
+    let a = receipt.action
+    if a.version != "revision-stop-v1" || a.kind != "stop_revision" ||
+        a.id != p.binding.review || a.revision != p.binding.revision || a.policy != p.token ||
+        !digest(a.request) || !stoppable(a.stage, a.attempts_used, a.attempts_limit) ||
+        a.attempts_limit > p.binding.policy.attempts.len() ||
+        a.effect != stop_effect(a.attempts_used, a.attempts_limit) || receipt.token != stop_token(a) ||
+        hash(bytes.view_of()) != hash(std.bytes.of_str(std.json.encode(receipt))) { return .None }
+    .Some(receipt.clone())
+}
+
+fn valid_revocation(path: str, p: PolicyReceipt) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if fingerprint(path)? == hash(std.bytes.of_str(std.json.encode(p.token))) { return true }
+    read_stop(path, p)? is .Some(_)
+}
+
+// No PID signalling. A controller checking a runtime or a worker holding
+// its reservation may still be draining. Uncertain presence is not proof
+// of exit. The durable policy revocation is effective in either case.
+fn stop_draining(store: str, a: StopAction) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let arm = "$store/.history/.arm-${a.id}.json"
+    if std.sys.Fs.exists(arm)? && controller_presence(arm)? != "stopped" { return true }
+    if a.stage != "running" { return false }
+    let root = "$store/.history/.turn-${a.request}"
+    let dir = if a.attempts_used == 2 { "$root/correction" } else { root.clone() }
+    !owner_dir(dir)? || lease_presence(dir)? != "stopped"
+}
+
+fn project_stop(store: str, p: PolicyReceipt, mut w: RevisionProgress)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$store/.history/.revoked-${p.binding.review}.json"
+    let .Some(saved) = read_stop(path, p)? else { return }
+    let a = saved.action
+    if a.request != w.request || a.attempts_used != w.attempts_used || a.attempts_limit != w.attempts_limit { return }
+    w.stop = .Some(saved.clone())
+    w.blocker = ""
+    if stop_draining(store, a) ?? true {
+        w.status = "stop_requested"
+        w.next = "Stop requested. Permission revoked; local work may still be finishing. Refresh to check."
+    } else {
+        w.status = "stopped"
+        w.next = "Stopped. No further work or publication permitted. Use a fresh review to start again."
+    }
+}
+
+fn emit_stop(status: str, receipt: StopReceipt, json: bool) -> u8
+    needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if json {
+        send("{\"status\":\"$status\",\"receipt\":${std.json.encode(receipt)},\"authorized\":false}")?
+    } else if status == "preview" {
+        send("Preview: Stop revision | ${receipt.action.id} | ${receipt.action.stage}\n${receipt.action.effect}\nToken: ${receipt.token}")?
+    } else {
+        send("Stop recorded. Permission revoked. Refresh to check whether local work has finished.")?
+    }
+    0
+}
+
+// Same workspace lock as reservation, settlement and child registration.
+// Recompute the preview after confirmation; a new stage needs fresh consent.
+fn stop_command(store: str, entry: Registration, commit: bool, token: str, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let dir = "$store/.history"
+    if !std.sys.Fs.exists(dir)? || !owner_dir(dir)? { return invalid("missing policy history", json)? }
+    let .Some(p) = checked_binding(store, entry)? else { return invalid("invalid binding", json)? }
+    let name = ".revoked-${entry.id}"
+    let path = "$dir/$name.json"
+    if std.sys.Fs.exists(path)? {
+        if commit {
+            if read_stop(path, p)? is .Some(previous) {
+                if token == previous.token {
+                    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
+                    return emit_stop("already_recorded", previous, json)?
+                }
+            }
+        }
+        return invalid("already revoked or conflicting stop", json)?
+    }
+    let .Some(item) = workspace_item(store, entry, 131072)? else { return invalid("invalid review", json)? }
+    let .Some(preview) = stop_preview(item.row, item.state) else {
+        return invalid("no active revision to stop; inspect current progress", json)?
+    }
+    if !commit { return emit_stop("preview", preview, json)? }
+    if token != preview.token || p.token != preview.action.policy { return invalid("progress changed; preview again", json)? }
+    save_event(dir, name, std.json.encode(preview))?
+    emit_stop("recorded", preview, json)?
+}

@@ -33,6 +33,10 @@ fn action_spec(kind: str) -> ActionSpec {
         return review_action("Plan scope check", "Allowed original lines FIRST:LAST",
             "Plan a read-only scope comparison if this draft is kept. This neither permits nor runs the check.")
     }
+    if kind == "stop_revision" {
+        return ActionSpec { label: "Stop revision", input: "", scope: "revision",
+            effect: "Permanently revoke permission to continue this revision." }
+    }
     if kind == "opening_filter" {
         return ActionSpec { label: "Opening view", input: "Filter", scope: "workspace",
             effect: "Set the opening view for this workspace only. No review, policy or permission changes." }

@@ -156,6 +156,16 @@ fn menu_history(state: OwnerState) -> bool needs { std.sys.Stdio } fails { std.s
 fn menu_act(store: str, entry: Registration, item: WorkspaceItem, kind: str) -> bool
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     let text = ""
+    if kind == "stop_revision" {
+        let .Some(stop) = stop_preview(item.row, item.state) else { return true }
+        send("\nPreview: ${menu_label(kind)} | ${entry.id} | ${stop.action.stage}\n${stop.action.effect}")?
+        let .Some(answer) = menu_confirm()? else { return false }
+        if !answer { send("Cancelled. Revision permission unchanged.")?; return true }
+        let args: Vec<str> = ["workspace", "intervene", store.clone(), entry.id.clone(), kind.clone(), stop.token.clone()]
+        let result = workspace(args, args.len(), false)?
+        if result != 0 { send("Stop not confirmed. Refresh and check progress.")? }
+        return true
+    }
     let label = action_spec(kind).input.clone()
     if !label.is_empty() {
         let .Some(input) = menu_input("$label (blank cancels)")? else { return false }
@@ -234,6 +244,11 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     if choice == "q" || choice == "Q" { return "quit" }
     if choice == "b" || choice == "B" { return "back" }
     if choice == "h" || choice == "H" {
+        if row.progress is .Some(w) {
+            if w.stop is .Some(s) {
+                send("Stop revision | policy revoked at ${s.action.stage} | attempts spent: ${s.action.attempts_used}/${s.action.attempts_limit}\nReceipt: ${s.token}")?
+            }
+        }
         if !menu_history(item.state)? { return "quit" }
     } else if choice == "f" || choice == "F" {
         let result = show_references(item.state, false)?

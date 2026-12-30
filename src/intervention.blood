@@ -229,6 +229,11 @@ fn owner_command(store: str, entry: Registration, args: Vec<str>, n: u64, json: 
     let kind = if inspecting { "" } else { args[4].clone() }
     let end = if commit { n - 1 } else { n }
     let text = if end == 6 { args[5].clone() } else { "" }
+    if kind == "stop_revision" {
+        if end != 5 { return invalid("stop_revision takes no text", json)? }
+        let token = if commit { args[n - 1].clone() } else { "" }
+        return stop_command(store, entry, commit, token, json)?
+    }
     let planned: Option<Registration> = .None
     if has_followup(state) || kind == "plan_scope_check" { planned = .Some(entry.clone()) }
     if commit {

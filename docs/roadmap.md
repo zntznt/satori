@@ -147,7 +147,10 @@ of general model suitability or correctness. Hosted dispatch remains closed.
 - **E.1 · [Owner-visible progress](worker-dispatch.md#inspect-controller-progress) (implemented):**
   separate saved work, controller presence and intervention needs. Persist
   runtime refusal without spending a slot or granting work.
-- **E.2–3 · Next:** owner cancellation, then live boundary and recovery tests.
+- **E.2 · [Owner cancellation](worker-dispatch.md#stop-a-revision) (implemented):**
+  preview and revoke one revision under the publication lock. Distinguish
+  pending shutdown from stopped work; do not forcibly terminate inference.
+- **E.3 · Next:** live cancellation boundaries and recovery tests.
 - **F · Not implemented:** unattended human owner trial.
 
 ## Work loop constraints

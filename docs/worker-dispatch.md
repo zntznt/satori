@@ -187,6 +187,7 @@ Avoid secrets: arguments may appear in shell history or process listings.
 | `revoke_scope_check` | none | Permanently revoke that permission before disposition. |
 | `keep_draft` | reason | Mark answered; trigger a separately permitted comparison if still eligible. This is not approval. |
 | `request_changes` | reason | Mark answered and record a revision or blocker. Only an explicitly armed request permits a local turn. |
+| `stop_revision` | none | [Revoke continuation](#stop-a-revision) for the exact pending revision. |
 | `add_context` | note | Preserve context without changing attention or frozen evidence. |
 | `supply_reference` | absolute file path | Pin a local reference without copying it or changing attention. |
 | `defer` | optional reason | Set attention to deferred. Health and blockers remain visible. |
@@ -322,7 +323,7 @@ a previous queue-only preview. It never upgrades existing decisions.
 Without a matching receipt (v3 for response only, v4 for evaluated return, v5 for conditional correction) and the matching arm and policy, the controller cannot
 launch. Revoking the policy also blocks the controller. A turn already
 reserved may still run; revocation before settlement withholds its output.
-There is no active process cancellation in this increment.
+Use [Stop revision](#stop-a-revision) to revoke further work, not to kill a process.
 
 - The model hash is checked outside the workspace lock. The controller
   reacquires it, validates the current job, active authority and request
@@ -377,6 +378,45 @@ not on every poll. It records no paths, prompts, or raw errors. Old or
 invalid diagnostics cannot authorize a turn or override the checked result.
 Reading progress never launches work. There is no automatic restart.
 Offline process checks: `python3 -B tests/activity.py`.
+
+### Stop a revision
+
+Open the **original** review (often under **Answered** or **Blocked**).
+Choose **Stop revision**. Check the stage and number of attempts already
+spent. Type `yes` to revoke permission permanently, or anything else to
+leave it unchanged. **R** refreshes the status. **H** shows the stop receipt
+separately from the original review decisions.
+
+The action is available for a current queued revision, an active turn,
+a pending correction or a saved response awaiting automatic collection.
+It is not an undo for an already delivered review. To revoke a policy before
+there is a request, or if the job cannot be read, use
+[policy revocation](#bind-a-revision-policy) instead.
+
+```sh
+./satori work preview-intervention "$store" draft stop_revision --json
+# Confirm only after checking receipt.action; use receipt.token below.
+./satori work intervene "$store" draft stop_revision STOP_TOKEN --json
+./satori work situation "$store" draft --json
+```
+
+- **Stop requested** (`stop_requested`): permission is already revoked,
+  but the controller or reserved worker may still be finishing. Satori
+  does not send a kill signal. A reserved attempt stays spent and its
+  new output is withheld.
+- **Stopped** (`stopped`): no further dispatch, correction or publication
+  is permitted. Earlier evidence remains private. Restarting the controller
+  or resuming a deferred review does not restore the grant.
+- If work advances between preview and confirmation, refresh and preview
+  again. Confirmation and publication share the workspace lock. If
+  publication wins, the child review remains intact. If stop wins, there
+  is no child. Repeating the same confirmed token is idempotent.
+
+The stop receipt in `situation.progress.stop` is also the durable policy
+revocation marker. This single write avoids a gap between recording the
+decision and enforcing it. It uses no slot in the numbered `work history`
+journal. Earlier token-only revocations remain valid and distinct.
+Offline tests: `python3 -B tests/stop_revision.py`.
 
 ### Return a checked draft
 
