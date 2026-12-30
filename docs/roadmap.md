@@ -153,7 +153,8 @@ of general model suitability or correctness. Hosted dispatch remains closed.
 - **E.3 · [Live stop and recovery](worker-dispatch.md#live-stop-and-recovery) (demonstrated):**
   observed the local correction process across revocation, withheld its
   result and refused restart. First-turn overlap was inconclusive.
-- **F · Next:** uncoached human owner trial on matched cases against the
+- **F · [Owner trial](../experiments/owner-trial/README.md) (prepared, human results pending):**
+  Start with uncoached reconstruction on matched cases against the
   same runner plus a checklist. Measure decision correctness, remaining
   authority, uncertainty, next action and total owner effort before expansion.
 
