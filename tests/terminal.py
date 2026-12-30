@@ -46,6 +46,21 @@ class Terminal(unittest.TestCase):
         self.assertIn("No matches", screens[1])
         self.assertEqual(self.history(), [])
 
+    def test_blocker_next_in_list(self):
+        self.finish()
+        self.assertNotIn("Next:", self.session("q\n"))
+        self.file.write_bytes(self.file.read_bytes() + b"// newer checkout\n")
+        next_step = self.detail(3)["situation"]["next"]
+        hint = "Next: " + json.dumps(next_step)
+        out = self.session("n\nb\nq\n")
+        all_rows, pending, blocked = out.split("Owner workspace  /  ")[1:]
+        for page in (all_rows, blocked):
+            self.assertEqual(page.count(hint), 1)
+            self.assertLess(page.index(hint), page.index("Showing 1 of 1"))
+        self.assertNotIn(hint, pending)
+        self.assertIn("Showing 0 of 1", pending)
+        self.assertEqual(self.history(), [])
+
     def test_end_to_end(self):
         self.response.replace(self.drop)
         self.collect()
