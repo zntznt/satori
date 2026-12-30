@@ -59,9 +59,52 @@ the exact recipe file hash, parsed recipe, planner binary, review and
 proposal identities, target-scoped revisions and both input manifests.
 
 Use a stable owner-controlled checkout. This read is not an atomic snapshot
-or a signature. A later runner must recheck the plan, resolve every
+or a signature. The separate adapter must recheck the plan, resolve every
 capability against trusted implementations, pin tools and isolation,
 enforce limits and obtain separate execution authority. Never run a
 capability by name or repurpose a preview digest as an authorization.
-Until then `runner` is `unresolved`; `authorized`, `executed` and
+For a preview `runner` is `unresolved`; `authorized`, `executed` and
 `verified` are all false.
+
+## Isolated comparison
+
+On Codeboy, start with the full preview above. Inspect the diff and the
+selected local tests and sources. Use a stable, owner-controlled checkout,
+toolchain, private workspace and cache, with no concurrent writers.
+Only the terminal recipe and src/terminal.blood are supported. The adapter
+pins the recipe shape excluding limits; limits can be lowered from the
+shipped values. Other checks, targets or higher limits are refused.
+
+```sh
+dir=$(mktemp -d "$HOME/.cache/satori-check.XXXXXXXX")
+expiry=$(($(date +%s)+900))
+scripts/verify-terminal resolve "$store" decision-rev "$dir" "$expiry"
+# Review the resolved plan, effects, tools and limits. Only if authorized:
+~/.local/bin/heavy scripts/verify-terminal run "$store" decision-rev "$dir" "$expiry" GRANT_SHA
+```
+
+Use grant_digest, not the preview digest. Explicit run is the authorization;
+the hash binds the invocation, it is not a secret or a signature. The empty
+directory and its inode identify one attempt. Blood rechecks the proposal,
+stages only manifest bytes and publishes plan.json. Staging by itself
+(`work verification-stage STORE ID RECIPE PLAN_SHA EMPTY_DIR`) never
+executes anything. A failed or interrupted attempt with files in it is
+spent. Never empty or reuse it. Expiry gates each launch, not completion.
+
+The adapter pins the primary binaries and selected Clang libraries. The
+host OS, development headers, Blood standard library, runtime dependencies
+and owner account are trusted, not a reproducible image. A transient user
+scope checks CPU, memory, zero swap and 64 tasks. Each side gets a separate
+timeout, fresh Bubblewrap namespaces without host networking, read-only
+inputs and tool mounts, and disposable tmpfs for build and tests. No worker
+login, checkout mount, repository metadata or review store enters the box.
+Only use for reviewed drafts, not hostile code or untrusted toolchains.
+
+Look in the private run directory for before/after .result and bounded
+.log files (untrusted output). Exit 0 means both suites passed on both
+sides; 1 records build or check failures; a missing result or infrastructure
+error is inconclusive. The terminal suite exercises disposable manual jobs.
+decision-effects-v1 checks manual wording at runtime and a narrow direct
+hosted branch in source, not a live hosted workflow. Alternate phrasings
+can require review. No verified badge, merge, provider call or automatic
+retry follows. These local files are not durable authenticated evidence.

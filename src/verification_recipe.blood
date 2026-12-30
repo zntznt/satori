@@ -169,7 +169,7 @@ fn recipe_plan(d: Delivery, review: str, proposal: str, recipe: VerificationReci
 
 // No Process capability, no store writes and no grant. The registered
 // review is the only source of project/target and replacement identity.
-fn preview_verification(store: str, id: str, path: str, json: bool) -> u8
+fn preview_verification(store: str, id: str, path: str, expected: str, dest: str, json: bool) -> u8
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     if !identifier(id) || !plain_file(path)? { return invalid("expected review ID and regular owner recipe", json)? }
     let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 16384)?
@@ -198,6 +198,17 @@ fn preview_verification(store: str, id: str, path: str, json: bool) -> u8
     }
     let body = std.json.encode(plan)
     let pin = hash(std.bytes.of_str(body))
+    if dest != "" {
+        if expected != pin || !owner_dir(dest)? || !separate_paths(dest, store) ||
+            !separate_paths(dest, job) || !separate_paths(dest, d.root) {
+            return invalid("expected exact plan and separate private directory", json)?
+        }
+        if !stage_inputs(d, plan, dest)? { return invalid("nonempty stage or inputs changed", json)? }
+        save_event(dest, "plan", body)?
+        if json { send("{\"status\":\"staged\",\"digest\":\"$pin\",\"authorized\":false,\"executed\":false,\"verified\":false}")? }
+        else { send("Staged $pin. Nothing authorized or executed.")? }
+        return 0
+    }
     if json {
         send("{\"status\":\"preview\",\"authorized\":false,\"executed\":false,\"verified\":false,\"runner\":\"unresolved\",\"digest\":\"$pin\",\"plan\":$body}")?
     } else {
@@ -206,4 +217,35 @@ fn preview_verification(store: str, id: str, path: str, json: bool) -> u8
         send("Requested: ${std.json.encode(r.requested)}\nLimits: ${std.json.encode(r.limits)}\nBefore: ${plan.before_tree}\nAfter: ${plan.after_tree}\nPlan: $pin\nNo runner selected. Nothing authorized, executed or verified.")?
     }
     0
+}
+
+// Copy only reviewed bytes. An incomplete directory is never reusable.
+fn stage_inputs(d: Delivery, plan: VerificationPlan, dest: str) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.list(dest)?.len() != 0 { return false }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("${d.job}/inbox/proposal.json", 1048576)?
+    if hash(raw.view_of()) != plan.proposal { return false }
+    let decoded = try std.json.decode_bytes<WorkProposal>(raw.view_of())
+    let .Ok(p) = decoded else { return false }
+    for side in ["before", "after"] {
+        std.sys.Fs.create_dir_mode("$dest/$side", 448)?
+    }
+    for input in plan.inputs {
+        let name = input.file
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow("${d.root}/$name", 1048576)?
+        if hash(bytes.view_of()) != input.before { return false }
+        for side in ["before", "after"] {
+            let path = "$dest/$side"
+            for part in name.split("/") {
+                path.push("/$part")
+                if path != "$dest/$side/$name" && !std.sys.Fs.exists(path)? { std.sys.Fs.create_dir_mode(path, 448)? }
+            }
+            if side == "after" && name == plan.target {
+                work_write(path, std.bytes.of_str(p.replacement))?
+            } else { work_write(path, bytes.view_of())? }
+            let key = if side == "after" { input.after.clone() } else { input.before.clone() }
+            if fingerprint(path)? != key { return false }
+        }
+    }
+    true
 }

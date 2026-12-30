@@ -1,0 +1,120 @@
+#!/bin/bash
+# Trusted Codeboy adapter, never a general recipe interpreter.
+set -euo pipefail
+umask 077
+export PATH=/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/$(id -u)
+cd "$(dirname "$(realpath -e "$0")")/.."
+die() { echo "verify-terminal: $*" >&2; exit 2; }
+sha() { sha256sum | cut -d' ' -f1; }
+[[ ($# == 5 && $1 == resolve) || ($# == 6 && $1 == run) ]] ||
+    die 'resolve STORE ID EMPTY_DIR EXPIRY | run STORE ID EMPTY_DIR EXPIRY GRANT_SHA'
+store=$2 id=$3 dir=$4 expiry=$5
+[[ $dir == "$HOME/.cache/"* && $dir == "$(realpath -e "$dir")" &&
+   ${dir%/*} == "$HOME/.cache" && $(stat -c '%u:%a' "$dir") == "$UID:700" ]] ||
+    die 'expected a private run directory directly under ~/.cache'
+[[ $expiry =~ ^[0-9]{10}$ && $expiry -gt $(date +%s) && $expiry -le $(($(date +%s)+900)) ]] ||
+    die 'expected expiry within 15 minutes'
+exec 9<"$dir"
+flock -n 9 || die 'busy'
+[[ -z $(find "$dir" -mindepth 1 -print -quit) ]] || die 'already used'
+recipe=examples/verification/terminal.json
+preview() { ./satori work verification-plan "$store" "$id" "$recipe" --json; }
+preview_json=$(preview)
+pin=$(jq -er '.digest' <<<"$preview_json")
+jq -e '.plan.target=="src/terminal.blood"' <<<"$preview_json" >/dev/null || die 'unsupported target'
+# Exact ordered check set, effects and selectors. Limits remain configurable.
+shape=$(jq -cS '.plan.recipe|del(.limits)' <<<"$preview_json" | sha)
+[[ $shape == 51edf1c3665a586c674728873953006c8593f81812846c9b0ba5a9de030157e6 ]] ||
+    die 'unresolved recipe'
+read -r seconds mem cpus cap < <(jq -r '.plan.recipe.limits |
+    [.seconds_per_side,.memory_mib,.cpu_count,.output_bytes_per_side]|@tsv' <<<"$preview_json")
+(( seconds <= 180 && mem <= 4096 && cpus <= 2 && cap <= 65536 )) || die 'outside local ceiling'
+wrap="$HOME/.local/bin/bwrap"
+tool=$(dirname "$(realpath -e "$HOME/.local/bin/blood")")
+brew=/home/linuxbrew/.linuxbrew
+cc=$(realpath -e "$brew/bin/clang")
+libs=("$brew/lib/libedit.so.0" "$brew/opt/ncurses/lib/libncursesw.so.6" "$brew/lib/libclang-cpp.so.23.1" "$brew/lib/libLLVM.so.23.1" "$brew/lib/libz3.so.5.5")
+identity() {
+    sha256sum scripts/verify-terminal satori "$wrap" "$tool/blood" "$cc" "${libs[@]}" \
+        /usr/bin/{python3,ld,bash,timeout,systemd-run} | sha
+}
+tools=$(identity)
+grant=$(printf '%s\0' terminal-linux-v1 "$PWD" "$store" "$id" "$dir" "$(stat -c %d:%i "$dir")" \
+    "$expiry" "$pin" "$tools" | sha)
+if [[ $1 == resolve ]]; then
+    jq --arg grant "$grant" --arg tools "$tools" --arg expires "$expiry" \
+        '{adapter:"terminal-linux-v1",plan:.digest,target:.plan.target,checks:.plan.recipe.checks,
+          limits:.plan.recipe.limits,requested:.plan.recipe.requested,$tools,$expires,
+          grant_digest:$grant,authorized:false,executed:false}' <<<"$preview_json"
+    exit
+fi
+[[ $6 == "$grant" ]] || die 'grant mismatch'
+./satori work verification-stage "$store" "$id" "$recipe" "$pin" "$dir" --json
+[[ $(sha < "$dir/plan.json") == "$pin" ]] || die 'stage mismatch'
+# Trust only local companion files, even if another project presents the same target name.
+while read -r hash file; do
+    [[ $(sha < "$file") == "$hash" ]] || die 'not the local source tree'
+done < <(jq -r '.inputs[]|[.before,.file]|@tsv' "$dir/plan.json")
+set -C
+printf '%s\n' "$grant" > "$dir/claim"
+sync -f "$dir/claim"
+box=("$wrap" --unshare-all --die-with-parent --new-session --cap-drop ALL --clearenv
+    --setenv HOME /tmp --setenv TMPDIR /tmp --setenv PATH /usr/bin:/bin
+    --setenv BLOOD_CC /opt/bin/clang --setenv LD_LIBRARY_PATH /opt/lib
+    --ro-bind /usr/bin /usr/bin --ro-bind /usr/lib /usr/lib --ro-bind /usr/include /usr/include
+    --ro-bind /usr/lib64 /usr/lib64 --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64
+    --ro-bind "$tool" /opt/blood --ro-bind "$cc" /opt/bin/clang
+    --ro-bind "$brew/lib/ld.so" "$brew/lib/ld.so"
+    --ro-bind "$(dirname "$cc")/../lib/clang" /opt/lib/clang
+    --proc /proc --dev /dev --size "$((mem*1048576))" --tmpfs /tmp --chdir /tmp)
+for lib in "${libs[@]}"; do box+=(--ro-bind "$lib" "/opt/lib/${lib##*/}"); done
+
+# The scope owns the entire process tree. Check actual controller values
+# before entering a fresh namespace. No inherited stdin, lock or home.
+scoped() {
+    systemd-run --user --scope --quiet --collect -p "CPUQuota=$((100*cpus))%" \
+        -p CPUQuotaPeriodSec=100ms -p "MemoryMax=${mem}M" -p MemorySwapMax=0 -p TasksMax=64 \
+        /bin/bash -ec '
+            c=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
+            [[ $(<"$c/cpu.max") == "$1 100000" && $(<"$c/memory.max") == "$2" &&
+               $(<"$c/memory.swap.max") == 0 && $(<"$c/pids.max") == 64 ]] || exit 90
+            shift 2
+            exec "$@"
+        ' check "$((100000*cpus))" "$((mem*1048576))" \
+        timeout -s KILL "$seconds" "${box[@]}" --ro-bind "$dir/$1" /inputs --remount-ro / \
+        /bin/bash -ec '
+            cp -R /inputs project
+            cd project
+            /opt/blood/blood build --release -o satori || exit 20
+            result=0
+            python3 -B tests/terminal.py -q || result=1
+            python3 -B tests/decision_effects.py -q || result=$((result+2))
+            exit $((30+result))
+        ' </dev/null 9<&-
+}
+
+failed=0
+for side in before after; do
+    [[ $(identity) == "$tools" && $(preview | jq -er .digest) == "$pin" &&
+       $(date +%s) -lt $expiry ]] || die 'expired or changed before launch'
+    echo "$side: starting isolated release build and checks"
+    set +e
+    scoped "$side" 2>&1 | head -c "$cap" > "$dir/$side.log"
+    status=("${PIPESTATUS[@]}")
+    set -e
+    [[ ${status[1]} == 0 ]] || die 'log unavailable'
+    case ${status[0]} in
+        20) result=build_failed ;;
+        30) result=checks_passed ;;
+        31) result=terminal_failed ;;
+        32) result=decision_effects_failed ;;
+        33) result=both_tests_failed ;;
+        *) result=incomplete ;;
+    esac
+    if (( $(stat -c %s "$dir/$side.log") >= cap )); then result=output_limit; fi
+    printf '%s\n' "$result" > "$dir/$side.result"
+    echo "$side: $result"
+    [[ $result != incomplete && $result != output_limit ]] || exit 2
+    if [[ $result != checks_passed ]]; then failed=1; fi
+done
+exit "$failed"

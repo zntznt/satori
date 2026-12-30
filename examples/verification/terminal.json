@@ -6,7 +6,7 @@
     "examples/export/packet.json", "examples/export/fixture.json",
     "examples/export/baseline.csv", "examples/export/candidate.csv",
     "tests/assignment.py", "tests/dispatch.py", "tests/work_order.py",
-    "tests/workspace.py", "tests/terminal.py", "examples/work/review-context.json"
+    "tests/workspace.py", "tests/terminal.py", "tests/decision_effects.py", "examples/work/review-context.json"
   ],
   "groups": [{"directory": "src", "suffix": ".blood"}],
   "checks": [

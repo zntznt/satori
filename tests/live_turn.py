@@ -208,6 +208,41 @@ if {mode!r} == "unclean": sys.exit(1)
         self.recipe_path.write_text(json.dumps(dict(self.recipe, **changes)))
         return self.call("verification-plan", self.store, "label", self.recipe_path, code=code)
 
+    def test_recipe_stage(self):
+        self.recipe_case()
+        preview = self.preview_recipe()
+        dest = self.tmp / "stage"
+        dest.mkdir(mode=0o700)
+
+        def stage(pin, directory=dest, code=2):
+            return self.call("verification-stage", self.store, "label", self.recipe_path,
+                             pin, directory, code=code)
+
+        pin = preview["digest"]
+        stage("0" * 64)
+        stage(pin, self.store)
+        stage(pin, self.base)
+        dest.chmod(0o755)
+        stage(pin)
+        dest.chmod(0o700)
+        companion = self.base / "package.blood"
+        original = companion.read_bytes()
+        companion.write_bytes(original + b" ")
+        stage(pin)
+        companion.write_bytes(original)
+        self.assertEqual(list(dest.iterdir()), [])
+        result = stage(pin, code=0)
+        self.assertEqual(result, dict(status="staged", digest=pin, authorized=False,
+                                      executed=False, verified=False))
+        self.assertEqual(sha256((dest / "plan.json").read_bytes()).hexdigest(), pin)
+        for side in ("before", "after"):
+            for entry in preview["plan"]["inputs"]:
+                path = dest / side / entry["file"]
+                self.assertEqual(sha256(path.read_bytes()).hexdigest(), entry[side])
+                self.assertEqual(path.stat().st_nlink, 1)
+        stage(pin)
+        self.assertEqual(preview, self.preview_recipe())
+
     def test_recipe_plan(self):
         self.recipe_case()
         def snapshot():
