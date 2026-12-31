@@ -93,11 +93,11 @@ fn brief_verification(store: str, item: WorkspaceItem, samples: Option<Vec<Queue
     for t in linked {
         let matched = false
         for r in records {
-            if r.plan != t.plan || r.grant != t.grant || r.adapter != "terminal-linux-v3" { continue }
+            if r.plan != t.plan || r.grant != t.grant || r.adapter == "terminal-linux-v2" { continue }
             let completion = ""
             if !t.finished { completion = " Watcher completion unconfirmed. Do not retry." }
             let a = r.after
-            if a.build == "passed" && a.terminal == "passed" && a.manual == "passed" && a.hosted == "passed" {
+            if a.build == "passed" && a.terminal == "passed" && a.manual == "passed" && a.hosted == "passed" && suites_passed(r) {
                 out.push(verification_status(t, "candidate_passed", "Recorded candidate checks passed. Not approval.$completion"))
             } else {
                 out.push(verification_status(t, "candidate_failed", "Recorded candidate checks failed. Inspect evidence.$completion"))

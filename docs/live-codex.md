@@ -125,7 +125,9 @@ to 1–15, capped by the job deadline. Each fragment must be nonblank and
 at most 2,048 bytes.
 
 The policy selects edits, not commands. The same release build and terminal
-regressions run on both versions. A pass does not establish that a new
+regressions run on both versions. To add checks before dispatch, configure
+a [job recipe](verification-recipes.md#per-job-test-selection).
+A pass does not establish that a new
 behavior meets its acceptance criteria. No draft is applied or merged.
 
 ## Review, then submit

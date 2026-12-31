@@ -66,17 +66,52 @@ capability by name or repurpose a preview digest as an authorization.
 For a preview `runner` is `unresolved`; `authorized`, `executed` and
 `verified` are all false.
 
+## Per-job test selection
+
+After creating a saved job and **before** granting verification, copy the
+[engineering recipe](../examples/verification/engineering.json) into that
+job's private directory. Set `store` to the absolute workspace path and
+`id` to the saved job ID. From the installed checkout:
+
+```sh
+cp -i examples/verification/engineering.json "$store.jobs/$id/verification.json"
+```
+
+Keep all three extra entries in `checks`, or remove the ones you don't need:
+
+| Optional capability | Runs on the original and draft |
+| --- | --- |
+| `assignment-v1` | Assignment exchange and invalid returns |
+| `dispatch-v1` | Delivery, collection, deadlines and stale inputs |
+| `work-order-v1` | Owner-defined orders, decision views and changed spans |
+
+For example, keep just `work-order-v1` after `decision-effects-v2` for a
+review display change. Keep the first four checks in order, inputs, effects
+and recipe ID unchanged. You can lower limits, not raise them. Use each
+extra at most once. These IDs select installed tests, never shell commands.
+The time and output caps cover **all** checks together on each side.
+
+Inspect the selected checks and limits in **J → job → P** or **V** before
+sending, or in **T** for an eligible terminal review. The recipe stays
+local. Without a job file Satori uses the default terminal recipe. Changing
+the recipe bytes after permission invalidates the pinned plan; do not
+replace or remove the file while a comparison is pending.
+
+Read `./satori work verification-evidence "$store" "$id"` for the results.
+The engineering adapter records each extra suite separately. A failed
+candidate suite prevents a passing status. Missing results do not count
+as a completed comparison. These comparisons are for review only: the Git
+integration tools still require their own matching terminal plan.
+
 ## Isolated comparison
 
 On Codeboy, start with the full preview above. Inspect the diff and the
 selected local tests and sources. Use a stable, owner-controlled checkout,
 toolchain, private workspace and cache, with no concurrent writers.
-Manual runs support only the terminal recipe and `src/terminal.blood`.
+Manual runs support only `src/terminal.blood`.
 For other direct `src/*.blood` files, only a queued comparison bound to a
 [preauthorized exact edit](live-codex.md#exact-edit-policies) can run.
-It uses the same checks, not a target-specific suite. The adapter
-pins the recipe shape excluding limits; limits can be lowered from the
-shipped values. Other checks, targets or higher limits are refused.
+Both paths use the same base checks and optional suites described above.
 
 ```sh
 dir=$(mktemp -d "$HOME/.cache/satori-check.XXXXXXXX")
@@ -105,7 +140,7 @@ Only use for reviewed drafts, not hostile code or untrusted toolchains.
 
 ## Comparison evidence
 
-The terminal-linux-v3 adapter records both sides automatically, including
+The terminal-linux-v3 and engineering-linux-v1 adapters record both sides, including
 failed checks. Exit 0 means both sides passed; exit 1 means at least one
 build or check failed. An interrupted, oversized or incomplete pair is
 not recorded as a completed comparison. The private run directory holds

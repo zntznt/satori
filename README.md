@@ -63,6 +63,10 @@ You choose the acceptable replacements for one fragment in a Satori Blood
 source file. Only a complete match can trigger the isolated comparison.
 Use **D** for the ordinary send-only route.
 
+**Choose tests per assignment:** [add assignment, dispatch or work-order
+checks](docs/verification-recipes.md#per-job-test-selection) to a saved job
+before you authorize it. The default checks still run.
+
 **Verify a returned Codex draft:** select its review in the workspace and
 press **T** to [preview an isolated comparison](docs/verification-recipes.md#verify-from-the-owner-workspace).
 For a supported terminal draft, one confirmation runs both checks and

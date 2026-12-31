@@ -66,16 +66,30 @@ fn message_only(source: str, line: u64, draft: str) -> bool {
     simple_message(draft[start..draft.len() - suffix.len()])
 }
 
+// Job-local data stays outside the delivery and the staged checkout.
+fn dispatch_recipe(store: str, id: str, bin: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$store.jobs/$id"
+    let path = "$dir/verification.json"
+    for e in std.sys.Fs.list(dir)? {
+        if e.name == "verification.json" {
+            if !owner_dir(dir)? || !plain_file(path)? { return "" }
+            return path.clone()
+        }
+    }
+    "$bin/examples/verification/terminal.json"
+}
+
 fn prepare_return_check(store: str, d: Delivery, bin: str, source: str, home: str, kind: str) -> Option<CheckScope>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
     if d.root != bin || !check_source(d.assignment.file) { return .None }
-    let path = "$bin/examples/verification/terminal.json"
+    let path = dispatch_recipe(store, d.assignment.id, bin)?
+    if path.is_empty() { return .None }
     let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 16384)?
     let recipe = std.json.decode_bytes<VerificationRecipe>(raw.view_of()) ?? return .None
     if !recipe_valid(recipe) { return .None }
     let .Some(base) = build_recipe_plan(d, "", "", recipe, hash(raw.view_of()), "")? else { return .None }
     let cmd = std.sys.Command { program: "$bin/scripts/verify-terminal", cwd: bin.clone(),
-        args: ["profile"], env: .Some(["HOME=$home", "PATH=/usr/bin:/bin"]),
+        args: ["profile", path.clone(), base.recipe_digest.clone()], env: .Some(["HOME=$home", "PATH=/usr/bin:/bin"]),
         stdout: .Capture, stderr: .Null, timeout_ns: 15000000000 }
     let out = std.sys.Process.run_status(cmd)?
     let tools = out.stdout.trim()
@@ -146,7 +160,8 @@ fn check_return(store: str, d: Delivery, rule: CheckScope, consent: str, source:
         send("Draft outside the allowed message. No comparison started.")?
         return false
     }
-    let recipe = "${d.root}/examples/verification/terminal.json"
+    let recipe = dispatch_recipe(store, id, d.root)?
+    if recipe.is_empty() { return false }
     let result = workspace_call(["work", "verification-plan", store.clone(), id.clone(), recipe.clone()])?
     let v = std.json.Value.parse(result) ?? .Null
     let plan = field(v, "plan")

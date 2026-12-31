@@ -14,9 +14,12 @@ if [[ $mode == queue || $mode == run || $mode == watch ]]; then
     mkdir -m700 -- "$q" 2>/dev/null || private "$q" || die 'invalid queue'
 fi
 private "$q" || die 'no private queue'
-recipe=examples/verification/terminal.json
 adapter=scripts/verify-terminal
-check() { ./satori work verification-eligibility "$store" "$id" "$recipe" --json; }
+check() {
+    local recipe=examples/verification/terminal.json job="$store.jobs/$id/verification.json"
+    if [[ -e $job || -L $job ]]; then recipe=$job; fi
+    ./satori work verification-eligibility "$store" "$id" "$recipe" --json
+}
 stamp() { sha256sum scripts/auto-verify "$adapter" satori | sha256sum | cut -d' ' -f1; }
 ticket() {
     [[ $pin =~ ^[a-f0-9]{64}$ ]] || die 'invalid plan'

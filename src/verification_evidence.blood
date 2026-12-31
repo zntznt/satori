@@ -14,7 +14,16 @@ struct CheckOutcome {
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields: true)
+struct SuitePair {
+    capability: str,
+    before: str,
+    after: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
 struct ComparisonEvidence {
+    suites: Option<Vec<SuitePair>>,
     version: str,
     review: str,
     proposal: str,
@@ -29,6 +38,34 @@ struct ComparisonEvidence {
     recorded_unix: i64,
     before: CheckOutcome,
     after: CheckOutcome,
+}
+
+fn known_suite(name: str) -> bool {
+    name == "assignment-v1" || name == "dispatch-v1" || name == "work-order-v1"
+}
+
+fn suite_status(build: str, status: str) -> bool {
+    if build == "failed" { return status == "skipped" }
+    status == "passed" || status == "failed"
+}
+
+fn suites_valid(r: ComparisonEvidence) -> bool {
+    let .Some(items) = r.suites else { return r.adapter == "terminal-linux-v2" || r.adapter == "terminal-linux-v3" }
+    if r.adapter != "engineering-linux-v1" || items.is_empty() { return false }
+    let names: Vec<str> = []
+    for s in items {
+        if !known_suite(s.capability) || names.contains(s.capability) ||
+            !suite_status(r.before.build, s.before) || !suite_status(r.after.build, s.after) { return false }
+        names.push(s.capability.clone())
+    }
+    true
+}
+
+fn suites_passed(r: ComparisonEvidence) -> bool {
+    if r.suites is .Some(items) {
+        for s in items { if s.after != "passed" { return false } }
+    }
+    true
 }
 
 fn outcome_valid(r: CheckOutcome) -> bool {
@@ -72,7 +109,7 @@ fn comparison_history(dir: str, review: str, proposal: str) -> Option<Vec<Compar
         if name != "${hash(raw.view_of())}.json" { return .None }
         let decoded = try std.json.decode_bytes<ComparisonEvidence>(raw.view_of())
         let .Ok(r) = decoded else { return .None }
-        if r.version != "comparison-evidence-v1" || (r.adapter != "terminal-linux-v2" && r.adapter != "terminal-linux-v3") ||
+        if r.version != "comparison-evidence-v1" || !suites_valid(r) ||
             r.review != review || r.proposal != proposal || grants.contains(r.grant) ||
             !outcome_valid(r.before) || !outcome_valid(r.after) || !coding_file(r.target) ||
             !digest(r.plan) || !digest(r.recipe) || !digest(r.tools) || !digest(r.grant) ||
@@ -89,7 +126,7 @@ fn record_comparison(store: str, id: str, plan: VerificationPlan, pin: str, run:
     let dir = "$parent/${plan.review}"
     let cap = plan.recipe.limits.output_bytes_per_side
     let checks = plan.recipe.checks
-    if plan.recipe.id != "terminal-review-v2" || checks.len() != 4 ||
+    if plan.recipe.id != "terminal-review-v2" || checks.len() < 4 ||
         checks[0].kind != "inspect" || checks[0].capability != "single-target-v1" ||
         checks[1].kind != "build" || checks[1].capability != "blood-release-v1" ||
         checks[2].kind != "test" || checks[2].capability != "terminal-regression-v1" ||
@@ -109,6 +146,24 @@ fn record_comparison(store: str, id: str, plan: VerificationPlan, pin: str, run:
     }
     let .Some(before) = read_outcome(run, "before", cap)? else { return invalid("invalid baseline", json)? }
     let .Some(after) = read_outcome(run, "after", cap)? else { return invalid("invalid candidate", json)? }
+    let suites: Option<Vec<SuitePair>> = .None
+    let adapter = "terminal-linux-v3"
+    if checks.len() > 4 {
+        let path = "$run/suites.json"
+        if !plain_file(path)? { return invalid("missing suite outcomes", json)? }
+        let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 2048)?
+        let .Ok(items) = try std.json.decode_bytes<Vec<SuitePair>>(raw.view_of()) else {
+            return invalid("invalid suite outcomes", json)?
+        }
+        if items.len() != checks.len() - 4 { return invalid("incomplete suite outcomes", json)? }
+        for i in 0..items.len() {
+            if checks[i+4].kind != "test" || checks[i+4].capability != items[i].capability {
+                return invalid("unexpected suite outcome", json)?
+            }
+        }
+        suites = .Some(move items)
+        adapter = "engineering-linux-v1"
+    }
     for path in [parent.clone(), dir.clone()] {
         if !std.sys.Fs.exists(path)? { std.sys.Fs.create_dir_mode(path, 448)? }
         if !owner_dir(path)? { return invalid("expected private evidence directory", json)? }
@@ -122,12 +177,13 @@ fn record_comparison(store: str, id: str, plan: VerificationPlan, pin: str, run:
         if old.grant == grant { return invalid("grant already recorded", json)? }
     }
     let record = ComparisonEvidence {
-        version: "comparison-evidence-v1", adapter: "terminal-linux-v3", recorded_unix: now_s(),
+        version: "comparison-evidence-v1", adapter: move adapter, suites: move suites, recorded_unix: now_s(),
         review: plan.review.clone(), proposal: plan.proposal.clone(), target: plan.target.clone(),
         recipe: plan.recipe_digest.clone(), plan: pin.clone(), before_tree: plan.before_tree.clone(),
         after_tree: plan.after_tree.clone(), tools: tools.clone(), grant: grant.clone(),
         before: move before, after: move after,
     }
+    if !suites_valid(record) { return invalid("bad suite result", json)? }
     let body = std.json.encode(record)
     let key = hash(std.bytes.of_str(body))
     save_event(dir, key, body)?
@@ -154,11 +210,19 @@ fn review_comparisons(store: str, review: str, proposal: str) -> Option<Vec<Comp
 }
 
 fn hosted_check_label(r: ComparisonEvidence) -> str {
-    if r.adapter == "terminal-linux-v3" { "runtime, simulated peer" } else { "static" }
+    if r.adapter != "terminal-linux-v2" { "runtime, simulated peer" } else { "static" }
+}
+
+fn suite_lines(r: ComparisonEvidence) -> str {
+    let text = ""
+    if r.suites is .Some(items) {
+        for s in items { text.push("\n${s.capability}: ${s.before} -> ${s.after}") }
+    }
+    text
 }
 
 fn comparison_line(r: ComparisonEvidence) -> str {
-    "Build: ${r.before.build} -> ${r.after.build} | Terminal: ${r.before.terminal} -> ${r.after.terminal}\nManual wording: ${r.before.manual} -> ${r.after.manual} | Hosted wording (${hosted_check_label(r)}): ${r.before.hosted} -> ${r.after.hosted}"
+    "Build: ${r.before.build} -> ${r.after.build} | Terminal: ${r.before.terminal} -> ${r.after.terminal}\nManual wording: ${r.before.manual} -> ${r.after.manual} | Hosted wording (${hosted_check_label(r)}): ${r.before.hosted} -> ${r.after.hosted}${suite_lines(r)}"
 }
 
 // Use only typed checks from the terminal adapter. Never send raw logs,
@@ -169,6 +233,11 @@ fn comparison_feedback(r: ComparisonEvidence) -> str {
         return "The candidate did not build in the local comparison. Check the proposed edit for build errors. Tests were skipped."
     }
     let text = ""
+    if r.suites is .Some(items) {
+        for s in items {
+            if s.after == "failed" { text.push("Investigate the failed ${s.capability} suite. ") }
+        }
+    }
     if a.terminal == "failed" { text.push("Check the terminal regression failure; preserve existing keys, actions and confirmation gates. ") }
     if a.manual == "failed" { text.push("Explain that keeping records a preference, not approval, and a separately armed revision may start on a manual change request. ") }
     if a.hosted == "failed" {
@@ -211,7 +280,7 @@ fn show_comparisons(store: str, id: str, json: bool) -> u8
     else {
         send("Historical local comparisons: ${records.len()} | not approval or verification of current files")?
         for r in records {
-            send("Plan ${r.plan} | recorded ${r.recorded_unix}\nBefore -> after\nBuild: ${r.before.build} -> ${r.after.build}\nTerminal: ${r.before.terminal} -> ${r.after.terminal}\nManual wording: ${r.before.manual} -> ${r.after.manual}\nHosted wording (${hosted_check_label(r)}): ${r.before.hosted} -> ${r.after.hosted}")?
+            send("Plan ${r.plan} | recorded ${r.recorded_unix}\nBefore -> after\nBuild: ${r.before.build} -> ${r.after.build}\nTerminal: ${r.before.terminal} -> ${r.after.terminal}\nManual wording: ${r.before.manual} -> ${r.after.manual}\nHosted wording (${hosted_check_label(r)}): ${r.before.hosted} -> ${r.after.hosted}${suite_lines(r)}")?
         }
     }
     0

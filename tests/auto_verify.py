@@ -1,4 +1,5 @@
 """Queue acceptance and crash handling. Real Blood CLI; disposable runner."""
+from hashlib import sha256
 import json
 import shutil
 import subprocess as sp
@@ -41,7 +42,9 @@ class Queue(unittest.TestCase):
         mock.write_text("""#!/bin/bash
 set -eu
 if [[ $1 == resolve ]]; then
-  ./satori work verification-plan "$2" "$3" examples/verification/terminal.json --json |
+  recipe=examples/verification/terminal.json
+  if [[ -f $2.jobs/$3/verification.json ]]; then recipe="$2.jobs/$3/verification.json"; fi
+  ./satori work verification-plan "$2" "$3" "$recipe" --json |
       jq '{plan:.digest,grant_digest:("a"*64)}'
 else
   echo "$1" >> launches
@@ -65,6 +68,58 @@ fi
         review, = group["reviews"]
         self.assertNotIn(str(self.peer.tmp), json.dumps(review))
         return review["verification"]
+
+    def custom_recipe(self):
+        path = self.peer.saved / "label/verification.json"
+        recipe = json.loads((ROOT / "examples/verification/engineering.json").read_bytes())
+        recipe["checks"] = recipe["checks"][:4] + recipe["checks"][-1:]
+        path.write_text(json.dumps(recipe))
+        return path
+
+    def test_recipe_change_after_queue_holds(self):
+        recipe = self.custom_recipe()
+        self.queue()
+        recipe.write_text(recipe.read_text() + " ")
+        self.command("watch", "0", code=2)
+        self.assertFalse((self.root / "launches").exists())
+
+    def test_extra_suite_required_and_failure_visible(self):
+        recipe = self.custom_recipe()
+        pin = self.queue()
+        run = self.peer.tmp / "comparison"
+        run.mkdir(mode=0o700)
+        args = (self.store, "label", recipe, pin, run)
+        call = self.peer.call
+        call("verification-stage", *args)
+        tools, grant = "b"*64, "a"*64
+        (run / "claim").write_text(f"{grant}\n{tools}\n{pin}\n")
+        for side in ("before", "after"):
+            (run / (side + ".log")).write_bytes(b"fixture")
+            result = dict(build="passed", terminal="passed", manual="passed",
+                          hosted="passed", log_sha256=sha256(b"fixture").hexdigest())
+            (run / (side + ".result")).write_text(json.dumps(result))
+        record = ("verification-record", *args, grant, tools)
+        call(*record, code=2)
+        suites = run / "suites.json"
+        pair = dict(capability="work-order-v1", before="passed", after="failed")
+        for wrong in ([], [dict(pair, after="skipped")], [dict(pair, capability="dispatch-v1")]):
+            suites.write_text(json.dumps(wrong))
+            call(*record, code=2)
+        suites.write_text(json.dumps([pair]))
+        call(*record)
+        self.assertEqual(self.status()[0]["status"], "candidate_failed")
+        self.assertIn("work-order-v1: passed -> failed", self.peer.drive("1\ne\nq\n"))
+
+    def test_runner_refuses_unknown_or_weaker_recipe(self):
+        path = self.custom_recipe()
+        recipe = json.loads(path.read_bytes())
+        for checks in (recipe["checks"][:3], recipe["checks"] + [recipe["checks"][-1]],
+                       recipe["checks"] + [dict(kind="test", capability="unknown")]):
+            path.write_text(json.dumps(dict(recipe, checks=checks)))
+            r = sp.run([ROOT / "scripts/verify-terminal", "profile", path,
+                        sha256(path.read_bytes()).hexdigest()], capture_output=True)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn(b"unresolved", r.stderr)
 
     def test_workspace_verify_only_selected_draft(self):
         self.peer.release = self.root / "satori"

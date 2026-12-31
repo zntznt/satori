@@ -9,7 +9,13 @@ cd "$(dirname "$(realpath -e "$0")")/.."
 die() { echo "verify-terminal: $*" >&2; exit 2; }
 sha() { sha256sum | cut -d' ' -f1; }
 recipe=examples/verification/terminal.json
-if [[ $# == 1 && $1 == profile ]]; then
+exact=
+if [[ ${1:-} == profile ]]; then
+    if [[ $# == 3 ]]; then
+        recipe=$2
+        [[ -f $recipe && ! -L $recipe && $(stat -c %s "$recipe") -le 16384 &&
+            $(sha < "$recipe") == "$3" ]] || die 'recipe changed'
+    elif [[ $# != 1 ]]; then die 'invalid profile'; fi
     policy=$(cat "$recipe")
 else
     [[ ($# == 5 && $1 == resolve) || ($# == 6 && $1 == run) || ($# == 7 && $1 == queued) ]] ||
@@ -23,6 +29,8 @@ else
     exec 9<"$dir"
     flock -n 9 || die 'busy'
     [[ -z $(find "$dir" -mindepth 1 -print -quit) ]] || die 'already used'
+    job="$store.jobs/$id/verification.json"
+    if [[ -e $job || -L $job ]]; then recipe=$job; fi
     preview() { ./satori work verification-plan "$store" "$id" "$recipe" --json; }
     preview_json=$(preview)
     pin=$(jq -er '.digest' <<<"$preview_json")
@@ -37,8 +45,16 @@ else
     fi
     policy=$(jq -ec .plan.recipe <<<"$preview_json")
 fi
-# Exact ordered check set, effects and selectors. Limits remain configurable.
-shape=$(jq -cS 'del(.limits)' <<<"$policy" | sha)
+# Keep the complete trusted base. Only additional known tests may follow it.
+suites=$(jq -ce '.checks[4:] | map(
+    if .kind=="test" and keys==["capability","kind"] and
+        (.capability=="assignment-v1" or .capability=="dispatch-v1" or .capability=="work-order-v1")
+    then .capability else error("unknown suite") end)
+    | select(length == (unique|length))' <<<"$policy") || die 'unresolved test suite'
+mapfile -t extra < <(jq -r '.[]' <<<"$suites")
+adapter="terminal-linux-v3"
+if (( ${#extra[@]} )); then adapter=engineering-linux-v1; fi
+shape=$(jq -cS 'del(.limits) | .checks=.checks[:4]' <<<"$policy" | sha)
 [[ $shape == 0baa2b57049f3aeda4f3ec480c7a7895f16b3001187c2144a4f869f3560a3dd8 ]] ||
     die 'unresolved recipe'
 read -r seconds mem cpus cap < <(jq -r '.limits |
@@ -55,11 +71,11 @@ identity() {
 }
 tools=$(identity)
 if [[ $1 == profile ]]; then echo "$tools"; exit 0; fi
-grant=$(printf '%s\0' terminal-linux-v3 "$PWD" "$store" "$id" "$dir" "$(stat -c %d:%i "$dir")" \
+grant=$(printf '%s\0' "$adapter" "$PWD" "$store" "$id" "$dir" "$(stat -c %d:%i "$dir")" \
     "$expiry" "$pin" "$tools" | sha)
 if [[ $1 == resolve ]]; then
-    jq --arg grant "$grant" --arg tools "$tools" --arg expires "$expiry" \
-        '{adapter:"terminal-linux-v3",plan:.digest,target:.plan.target,checks:.plan.recipe.checks,
+    jq --arg adapter "$adapter" --arg grant "$grant" --arg tools "$tools" --arg expires "$expiry" \
+        '{$adapter,plan:.digest,target:.plan.target,checks:.plan.recipe.checks,
           limits:.plan.recipe.limits,requested:.plan.recipe.requested,$tools,$expires,
           grant_digest:$grant,authorized:false,executed:false}' <<<"$preview_json"
     exit
@@ -103,7 +119,7 @@ scoped() {
         /bin/bash -ec '
             c=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
             [[ $(<"$c/cpu.max") == "$1 100000" && $(<"$c/memory.max") == "$2" &&
-               $(<"$c/memory.swap.max") == 0 && $(<"$c/pids.max") == 64 ]] || exit 90
+               $(<"$c/memory.swap.max") == 0 && $(<"$c/pids.max") == 64 ]] || exit 110
             shift 2
             exec "$@"
         ' check "$((100000*cpus))" "$((mem*1048576))" \
@@ -117,8 +133,19 @@ scoped() {
             python3 -B tests/terminal.py -q || result=1
             python3 -B tests/decision_effects.py -q DecisionEffects.test_manual_preview || result=$((result+2))
             python3 -B tests/decision_effects.py -q DecisionEffects.test_hosted_copy || result=$((result+4))
+            bit=8
+            for suite in "$@"; do
+                case "$suite" in
+                    assignment-v1) file=tests/assignment.py ;;
+                    dispatch-v1) file=tests/dispatch.py ;;
+                    work-order-v1) file=tests/work_order.py ;;
+                    *) exit 99 ;;
+                esac
+                python3 -B "$file" -q || result=$((result+bit))
+                bit=$((bit*2))
+            done
             exit $((30+result))
-        ' </dev/null 9<&-
+        ' checks "${extra[@]}" </dev/null 9<&-
 }
 
 failed=0
@@ -134,16 +161,23 @@ for side in before after; do
     [[ ${status[1]} == 0 ]] || die 'log unavailable'
     (( $(stat -c %s "$dir/$side.log") < cap )) || die 'output limit; comparison incomplete'
     code=${status[0]}
-    build=passed terminal=passed manual=passed hosted=passed
+    build=passed terminal=passed manual=passed hosted=passed bits=0
     if (( code == 20 )); then
         build=failed terminal=skipped manual=skipped hosted=skipped
-    elif (( code >= 30 && code <= 37 )); then
+    elif (( code >= 30 && code < 30 + (8 << ${#extra[@]}) )); then
         bits=$((code-30))
         if (( bits & 1 )); then terminal=failed; fi
         if (( bits & 2 )); then manual=failed; fi
         if (( bits & 4 )); then hosted=failed; fi
     else
         die 'incomplete execution; no comparison recorded'
+    fi
+    if (( ${#extra[@]} )); then
+        jq -cn --argjson names "$suites" --arg build "$build" --argjson bits "$bits" '
+            $names | to_entries | map({capability:.value, status:
+              (if $build=="failed" then "skipped"
+               elif (($bits / [8,16,32][.key]) | floor % 2) == 1 then "failed" else "passed" end)})' > "$dir/$side.suites"
+        jq -r --arg side "$side" '.[] | "\($side): \(.capability)=\(.status)"' "$dir/$side.suites"
     fi
     log_sha256=$(sha < "$dir/$side.log")
     jq -cn --arg build "$build" --arg terminal "$terminal" --arg manual "$manual" \
@@ -152,6 +186,11 @@ for side in before after; do
     echo "$side: build=$build terminal=$terminal manual=$manual hosted=$hosted"
     if (( code != 30 )); then failed=1; fi
 done
+if (( ${#extra[@]} )); then
+    jq -cs '.[0] as $a | .[1] as $b | $a | to_entries |
+        map({capability:.value.capability,before:.value.status,after:$b[.key].status})' \
+        "$dir/before.suites" "$dir/after.suites" > "$dir/suites.json"
+fi
 [[ $(identity) == "$tools" ]] || die 'tools changed'
 eligible
 ./satori work verification-record "$store" "$id" "$recipe" "$pin" "$dir" "$grant" "$tools" --json

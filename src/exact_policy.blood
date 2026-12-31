@@ -41,7 +41,7 @@ fn exact_policy(store: str, name: str, file: str, source: str) -> Option<PinnedC
         pins.push(pin.clone())
         preview.push("\n  With: ${review_quote(choice)}")
     }
-    send("$preview\nOnly one of these complete edits can run. All other bytes frozen. Review each alternative as code. The checks cover the build and terminal behavior only.")?
+    send("$preview\nOnly one of these complete edits can run. All other bytes frozen. Review each alternative as code. Check coverage is limited to the listed suites.")?
     .Some(PinnedChoices { minutes: p.minutes, digest: hash(raw.view_of()), candidates: move pins })
 }
 
