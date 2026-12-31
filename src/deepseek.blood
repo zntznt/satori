@@ -1,0 +1,159 @@
+namespace satori
+
+fn flash_body(task: AdapterTask) -> str {
+    let rules = std.json.encode("${task_instructions(task.assignment)} ${coding_rules()} Schema: ${edit_schema()}")
+    let input = std.json.encode(task_body(task))
+    "{\"model\":\"deepseek-flash\",\"stream\":false,\"thinking\":{\"type\":\"disabled\"},\"max_tokens\":4096,\"response_format\":{\"type\":\"json_object\"},\"messages\":[{\"role\":\"system\",\"content\":$rules},{\"role\":\"user\",\"content\":$input}]}"
+}
+
+// A separate paid admission, never an automatic fall-through from Codex.
+fn flash_policy(store: str, d: Delivery) -> Option<SpendPolicy>
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(p) = spend_policy("$store.spend")? else { return .None }
+    if !p.jobs.contains(d.assignment.id) || p.expires <= now_s() + 80 { return .None }
+    let .Some(choice) = route_decision(store, d, WorkspaceCodex { model: "", harness: "", profile: "" })? else { return .None }
+    if !digest(choice.policy) { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$store.jobs/.routing.json", 16384)?
+    if hash(raw.view_of()) != choice.policy { return .None }
+    let r = std.json.decode_bytes<RoutePolicy>(raw.view_of()) ?? return .None
+    for rule in r.routes {
+        if !rule.jobs.is_empty() && !rule.jobs.contains(d.assignment.id) { continue }
+        if !rule.capabilities.contains(choice.capability) { continue }
+        if rule.provider == "deepseek" && rule.model == "deepseek-flash" { return .Some(p.clone()) }
+        return .None
+    }
+    .None
+}
+
+fn flash_reply(task: AdapterTask, body: str) -> Option<WorkProposal> {
+    if body.len() > 65536 { return .None }
+    let v = std.json.Value.parse(body) ?? .Null
+    if !field(v, "error").is_null() || label(v, "model") != "deepseek-flash" { return .None }
+    let reply = std.json.decode<FixtureCompletion>(body) ?? return .None
+    if reply.object != "chat.completion" || reply.choices.len() != 1 { return .None }
+    let choice = reply.choices[0]
+    if choice.index != 0 || choice.finish_reason != "stop" || choice.message.role != "assistant" ||
+        choice.message.content.len() > 4096 { return .None }
+    let decoded = decode_worker_edit(task, choice.message.content, "deepseek-flash")
+    decoded.proposal.clone()
+}
+
+// Lock order: workspace spend ledger, then job. No workspace registry lock
+// or owner prompt while held. A crash after hold publication never refunds.
+fn flash_once(store: str, cp: PreparedCheckpoint, policy: SpendPolicy, pin: str, helper: str, script: str, secret: str) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let base = "$store.spend"
+    let d = cp.delivery
+    let id = d.assignment.id
+    let dir = "$base/$id"
+    let job = d.job
+    let ledger = std.sys.Fs.open(base, .Read)?
+    defer std.sys.Fs.close_quiet(move ledger)
+    std.sys.Fs.lock(ledger, .Exclusive)?
+    let .Some(report) = spend_report(store)? else { return false }
+    if report.entries.len() >= 4096 || std.sys.Fs.exists(dir)? ||
+        report.charged_microusd + report.held_microusd + policy.reserve_microusd > policy.total_microusd {
+        send("Budget unavailable or job already reserved.")?
+        return false
+    }
+    let .Some(fresh) = open_checkpoint(store, id, cp.key)? else { return false }
+    let lock = std.sys.Fs.open(job, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    let .Some(live) = flash_policy(store, d)? else { return false }
+    let .Some(current) = batch_ready(store, id)? else { return false }
+    if std.json.encode(live) != std.json.encode(policy) || route_policy(store)? != pin ||
+        std.json.encode(current) != std.json.encode(d) || std.sys.Fs.list(job)?.len() != 4 ||
+        fingerprint(helper)? != script || d.deadline <= now_s() + 80 { return false }
+    let body = flash_body(fresh.task)
+    let packet = fingerprint("$job/packet.json")?
+    if hash(std.bytes.of_str(checkpoint_body(d, fresh.task, packet))) != cp.key { return false }
+    let hold = SpendHold { id: id.clone(), checkpoint: cp.key.clone(), packet: packet.clone(),
+        request: hash(std.bytes.of_str(body)), policy: hash(std.bytes.of_str(std.json.encode(policy))),
+        routing: pin.clone(), model: "deepseek-flash", amount: policy.reserve_microusd, created: now_s() }
+    let key = hash(std.bytes.of_str(std.json.encode(hold)))
+    std.sys.Fs.create_dir_mode(dir, 448)?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(base))?
+    save_event(dir, "hold", std.json.encode(hold))?
+    save_event(job, "api-turn", std.json.encode(key))?
+    save_event(dir, "request", body)?
+    send("Reserved ${hold.amount} micro-USD | $key | no retry, reconcile separately.")?
+    if fingerprint("$dir/request.json")? != hold.request || route_policy(store)? != pin ||
+        fingerprint(helper)? != script || std.sys.Fs.exists("$job/cancelled.json")? { return false }
+    let cmd = std.sys.Command { program: helper.clone(), cwd: "/", args: ["$dir/request.json"],
+        env: .Some(["PATH=/usr/bin:/bin", "SATORI_DEEPSEEK_API_KEY=$secret"]),
+        stdout: .Capture, stderr: .Null, timeout_ns: 65000000000 }
+    let response = std.sys.Process.run_status(cmd)?
+    if !work_ok(response) { return false }
+    let meter = std.json.Value.parse(response.stdout) ?? .Null
+    let usage = field(meter, "usage")
+    let prompt_tokens = number(usage, "prompt_tokens")
+    let completion_tokens = number(usage, "completion_tokens")
+    let response_id = label(meter, "id")
+    let ref_id = if identifier(response_id) { response_id.clone() } else { "" }
+    save_event(dir, "usage", "{\"id\":${std.json.encode(ref_id)},\"prompt_tokens\":$prompt_tokens,\"completion_tokens\":$completion_tokens}")?
+    let .Some(p) = flash_reply(fresh.task, response.stdout) else { return false }
+    let .Some(review) = retain_proposal(d.root, "$job/inbox", d.assignment, p)? else { return false }
+    save_event(job, "api-return", std.json.encode("${key}:${review.proposal}"))?
+    true
+}
+
+fn flash_command(args: Vec<str>, n: u64, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    if n != 5 || json || !identifier(args[3]) || !digest(args[4]) {
+        return invalid("interactive only: work deepseek STORE ID CHECKPOINT", json)?
+    }
+    let store = args[2]
+    let id = args[3]
+    let .Some(cp) = open_checkpoint(store, id, args[4])? else { return invalid("need current unsent checkpoint", false)? }
+    let pin = route_policy(store)?
+    let .Some(p) = (flash_policy(store, cp.delivery) ?? .None) else {
+        return invalid("DeepSeek disabled: requires an explicit route, job allowlist and unexpired budget", false)?
+    }
+    let exe = std.sys.Fs.read_link("/proc/self/exe")?
+    if !exe.ends_with("/satori") { return 2 }
+    let helper = "${exe[0..exe.len()-7]}/scripts/deepseek-once"
+    if !plain_file(helper)? { return invalid("missing transport", false)? }
+    let script = fingerprint(helper)?
+    send("PAID | https://api.deepseek.com/chat/completions | deepseek-flash | one request, no tools, no retry.\nFull request (quoted): ${review_quote(flash_body(cp.task))}\nWorkspace limit ${p.total_microusd} micro-USD. Reserve ${p.reserve_microusd} micro-USD. Local accounting only; not a provider cap.")?
+    let .Some(answer) = menu_input("Type pay $id ${p.reserve_microusd} to approve sending this data and spending")? else { return 2 }
+    if answer != "pay $id ${p.reserve_microusd}" { return invalid("cancelled", false)? }
+    let secret = std.sys.Env.var("SATORI_DEEPSEEK_API_KEY") ?? ""
+    if secret.is_empty() { return invalid("missing explicit API credential; nothing reserved", false)? }
+    if !(flash_once(store, cp, p, pin, helper, script, secret) ?? false) {
+        send("No confirmed draft. Check budget and saved job. Never retry a reservation.")?
+        return 3
+    }
+    let cmd: Vec<str> = ["work", "register", store.clone(), id.clone(), cp.delivery.job.clone()]
+    workspace(cmd, cmd.len(), false)?
+}
+
+fn inspect_flash(store: str, d: Delivery, packet: str, limit: u64) -> Option<Inspection>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let id = d.assignment.id
+    let job = d.job
+    let dir = "$store.spend/$id"
+    if !identifier(id) || job != "$store.jobs/$id/job" || d.mode != "native" ||
+        !coding_order(d.assignment) || hosted_revision(d.assignment) || !owner_dir("$job/inbox")? ||
+        std.sys.Fs.exists("$job/coding-consent.json")? || packet_inventory("$job/delivery", d.assignment)? != d.manifest { return .None }
+    let .Some(h) = read_hold(dir)? else { return .None }
+    let key = fingerprint("$dir/hold.json")?
+    if h.id != id || h.packet != packet || h.request != fingerprint("$dir/request.json")? ||
+        h.checkpoint != fingerprint("$store.jobs/$id/checkpoint.json")? ||
+        fingerprint("$job/api-turn.json")? != hash(std.bytes.of_str(std.json.encode(key))) { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$job/inbox/proposal.json", 1048576)?
+    let p = std.json.decode_bytes<WorkProposal>(raw.view_of()) ?? return .None
+    let proposal = hash(raw.view_of())
+    let receipt = fingerprint("$job/api-return.json")?
+    if !proposal_ok(d.assignment, p) || p.origin != "deepseek-flash" ||
+        receipt != hash(std.bytes.of_str(std.json.encode("$key:$proposal"))) { return .None }
+    let r = ProposalReview { status: "review", id: id.clone(), base: d.assignment.base.clone(),
+        candidate: file_revision(d.assignment.file, p.digest), proposal: proposal.clone(), file: p.file.clone(),
+        author: p.author.clone(), origin: p.origin.clone(), verified: false, authorized: false }
+    let spans = proposal_change(d, r, p, limit)?
+    let view = manual_decision(d.assignment, r, p, spans.preview, spans.change, live_health(d))
+    view.launch = "deepseek_api"
+    if view.base_state == "current" { view.next = "Inspect the proposed edit. No new execution or spending authorized." }
+    view.usage = "DeepSeek Flash | API | reservation $key | see work budget for charges. No retry."
+    .Some(Inspection { lineage: .None, checks: "", revision: hash(std.bytes.of_str("$packet:$receipt")), view: move view })
+}

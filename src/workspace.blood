@@ -73,6 +73,7 @@ fn inspect_locked(store: str, job: str, limit: u64) -> Option<Inspection>
     let parsed = try std.json.decode_bytes<Delivery>(bytes.view_of())
     let .Ok(d) = parsed else { return .None }
     if d.job != job { return .None }
+    if std.sys.Fs.exists("$job/api-turn.json")? { return inspect_flash(store, d, packet, limit)? }
     if d.mode == "native" && coding_order(d.assignment) { return inspect_live(store, d, packet, limit)? }
     if d.mode == "controller" { return inspect_collected(store, d, packet, limit)? }
     if !separate_paths(store, job) || d.mode != "manual" || !manual_order(d.assignment) ||
@@ -260,6 +261,14 @@ fn project_item(store: str, e: Registration, move inspected: Option<Inspection>)
     owner_summary(mut row, state)
     if inspected is .Some(review) {
         if state.retired && review.view.launch != "contained_codex" { return .None }
+        if review.view.launch == "deepseek_api" {
+            let actions: Vec<str> = []
+            for action in row.eligible {
+                if action != "plan_scope_check" { actions.push(action.clone()) }
+            }
+            row.eligible = move actions
+            return .Some(WorkspaceItem { row: move row, inspected: inspected.clone(), state: state.clone() })
+        }
         if review.view.launch == "contained_codex" {
             let allowed: Vec<str> = []
             for action in row.eligible {

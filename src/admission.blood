@@ -101,7 +101,7 @@ fn coding_unused(d: Delivery) -> bool needs { std.sys.Fs } fails { std.sys.IoErr
 }
 
 fn coding_reserved(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    guarded(dir)? || coding_records(dir)?
+    std.sys.Fs.exists("$dir/api-turn.json")? || guarded(dir)? || coding_records(dir)?
 }
 
 fn coding_records(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {

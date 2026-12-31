@@ -238,6 +238,12 @@ fn work(args: Vec<str>, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std
     if n >= 2 && (args[1] == "checkpoint" || args[1] == "resume-checkpoint" || args[1] == "check-response") {
         return checkpoint_command(args, n, json) ?? invalid("checkpoint unavailable; inspect saved job", json)?
     }
+    if n >= 2 && (args[1] == "budget" || args[1] == "reconcile") {
+        return spend_command(args, n, json) ?? invalid("ledger unavailable; inspect reservations", json)?
+    }
+    if n >= 2 && args[1] == "deepseek" {
+        return flash_command(args, n, json) ?? invalid("DeepSeek unavailable; inspect budget before acting", json)?
+    }
     if n >= 2 && args[1] == "route" {
         if n != 4 { return invalid("work route STORE ID [--json]", json)? }
         return route_command(args[2], args[3], json) ?? invalid("route unavailable; held", json)?

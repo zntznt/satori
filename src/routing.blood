@@ -76,7 +76,7 @@ fn route_decision(store: str, d: Delivery, base: WorkspaceCodex) -> Option<Route
         if !rule.jobs.is_empty() && !rule.jobs.contains(a.id) { result.reasons.push("$name: job not listed"); continue }
         if !rule.capabilities.contains(kind) { result.reasons.push("$name: no $kind capability"); continue }
         if rule.provider != "codex" {
-            result.reasons.push("$name: no live adapter; paid routes disabled")
+            result.reasons.push("$name: separate opt-in required or unavailable; automatic paid routes disabled")
             continue
         }
         result.provider = rule.provider.clone()

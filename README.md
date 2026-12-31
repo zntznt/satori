@@ -39,6 +39,7 @@ dependents, not unrelated jobs.
 **Check a route before sending:** `./satori work route STORE ID` explains
 the candidate or hold. [Workspace routing](docs/portable-work.md#choose-and-explain-a-workspace-route)
 can restrict models by job, task type and subscription usage.
+For a separate, explicitly confirmed [DeepSeek handoff](docs/deepseek.md), paid use is off by default.
 
 **Continue an unsent job later:** [save a local checkpoint](docs/portable-work.md)
 with `./satori work checkpoint STORE ID`. Reopening requires fresh approval.

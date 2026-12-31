@@ -77,7 +77,7 @@ or guarantee that the model will be available. Exit 0 means candidate,
 The optional policy lives at `STORE.jobs/.routing.json`. Start from
 [the example](../examples/work/routing.json) and replace the model
 placeholder with the exact subscription model before installing it.
-The example lists DeepSeek to demonstrate an unavailable route, **not**
+The example lists DeepSeek to demonstrate a skipped route, **not**
 to authorize API calls. No API keys belong in either settings file.
 
 - List up to 32 rules in priority order. `jobs: []` allows all IDs;
@@ -85,7 +85,7 @@ to authorize API calls. No API keys belong in either settings file.
   explicitly include the task: `edit` for original work, `reference` for
   one kept draft, `synthesis` for multiple, `revision` for a hosted
   revision or `review` for an opinion. Names are case-sensitive.
-- Only `codex` has a live adapter. Its first matching rule selects the
+- Only `codex` participates in ordinary dispatch. Its first matching rule selects the
   exact model in place of the default, using the existing harness and
   resource profile. Other providers are skipped with a reason. No match
   (including an empty rule list) holds the job. A capacity refusal does
@@ -101,5 +101,5 @@ to authorize API calls. No API keys belong in either settings file.
   original subscription behavior for future previews. To hold all new
   work, install an empty rule list instead.
 - These preferences apply to workspace dispatch, not independent low-level
-  CLI grants. A recommendation never carries approval. Paid inference stays
-  unavailable regardless of the preference order.
+  CLI grants. A recommendation never carries approval. Paid inference requires a
+  [separate interactive handoff](deepseek.md), never automatic fallback.

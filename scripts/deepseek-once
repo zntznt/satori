@@ -1,0 +1,12 @@
+#!/bin/bash
+# Fixed endpoint, no redirects, no retries, no command-line bearer token.
+set -euo pipefail
+umask 077
+[[ $# == 1 && $1 == /* && -f $1 && ! -L $1 ]] || exit 2
+key=${SATORI_DEEPSEEK_API_KEY:-}
+unset SATORI_DEEPSEEK_API_KEY
+[[ $key =~ ^[a-zA-Z0-9._-]+$ ]] || exit 2
+printf 'Authorization: Bearer %s\n' "$key" |
+    /usr/bin/curl --disable --silent --fail --proto '=https' --connect-timeout 10 \
+      --max-time 60 --max-filesize 65536 --header @- --header 'Content-Type: application/json' \
+      --data-binary "@$1" https://api.deepseek.com/chat/completions

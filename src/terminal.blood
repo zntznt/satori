@@ -338,15 +338,16 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
         !std.sys.Fs.exists("$store/${entry.id}-rev.json")?
     if !advisory.is_empty() { send(advisory)? }
     let can_bind = row.health == "current" && item.state.disposition == "keep_draft" &&
-        !item.state.retired && !item.state.deferred && view.launch == "contained_codex" &&
+        !item.state.retired && !item.state.deferred && (view.launch == "contained_codex" || view.launch == "deepseek_api") &&
         entry.job == "$store.jobs/${entry.id}/job"
     let saved = saved_job(store, entry.id) ?? .None
     let uses_input = false
     if saved is .Some(job) { uses_input = bound_order(job.assignment) }
-    let ask = !uses_input && row.health == "current" && row.attention == "needs_review" &&
+    let ask = view.launch != "deepseek_api" && !uses_input && row.health == "current" && row.attention == "needs_review" &&
         (can_ask_opinion(store, entry) ?? false)
     let can_loop = ask && view.launch == "contained_codex" && entry.job == "$store.jobs/${entry.id}/job" &&
         identifier("${entry.id}-rev") && !std.sys.Fs.exists("$store.opinions/${entry.revision}/loop.json")?
+    if view.launch == "deepseek_api" { send(view.usage)? }
     let verify_now = false
     if view.launch == "contained_codex" {
         send(view.usage)?
@@ -365,7 +366,7 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     if row.progress is .Some(_) || row.execution is .Some(_) { send(progress_line(row))? }
     if row.attention == "needs_review" {
         send("Keep draft records a preference, not approval or merge.")?
-        if view.launch == "contained_codex" {
+        if view.launch == "contained_codex" || view.launch == "deepseek_api" {
             send("Request changes records local feedback only. No worker is contacted.")?
         } else {
             send("Keep draft may run a previously allowed scope check.")?
@@ -424,7 +425,7 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
         let r = view.review
         if row.followup is .Some(report) { send(scope_evidence_text(report))? }
         let launch = if view.launch == "local_controller" { "Local controller; filter-en-v1 wording check only." }
-            else if view.launch == "contained_codex" { view.usage.clone() }
+            else if view.launch == "contained_codex" || view.launch == "deepseek_api" { view.usage.clone() }
             else { "Launch unobserved; usage unknown." }
         send("Declared by ${r.author} (${r.origin}). $launch\nBase: ${r.base}\nCandidate: ${r.candidate}\nProposal: ${r.proposal}\nReview: ${entry.revision}")?
     } else if choice != "r" && choice != "R" {

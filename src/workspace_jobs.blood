@@ -80,6 +80,10 @@ fn saved_job(store: str, id: str) -> Option<Delivery> needs { std.sys.Fs } fails
 // before permitting an action, and recheck it again at approval.
 fn saved_status(job: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     if !owner_dir(job)? || !plain_file("$job/packet.json")? { return "incomplete" }
+    if std.sys.Fs.exists("$job/api-turn.json")? {
+        if std.sys.Fs.exists("$job/api-return.json")? { return "API draft; inspect budget" }
+        return "API reserved; inspect budget, no retry"
+    }
     if std.sys.Fs.exists("$job/coding-guard.json")? {
         return guard_state(job, fingerprint("$job/packet.json")?)?
     }

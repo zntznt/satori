@@ -22,7 +22,7 @@ fn kept_input(store: str, id: str) -> Option<KeptInput> needs { std.sys.Fs } fai
     let e = std.json.decode_bytes<Registration>(raw.view_of()) ?? return .None
     if e.id != id || e.job != "$store.jobs/$id/job" { return .None }
     let .Some(info) = inspect_manual(store, e.job, 4096)? else { return .None }
-    if info.revision != e.revision || info.view.base_state != "current" || info.view.launch != "contained_codex" { return .None }
+    if info.revision != e.revision || info.view.base_state != "current" || (info.view.launch != "contained_codex" && info.view.launch != "deepseek_api") { return .None }
     let .Some(state) = replay_owner(store, review_target(e))? else { return .None }
     if state.retired || state.deferred || state.disposition != "keep_draft" { return .None }
     let token = ""
@@ -85,7 +85,7 @@ fn inputs_current(store: str, inputs: Vec<KeptInput>) -> bool needs { std.sys.Fs
 fn create_from_input(store: str, entry: Registration) -> bool
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let .Some(input) = kept_input(store, entry.id)? else {
-        send("Requires a current kept Codex draft up to 16384 bytes.")?
+        send("Requires a current kept hosted draft up to 16384 bytes.")?
         return true
     }
     if input.review != entry.revision { send("Review changed. Refresh.")?; return true }

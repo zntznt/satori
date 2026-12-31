@@ -261,7 +261,7 @@ fn owner_command(store: str, entry: Registration, args: Vec<str>, n: u64, json: 
     let inspected = inspect_locked(store, entry.job, limit) ?? .None
     let .Some(item) = inspected else { return invalid("cannot validate registered review", json)? }
     if item.revision != entry.revision { return invalid("registered review changed", json)? }
-    if item.view.launch == "contained_codex" && (inspecting || kind == "plan_scope_check" || kind == "allow_scope_check") {
+    if (item.view.launch == "contained_codex" || item.view.launch == "deepseek_api") && (inspecting || kind == "plan_scope_check" || kind == "allow_scope_check") {
         return invalid("live review is local only; no scope or revision workflow", json)?
     }
     if !revising && inspecting { return show_eligibility(store, entry, item.view, state, json)? }

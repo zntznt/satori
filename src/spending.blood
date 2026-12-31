@@ -1,0 +1,133 @@
+namespace satori
+
+// One private ledger per workspace. Values are integer millionths of USD.
+// Missing settlement always counts at the entire reserved amount.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct SpendPolicy {
+    version: str,
+    total_microusd: i64,
+    reserve_microusd: i64,
+    jobs: Vec<str>,
+    expires: i64,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct SpendHold {
+    id: str, checkpoint: str, packet: str, request: str, policy: str, routing: str,
+    model: str, amount: i64, created: i64,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct SpendCharge {
+    reservation: str, amount: i64,
+}
+
+@derive(std.Json)
+struct SpendLine { id: str, reservation: str, reserved: i64, charged: Option<i64>, }
+
+@derive(std.Json)
+struct SpendReport {
+    held_microusd: i64, charged_microusd: i64, entries: Vec<SpendLine>,
+}
+
+fn spend_policy(base: str) -> Option<SpendPolicy> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !owner_dir(base)? || !plain_file("$base/policy.json")? { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$base/policy.json", 16384)?
+    let p = std.json.decode_bytes<SpendPolicy>(raw.view_of()) ?? return .None
+    // Flash: 1,048,576 uncached input at $0.30/M plus 4,096 output
+    // at $1.20/M, rounded up. This is not a provider billing guarantee.
+    if p.version != "deepseek-flash-usd-v1" || p.total_microusd < 0 ||
+        p.total_microusd > 1000000000000 || p.reserve_microusd < 320000 ||
+        p.reserve_microusd > 1000000000000 || p.jobs.len() > 64 { return .None }
+    for id in p.jobs { if !identifier(id) { return .None } }
+    .Some(move p)
+}
+
+fn read_hold(dir: str) -> Option<SpendHold> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !owner_dir(dir)? || !plain_file("$dir/hold.json")? { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/hold.json", 4096)?
+    let h = std.json.decode_bytes<SpendHold>(raw.view_of()) ?? return .None
+    if !identifier(h.id) || h.model != "deepseek-flash" || h.amount < 320000 ||
+        h.amount > 1000000000000 || !digest(h.packet) || !digest(h.request) || !digest(h.checkpoint) ||
+        !digest(h.policy) || !digest(h.routing) { return .None }
+    .Some(move h)
+}
+
+fn spend_report(store: str) -> Option<SpendReport> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let base = "$store.spend"
+    // A missing or edited reservation must not restore available funds.
+    if !owner_dir("$store.jobs")? { return .None }
+    for entry in std.sys.Fs.list("$store.jobs")? {
+        if !(entry.kind is .Dir) || !identifier(entry.name) { continue }
+        let marker = "$store.jobs/${entry.name}/job/api-turn.json"
+        if !std.sys.Fs.exists(marker)? { continue }
+        let dir = "$base/${entry.name}"
+        if !owner_dir(dir)? || !plain_file("$dir/hold.json")? || !plain_file(marker)? ||
+            fingerprint(marker)? != hash(std.bytes.of_str(std.json.encode(fingerprint("$dir/hold.json")?))) { return .None }
+    }
+    let report = SpendReport { held_microusd: 0, charged_microusd: 0, entries: [] }
+    for e in std.sys.Fs.list(base)? {
+        if e.name == "policy.json" && e.kind is .File { continue }
+        if !(e.kind is .Dir) || !identifier(e.name) || report.entries.len() >= 4096 { return .None }
+        let dir = "$base/${e.name}"
+        let .Some(h) = read_hold(dir)? else { return .None }
+        if h.id != e.name { return .None }
+        let key = fingerprint("$dir/hold.json")?
+        let line = SpendLine { id: e.name.clone(), reservation: key.clone(), reserved: h.amount, charged: .None }
+        if std.sys.Fs.exists("$dir/charge.json")? {
+            if !plain_file("$dir/charge.json")? { return .None }
+            let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/charge.json", 4096)?
+            let c = std.json.decode_bytes<SpendCharge>(raw.view_of()) ?? return .None
+            if c.reservation != key || c.amount < 0 || c.amount > 1000000000000 { return .None }
+            line.charged = .Some(c.amount)
+            report.charged_microusd += c.amount
+        } else { report.held_microusd += h.amount }
+        report.entries.push(move line)
+    }
+    .Some(move report)
+}
+
+fn spend_command(args: Vec<str>, n: u64, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let settle = args[1] == "reconcile"
+    if (settle && (n != 6 || json)) || (!settle && n != 3) {
+        return invalid("work budget STORE [--json] | reconcile STORE ID RESERVATION ACTUAL_MICROUSD", json)?
+    }
+    let base = "${args[2]}.spend"
+    if !owner_dir(args[2])? || !owner_dir(base)? { return invalid("private ledger required; spending disabled", json)? }
+    let amount: i64 = 0
+    if settle {
+        amount = std.json.decode<i64>(args[5]) ?? -1
+        if !identifier(args[3]) || !digest(args[4]) || amount < 0 || amount > 1000000000000 {
+            return invalid("invalid job, reservation or actual micro-USD amount", false)?
+        }
+        send("Record confirmed charge for ${args[3]}: $amount micro-USD. Do not estimate or settle an uncertain call.")?
+        let .Some(answer) = menu_input("Type reconcile ${args[3]} $amount to confirm")? else { return 2 }
+        if answer != "reconcile ${args[3]} $amount" { return invalid("cancelled", false)? }
+    }
+    let lock = std.sys.Fs.open(base, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    let .Some(report) = spend_report(args[2])? else { return invalid("inspect incomplete ledger", json)? }
+    if settle {
+        for line in report.entries {
+            if line.id == args[3] && line.reservation == args[4] && line.charged is .None {
+                save_event("$base/${line.id}", "charge", std.json.encode(SpendCharge { reservation: line.reservation.clone(), amount: amount }))?
+                send("Recorded. No retry or new grant.")?
+                return 0
+            }
+        }
+        return invalid("unknown or already reconciled reservation", false)?
+    }
+    if json { send(std.json.encode(report))? }
+    else {
+        send("Workspace micro-USD | held: ${report.held_microusd} | confirmed: ${report.charged_microusd}")?
+        for line in report.entries {
+            send("${line.id} | reservation ${line.reservation} | reserved ${line.reserved} | charged ${std.json.encode(line.charged)}")?
+        }
+    }
+    0
+}
