@@ -1,0 +1,90 @@
+namespace satori
+
+fn closed_without_answer(dir: str, seal: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$dir/live-failure.json"
+    if !std.sys.Fs.exists(path)? || !plain_file(path)? { return false }
+    let f = LiveFailure { seal: seal.clone(), phase: "events", reason: "closed_without_answer" }
+    fingerprint(path)? == hash(std.bytes.of_str(std.json.encode(f)))
+}
+
+// No inference, no reset of the old turn. A deterministic, exclusively
+// created successor directory prevents two callers minting parallel jobs.
+fn continue_work(store: str, id: str, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let next = "$id-next"
+    let base = "$store.jobs"
+    let dir = "$base/$next"
+    if !identifier(id) || !identifier(next) || !owner_dir(store)? || !owner_dir(base)? ||
+        !owner_dir("$base/$id")? || !owner_dir("$base/$id/job")? ||
+        std.sys.Fs.exists(dir)? || std.sys.Fs.exists("$store/$next.json")? ||
+        std.sys.Fs.exists("$store/$id.json")? {
+        return invalid("need a private saved job and unused ID-next", json)?
+    }
+    let .Some(rows) = background_rows(store)? else { return invalid("inspect background work", json)? }
+    for row in rows {
+        if row.jobs.is_empty() || ((row.jobs.contains(id) || row.jobs.contains(next)) &&
+            row.status != "finished" && !row.status.starts_with("stopped;")) {
+            return invalid("background work pending", json)?
+        }
+    }
+    let job = "$base/$id/job"
+    let lock = std.sys.Fs.open(job, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    let .Some(d) = saved_job(store, id)? else { return invalid("invalid saved job", json)? }
+    let packet = fingerprint("$job/packet.json")?
+    if (d.assignment.version != "satori-assignment-v3" && !bound_order(d.assignment)) ||
+        d.deadline <= now_s() + 80 || packet != hash(std.bytes.of_str(std.json.encode(d))) ||
+        !coding_clear(d)? || guard_state(job, packet)? != "failed" {
+        return invalid("need a terminal failure without an answer and time left", json)?
+    }
+    for name in ["cancelled", "api-turn", "live-draft", "live-ready", "live-usage"] {
+        if std.sys.Fs.exists("$job/$name.json")? { return invalid("conflicting evidence; inspect original", json)? }
+    }
+    let seal = fingerprint("$job/guard-seal.json")?
+    if !closed_without_answer(job, seal)? ||
+        fingerprint("$job/live-turn.json")? != hash(std.bytes.of_str(std.json.encode(seal))) {
+        return invalid("uncertain delivery or answer; do not replay", json)?
+    }
+    let .Some(t) = live_terms(d, packet)? else { return invalid("invalid original consent", json)? }
+    let .Some(task) = adapter_task(d)? else { return invalid("source or references changed", json)? }
+    if t.terms.payload != hash(std.bytes.of_str(task_body(task))) || t.terms.instructions != task_instructions(d.assignment) ||
+        t.terms.rules != coding_rules() || t.terms.schema != hash(std.bytes.of_str(edit_schema())) {
+        return invalid("task contract changed", json)?
+    }
+    let receipt = fingerprint("$job/guard-end.json")?
+    let a = d.assignment.clone()
+    a.id = next.clone()
+    if !valid_assignment(a) { return invalid("invalid successor", json)? }
+    let root = d.root.clone()
+    if bound_order(a) {
+        let .Some(inputs) = task.context else { return invalid("missing references", json)? }
+        if !valid_inputs(inputs, next) || std.sys.Fs.exists("$store.artifacts/$next")? {
+            return invalid("conflicting reference identity", json)?
+        }
+    }
+    std.sys.Fs.create_dir_mode(dir, 448)?
+    save_event(dir, "continuation", "{\"parent\":\"$id\",\"packet\":\"$packet\",\"receipt\":\"$receipt\"}")?
+    if bound_order(a) {
+        let raw = std.sys.Fs.read_regular_bounded_nofollow("${d.root}/input.json", 131072)?
+        let key = hash(raw.view_of())
+        if d.root != "$store.artifacts/$id/$key" { return invalid("references changed", json)? }
+        root = "$store.artifacts/$next/$key"
+        std.sys.Fs.create_dir_mode("$store.artifacts/$next", 448)?
+        std.sys.Fs.create_dir_mode(root, 448)?
+        work_write("$root/output.md", std.bytes.of_str("SATORI_OUTPUT"))?
+        work_write("$root/input.json", raw.view_of())?
+    }
+    save_event(dir, "assignment", std.json.encode(a))?
+    std.sys.Fs.create_dir_mode("$dir/job", 448)?
+    let result = workspace_call(["work", "prepare", root.clone(), "$dir/assignment.json", "$dir/job", "native", "${d.deadline}"])?
+    if result.is_empty() { return invalid("inspect incomplete successor; nothing sent", json)? }
+    std.sys.Fs.lock(lock, .Unlock)?
+    let .Some(cp) = open_checkpoint(store, next, "")? else { return invalid("inspect successor; nothing sent", json)? }
+    if json {
+        send("{\"status\":\"prepared\",\"parent\":\"$id\",\"id\":\"$next\",\"key\":\"${cp.key}\",\"authorized\":false}")?
+    } else {
+        send("Saved $next from $id | checkpoint ${cp.key}\nOriginal turn remains spent. No provider contacted. Review the new job and route before sending.")?
+    }
+    0
+}

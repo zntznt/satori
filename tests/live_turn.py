@@ -73,6 +73,10 @@ class Live(unittest.TestCase):
             events = events[:1]
         elif mode == "large":
             item["text"] = "x"*4097
+        elif mode in ("terminal_failed", "interrupted", "wrong_turn"):
+            events.pop(1)
+            events[-1]["params"]["turn"] = dict(id="wrong" if mode == "wrong_turn" else "t1",
+                status="failed" if mode == "terminal_failed" else "interrupted")
         elif mode == "failed":
             events[-1]["params"]["turn"]["status"] = "failed"
         elif mode == "bad_schema":

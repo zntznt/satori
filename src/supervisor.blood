@@ -278,7 +278,11 @@ fn turn_fact(event: std.json.Value, thread: str, single_thread: bool) -> TurnFac
     if method == "turn/completed" {
         let ended = field(p, "turn")
         let id = label(ended, "id")
-        if !identifier(id) || label(ended, "status") != "completed" ||
+        let status = label(ended, "status")
+        if identifier(id) && (status == "failed" || status == "interrupted") {
+            return fact("terminal_failure", id)
+        }
+        if !identifier(id) || status != "completed" ||
             !field(ended, "error").is_null() { return fact("completion_invalid", "") }
         return fact("end", id)
     }
@@ -357,6 +361,14 @@ fn read_session(thread: str, allow_absent_meter: bool, mut trace: TurnTrace) -> 
         if ended && i >= early.len() { break }
         let f = if i < early.len() { early[i].clone() } else { turn_fact(receive_frame(mut trace)?, thread, allow_absent_meter) }
         if f.kind == "skip" { continue }
+        if f.kind == "terminal_failure" {
+            trace.reason = "completion_invalid"
+            if allow_absent_meter && f.turn == turn && !answered && !ended &&
+                veto.is_empty() && i >= early.len() {
+                trace.reason = "closed_without_answer"
+            }
+            return .None
+        }
         if f.kind == "completion_invalid" { trace.reason = "completion_invalid"; return .None }
         if f.kind == "answer_limit" && f.turn == turn { trace.reason = "answer_limit"; return .None }
         if f.kind == "end" {

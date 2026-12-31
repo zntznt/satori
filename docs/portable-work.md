@@ -37,6 +37,32 @@ submission checks still run. No replay after uncertain delivery. Inspect
 **J** for a reserved job. For a finished draft, review it and use **I**
 to carry selected work into a fresh assignment instead.
 
+## Continue after a confirmed unsuccessful turn
+
+If **J** reports that the Codex turn explicitly ended without an answer, run:
+
+```sh
+./satori work continue STORE ID --json
+```
+
+This creates one local job named `ID-next` and returns its checkpoint key.
+Use the new ID and key with `work resume-checkpoint` or the separate
+[DeepSeek handoff](deepseek.md). Review the new route and permissions:
+job-specific settings may differ. Nothing is sent by `work continue`.
+If the successor already exists, inspect **J**; don't delete it to retry.
+
+The new assignment retains the target, objective, constraints, acceptance,
+original deadline and any still-current kept drafts. The original turn
+stays spent; no billing decision, approval or chat state transfers.
+The local `continuation.json` links the new job to its parent's packet
+and closing receipt. Only original edits and kept-input assignments qualify.
+
+Recovery requires a matching acknowledged Codex turn ending in **failed**
+or **interrupted** without a final answer, a clean failure receipt from
+this version, and current inputs. A timeout, disconnect, cancellation,
+older generic failure, mismatched turn or returned answer does not qualify.
+This is not mid-generation resume. No partial text is forwarded.
+
 ## Offline response compatibility
 
 ```sh
@@ -55,11 +81,10 @@ not provider identity, model quality, or applicability of the draft.
 
 ## Routing boundary
 
-The only live resume path is the existing subscription-only adapter. A
-capacity or quota hold is not permission to switch providers. Before a paid
-adapter is eligible it needs its own disclosure, allowed data classification,
-an explicit per-job and shared spend ceiling, worst-case reservation before
-sending, and usage reconciliation. Unknown charges must not free budget.
+The default resume path is subscription-only. A capacity or quota hold
+is not permission to switch providers. The [paid adapter](deepseek.md)
+requires a separate per-job opt-in and a workspace budget. Unknown
+charges remain held.
 A provider-specific thread, hidden reasoning and cache hits are not durable
 state. Compare future routes on the same pinned inputs and edit criteria;
 track rejected answers, first-pass quality, latency and actual charges

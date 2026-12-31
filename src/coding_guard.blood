@@ -44,6 +44,10 @@ fn guard_receipt(dir: str, key: str, state: str) -> str
     if state == "review" { return live_receipt(dir, key)? }
     if std.sys.Fs.exists("$dir/guard-seal.json")? {
         let seal = fingerprint("$dir/guard-seal.json")?
+        // Only new terminal-without-answer receipts can support a successor.
+        if state == "failed" && closed_without_answer(dir, seal)? {
+            return "{\"claim\":\"$key\",\"state\":\"failed\",\"seal\":\"$seal\",\"closed_without_answer\":true}"
+        }
         return "{\"claim\":\"$key\",\"state\":\"$state\",\"seal\":\"$seal\"}"
     }
     "{\"claim\":\"$key\",\"state\":\"$state\"}"

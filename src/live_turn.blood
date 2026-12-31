@@ -107,6 +107,7 @@ fn failure_label(phase: str, reason: str) -> str {
         if reason == "early_limit" { return "Early event buffer exceeded." }
     }
     if phase == "events" {
+        if reason == "closed_without_answer" { return "Turn explicitly ended unsuccessfully without an answer. Check work continue STORE ID for a fresh checkpoint." }
         if reason == "completion_invalid" { return "Turn completion missing required fields or unsuccessful." }
         if reason == "turn_mismatch" { return "Unexpected turn identifier." }
         if reason == "event_limit" { return "No completion within the event limit." }

@@ -235,6 +235,10 @@ fn work_status(dir: str, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } f
 
 fn work(args: Vec<str>, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
     let n = if json { args.len() - 1 } else { args.len() }
+    if n >= 2 && args[1] == "continue" {
+        if n != 4 { return invalid("work continue STORE ID", json)? }
+        return continue_work(args[2], args[3], json) ?? invalid("cannot prepare successor; inspect saved jobs", json)?
+    }
     if n >= 2 && (args[1] == "checkpoint" || args[1] == "resume-checkpoint" || args[1] == "check-response") {
         return checkpoint_command(args, n, json) ?? invalid("checkpoint unavailable; inspect saved job", json)?
     }
