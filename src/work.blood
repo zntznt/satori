@@ -229,6 +229,12 @@ fn work_status(dir: str, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } f
 
 fn work(args: Vec<str>, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
     let n = if json { args.len() - 1 } else { args.len() }
+    if n >= 2 && (args[1] == "check-text" || args[1] == "check-review") {
+        if n != 5 || (args[1] == "check-review" && !identifier(args[3])) {
+            return invalid("work check-text RULES ORIGINAL DRAFT | check-review STORE ID RULES [--json]", json)?
+        }
+        return check_text(args, json) ?? invalid("cannot inspect text or rules", json)?
+    }
     if n >= 2 && args[1] == "verification-evidence" {
         if n != 4 || !identifier(args[3]) { return invalid("work verification-evidence STORE ID [--json]", json)? }
         return show_comparisons(args[2], args[3], json) ?? invalid("cannot read comparison evidence", json)?

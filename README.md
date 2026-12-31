@@ -63,6 +63,11 @@ You choose the acceptable replacements for one fragment in a Satori Blood
 source file. Only a complete match can trigger the isolated comparison.
 Use **D** for the ordinary send-only route.
 
+**Define your own text checks:** [measure a draft against local rules](docs/verification-recipes.md#owner-defined-text-checks)
+with `./satori work check-text RULES ORIGINAL DRAFT`. No Satori checkout
+is required for the input files. Attach the rules to a review to see
+results in the workspace and briefing.
+
 **Choose tests per assignment:** [add assignment, dispatch or work-order
 checks](docs/verification-recipes.md#per-job-test-selection) to a saved job
 before you authorize it. The default checks still run.

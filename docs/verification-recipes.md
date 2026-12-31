@@ -66,6 +66,59 @@ capability by name or repurpose a preview digest as an authorization.
 For a preview `runner` is `unresolved`; `authorized`, `executed` and
 `verified` are all false.
 
+## Owner-defined text checks
+
+Use this when the acceptance criteria can be measured in text. It works
+on UTF-8 files from any project, without building the project, sending a
+prompt, or asking the author to install a plugin. For example, the
+[study note](../examples/verification/study-note.json) checks for two
+heading strings, a length range and no remaining TODOs:
+
+```sh
+rules=examples/verification/study-note.json
+./satori work check-text "$rules" original.md revised.md
+./satori work check-review "$store" "$id" "$rules" --json
+```
+
+The second form reads a current registered review's frozen original and
+complete proposal, not a screen excerpt. Exit 0 means every **draft**
+value falls within its inclusive range, 3 means at least one missed, and
+2 means no valid comparison. JSON identifies the exact rule file and
+both inputs by digest, plus the review revision when applicable.
+
+To display the checks automatically, set `store` to your private workspace
+path and `id` to the registration ID. Copy the rules alongside the store:
+
+```sh
+mkdir -m 700 -p "$store.checks"
+cp -i "$rules" "$store.checks/$id.json"
+./satori work briefing "$store"
+```
+
+The review screen and briefing recompute these measurements when opened.
+They are not saved verification history. Changing the rules changes the
+next reading; removing the file removes the display. Results neither grant
+permission nor block an owner decision. A stale review cannot pass.
+
+### Writing a rule set
+
+Use `version: "text-rules-v1"`, a short `id` and 1–16 entries in `checks`.
+Each entry has a unique `id`, a `metric`, and integer `min` and `max`
+from 0 through 131072. For example, a card art brief could require
+`{"id":"foil-layer","metric":"occurrences","literal":"Foil mask:","min":1,"max":1}`.
+
+| Metric | Measurement |
+| --- | --- |
+| `occurrences` | Exact, case-sensitive, non-overlapping matches of a required 1–256 byte `literal` |
+| `bytes` | Total UTF-8 bytes |
+| `lines` | LF-delimited lines, including a final unterminated line |
+| `max-line-bytes` | Longest line excluding LF, counting CR if present |
+
+Omit `literal` for the other metrics. Use regular, single-link files;
+rules are limited to 16 KiB and each input to 128 KiB. No normalization,
+pattern language or command execution. A heading inside a quote counts:
+these measurements cannot establish scientific validity or artistic quality.
+
 ## Per-job test selection
 
 After creating a saved job and **before** granting verification, copy the

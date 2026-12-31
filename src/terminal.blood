@@ -270,6 +270,8 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     }
     send("Objective: ${review_quote(row.objective)}\nNext: $next\nFile: ${view.review.file}\nAcceptance: ${review_quote(view.acceptance)}\nConstraints: ${review_quote(view.constraints)}")?
     send("Worker claim (unverified): ${review_quote(view.unverified_evidence)}\nPacket and proposal integrity checked. No code execution or merge authorized.")?
+    let local_checks = text_panel(store, entry) ?? "Text rules unavailable."
+    if !local_checks.is_empty() { send(local_checks)? }
     let verify_now = false
     if view.launch == "contained_codex" {
         send(view.usage)?

@@ -4,6 +4,7 @@ namespace satori
 struct BriefReview {
     situation: Situation,
     historical_checks: str,
+    text_checks: str,
     verification: Option<Vec<VerificationStatus>>,
 }
 
@@ -74,7 +75,8 @@ fn workspace_briefing(store: str, entries: Vec<Registration>, json: bool) -> u8
         let checks = ""
         if item.inspected is .Some(i) { checks = i.checks.clone() }
         let verification = brief_verification(store, item, samples) ?? .None
-        reviews.push(BriefReview { situation: item.row.clone(), historical_checks: move checks, verification: move verification })
+        reviews.push(BriefReview { situation: item.row.clone(), historical_checks: move checks,
+            text_checks: text_panel(store, e) ?? "Text rules unavailable.", verification: move verification })
     }
     let roots: Vec<str> = []
     for link in links { roots.push(brief_root(links, link)) }
@@ -115,6 +117,7 @@ fn workspace_briefing(store: str, entries: Vec<Registration>, json: bool) -> u8
                 text.push("  ${row.id} | ${row.attention} | ${row.health}")
                 if row.objective != first.objective { text.push(" | ${review_quote(row.objective)}") }
                 text.push("${followup_line(row.followup)}${progress_line(row)}${member.historical_checks}\n")
+                if !member.text_checks.is_empty() { text.push("  ${member.text_checks}\n") }
                 if member.verification is .Some(updates) {
                     for update in updates {
                         text.push("  Verification ${update.plan[0..12]} | ${update.status}: ${update.detail}\n")

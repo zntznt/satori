@@ -1,0 +1,157 @@
+namespace satori
+
+// Local, non-executable checks. Configurations describe what to measure;
+// neither their IDs nor the measured text are interpreted as commands.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct TextRule {
+    id: str,
+    metric: str,
+    literal: Option<str>,
+    min: u64,
+    max: u64,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct TextRules {
+    version: str,
+    id: str,
+    checks: Vec<TextRule>,
+}
+
+@derive(std.Json)
+struct TextMeasurement {
+    id: str,
+    metric: str,
+    min: u64,
+    max: u64,
+    before: u64,
+    after: u64,
+    status: str,
+}
+
+@derive(std.Json)
+struct TextReport {
+    id: str,
+    rules: str,
+    review: str,
+    original: str,
+    draft: str,
+    status: str,
+    checks: Vec<TextMeasurement>,
+}
+
+fn text_measure(rule: TextRule, value: str) -> Option<u64> {
+    let count: u64 = 0
+    if rule.metric == "occurrences" {
+        let .Some(needle) = rule.literal else { return .None }
+        if needle.is_empty() || needle.len() > 256 { return .None }
+        let start: u64 = 0
+        while start < value.len() {
+            let .Ok(offset) = try value[start..value.len()].find(needle) else { break }
+            start += offset + needle.len()
+            count += 1
+        }
+        return .Some(count)
+    }
+    if rule.literal is .Some(_) { return .None }
+    if rule.metric == "bytes" { return .Some(value.len()) }
+    if rule.metric != "lines" && rule.metric != "max-line-bytes" { return .None }
+    let width: u64 = 0
+    let longest: u64 = 0
+    for i in 0..value.len() {
+        if value.byte(i) == 10 {
+            count += 1
+            width = 0
+        } else {
+            width += 1
+            if width > longest { longest = width }
+        }
+    }
+    if width > 0 { count += 1 }
+    if rule.metric == "lines" { .Some(count) } else { .Some(longest) }
+}
+
+fn compare_text(path: str, review: str, original: str, draft: str) -> Option<TextReport>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !plain_file(path)? { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 16384)?
+    let spec = std.json.decode_bytes<TextRules>(raw.view_of()) ?? return .None
+    if spec.version != "text-rules-v1" || !identifier(spec.id) ||
+        spec.checks.is_empty() || spec.checks.len() > 16 { return .None }
+    let checks: Vec<TextMeasurement> = []
+    let ids: Vec<str> = []
+    let status = "passed"
+    for c in spec.checks {
+        if !identifier(c.id) || ids.contains(c.id) || c.max < c.min || c.max > 131072 { return .None }
+        ids.push(c.id.clone())
+        let .Some(before) = text_measure(c, original) else { return .None }
+        let .Some(after) = text_measure(c, draft) else { return .None }
+        let result = if after >= c.min && after <= c.max { "passed" } else { "failed" }
+        if result == "failed" { status = "failed" }
+        checks.push(TextMeasurement { id: c.id.clone(), metric: c.metric.clone(), min: c.min, max: c.max,
+            before: before, after: after, status: result.clone() })
+    }
+    .Some(TextReport { id: spec.id.clone(), review: review.clone(), rules: hash(raw.view_of()),
+        original: hash(std.bytes.of_str(original)), draft: hash(std.bytes.of_str(draft)),
+        status: move status, checks: move checks })
+}
+
+// Use the full frozen files, not the terminal excerpt or the current checkout.
+// Revalidate under the job lock and never switch to a newer registration.
+fn review_text(store: str, entry: Registration, path: str) -> Option<TextReport>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let job = entry.job
+    if !owner_dir(job)? || !plain_file("$job/packet.json")? { return .None }
+    let fd = std.sys.Fs.open(job, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd, .Shared)?
+    let .Some(info) = inspect_locked(store, job, 4096)? else { return .None }
+    if info.revision != entry.revision || info.view.base_state != "current" { return .None }
+    let r = info.view.review
+    let file = if info.view.launch == "contained_codex" { "target.txt" } else { r.file.clone() }
+    let original = std.sys.Fs.read_regular_bounded_nofollow("$job/delivery/source/$file", 131072)?
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$job/inbox/proposal.json", 1048576)?
+    if hash(raw.view_of()) != r.proposal { return .None }
+    let p = std.json.decode_bytes<WorkProposal>(raw.view_of()) ?? return .None
+    compare_text(path, entry.revision, original.to_str() ?? return .None, p.replacement)?
+}
+
+fn text_summary(r: TextReport) -> str {
+    let text = "Text rules ${r.id} | draft ${r.status} | local measurements only, not approval"
+    for c in r.checks {
+        text.push("\n  ${c.id} (${c.metric}): ${c.before} -> ${c.after} | expected ${c.min}..${c.max} | ${c.status}")
+    }
+    text
+}
+
+fn text_panel(store: str, entry: Registration) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$store.checks"
+    if !std.sys.Fs.exists(dir)? { return "" }
+    if !owner_dir(dir)? { return "Text rules unavailable. Check the private rules directory." }
+    let path = "$dir/${entry.id}.json"
+    if !std.sys.Fs.exists(path)? { return "" }
+    let .Some(r) = review_text(store, entry, path)? else { return "Text rules unavailable. Check the rule file and review status." }
+    text_summary(r)
+}
+
+fn check_text(args: Vec<str>, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let report: Option<TextReport> = .None
+    if args[1] == "check-review" {
+        let .Some(page) = menu_snapshot(args[2], args[3])? else { return invalid("invalid workspace", json)? }
+        let .Some(entry) = page.entry else { return invalid("unknown review", json)? }
+        report = review_text(args[2], entry, args[4])?
+    } else {
+        if !plain_file(args[3])? || !plain_file(args[4])? { return invalid("expected regular files", json)? }
+        let a = std.sys.Fs.read_regular_bounded_nofollow(args[3], 131072)?
+        let b = std.sys.Fs.read_regular_bounded_nofollow(args[4], 131072)?
+        let .Ok(original) = try a.to_str() else { return invalid("expected UTF-8 original", json)? }
+        let .Ok(draft) = try b.to_str() else { return invalid("expected UTF-8 draft", json)? }
+        report = compare_text(args[2], "", original, draft)?
+    }
+    let .Some(r) = report else { return invalid("invalid text rules or review not current", json)? }
+    if json { send(std.json.encode(r))? } else { send(text_summary(r))? }
+    if r.status == "passed" { 0 } else { 3 }
+}

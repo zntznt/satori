@@ -1,0 +1,10 @@
+{
+  "version": "text-rules-v1",
+  "id": "study-note",
+  "checks": [
+    {"id": "units-heading", "metric": "occurrences", "literal": "## Units\n", "min": 1, "max": 1},
+    {"id": "sources-heading", "metric": "occurrences", "literal": "## Sources\n", "min": 1, "max": 1},
+    {"id": "no-placeholders", "metric": "occurrences", "literal": "TODO", "min": 0, "max": 0},
+    {"id": "short-note", "metric": "lines", "min": 4, "max": 80}
+  ]
+}
