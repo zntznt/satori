@@ -82,6 +82,17 @@ struct TurnPreview {
     expiry: i64,
 }
 
+// The batch pins the longest allowed expiry, never a reusable consent.
+// Reconstruct the typed terms for a shorter grant and compare every field
+// except the explicitly shortened deadline against the disclosure.
+fn window_digest(v: std.json.Value, short: i64, deadline: i64) -> str {
+    let t = std.json.decode<CodingTerms>(std.json.encode(field(v, "terms"))) ?? return ""
+    if short > deadline || t.expires != short || !live_once(t.policy) ||
+        hash(std.bytes.of_str(std.json.encode(t))) != label(v, "digest") { return "" }
+    t.expires = deadline
+    hash(std.bytes.of_str(std.json.encode(t)))
+}
+
 fn preview_turn(store: str, d: Delivery, until: i64) -> Option<TurnPreview>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
     let .Some(base) = (workspace_route(store) ?? .None) else { send("Missing or invalid Codex settings.")?; return .None }
@@ -116,11 +127,17 @@ fn preview_turn(store: str, d: Delivery, until: i64) -> Option<TurnPreview>
     let job = d.job
     let expiry = until
     if expiry > d.deadline { expiry = d.deadline }
+    let short = now_s() + 600
+    if expiry < short { short = expiry }
     let flag = "--live-once-no-extra-charges"
     let plan = workspace_call(["work", "coding-plan", job.clone(), route.model.clone(), route.harness.clone(),
-        "$expiry", flag.clone(), "--resources", route.profile.clone()])?
+        "$short", flag.clone(), "--resources", route.profile.clone()])?
     let v = std.json.Value.parse(plan) ?? .Null
     let reviewed = label(v, "digest")
+    if short < expiry {
+        reviewed = window_digest(v, short, expiry)
+        send("Batch deadline $expiry (Unix). Consent only at dispatch, at most 10 minutes and never past this deadline.")?
+    }
     let t = field(v, "terms")
     let .Some(source) = coding_source("$job/delivery/source", "target.txt")? else { return .None }
     let .Some(task) = (adapter_task(d) ?? .None) else {
@@ -178,7 +195,7 @@ fn submit_recorded(plan: TurnPreview, d: Delivery, mut grants: Vec<str>) -> Opti
     let supervisor = "${plan.bin}/scripts/check-codex"
     let job = d.job
     let expiry = plan.expiry
-    let reviewed = plan.reviewed
+    let reviewed = plan.reviewed.clone()
     let flag = "--live-once-no-extra-charges"
     if now_s() + 80 >= expiry || fingerprint(supervisor)? != plan.script ||
         work_binary("${plan.bin}/satori")? != plan.release {
@@ -192,6 +209,18 @@ fn submit_recorded(plan: TurnPreview, d: Delivery, mut grants: Vec<str>) -> Opti
     if (route_policy(plan.store) ?? "invalid") != plan.policy_pin {
         send("Routing policy changed. No consent recorded.")?
         return .None
+    }
+    let short = now_s() + 600
+    if short < expiry {
+        let raw = workspace_call(["work", "coding-plan", job.clone(), route.model.clone(), route.harness.clone(),
+            "$short", flag.clone(), "--resources", route.profile.clone()])?
+        let current = std.json.Value.parse(raw) ?? .Null
+        if !digest(reviewed) || window_digest(current, short, expiry) != reviewed {
+            send("Batch terms changed. No consent recorded.")?
+            return .None
+        }
+        reviewed = label(current, "digest")
+        expiry = short
     }
     let approved = workspace_call(["work", "approve-coding", job.clone(), route.model.clone(), route.harness.clone(),
         "$expiry", reviewed.clone(), flag.clone(), "--resources", route.profile.clone()])?

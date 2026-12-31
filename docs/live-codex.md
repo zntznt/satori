@@ -247,7 +247,7 @@ depends on `foil-study` passing its original text checks:
 
 1. Review the list. Expect `foil-study` ready via `foil-study-next` and
    `shader-plan` conditional. Check for any other selected jobs.
-2. Choose the policy and a 3–10 minute window sufficient for the batch.
+2. Choose the policy and a [batch window](#batch-window-and-delayed-start) sufficient for all selected jobs.
    Inspect each disclosure. Approve the **actual** IDs with
    `allow foil-study-next` and `allow shader-plan`.
 3. If these are the only two turns, confirm `detach 2` to leave the
@@ -281,7 +281,7 @@ review instead when one job depends on the verdict of another.
 3. Choose a continuity policy for this batch. This choice is part of
    the saved plan, including when detached. For jobs without text rules,
    a successfully registered draft counts as **unchecked** in every mode.
-4. Choose 3–10 minutes for the shared authorization window, bounded by
+4. Choose 3–1440 minutes for the shared batch window, bounded by
    each individual job deadline. Allow more than 80 seconds per turn
    plus time to review. All disclosures happen before the first send.
    Inspect each task, full source, provider terms and local rules, then
@@ -291,6 +291,34 @@ review instead when one job depends on the verdict of another.
    Cancelling before this point sends nothing. Each turn still gets fresh
    subscription and capacity checks. The batch never retries, approves a
    proposal or applies a change.
+
+### Batch window and delayed start
+
+At the **W** time prompt enter a total lifetime in minutes, optionally
+followed by a space and a positive start delay in **seconds**. For example:
+
+- `30` permits this batch to begin after confirmation, within 30 minutes.
+- `480 3600` opens an eight-hour window and waits at least one hour from
+  window entry. That leaves at most seven hours to finish.
+- `1440` is the maximum one-day window. It does not repeat daily.
+
+The timer starts **when you enter the window**, not when you finish the
+disclosures. Confirmation is always required. Review, delay and queue
+time all consume the same window. Each job retains its own earlier
+deadline, so save assignments with adequate lifetimes. A long window
+doesn't increase the seven-job limit, add jobs or guarantee a full
+night of work. Use `detach N` before closing the terminal.
+
+A delayed controller waits without taking the workspace Codex slot or
+issuing a turn grant. **G** shows the window and batch key. Use
+`./satori work batch-stop STORE KEY` to cancel a detached wait or prevent
+later attempts. No automatic retry on capacity refusal, restart or renewal.
+
+The batch pins the exact turn terms with the maximum expiry disclosed.
+At dispatch Satori can shorten only that expiry. A fresh consent expires
+within ten minutes and no later than the approved batch and job deadlines.
+The 80-second turn limit and subscription checks are unchanged. This is
+not an extended grant for individual dispatch or review loops.
 
 ### Continuity policy
 

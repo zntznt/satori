@@ -63,6 +63,32 @@ exit 1'''))
         self.assertEqual([r["status"] for r in rows], ["passed", "unchecked"])
         self.assertTrue((p.store / "other.json").exists())
 
+    def scheduled(self, seconds):
+        out = self.p.drive(self.lines.replace("\n10\n", f"\n120 {seconds}\n"))
+        self.assertIn("Handed to the user service manager", out, out[-1300:])
+        self.dir, = self.batch.batch.iterdir()
+        self.wait(self.dir / "scheduled.json")
+        self.assertFalse((self.dir / "attempt-0.json").exists())
+        self.assertFalse((self.p.job / "coding-consent.json").exists())
+        self.assertFalse(self.p.wire.exists())
+
+    def test_delayed_dispatch(self):
+        self.scheduled(5)
+        self.wait(self.p.tmp / "entered")
+        status = self.release()
+        self.assertEqual([r["status"] for r in status], ["unchecked", "unchecked"])
+        window = json.loads((self.dir / "scheduled.json").read_bytes())
+        consent = json.loads((self.p.job / "coding-consent.json").read_bytes())
+        self.assertGreaterEqual(consent["approved_at"], window["not_before"])
+        self.assertLessEqual(consent["terms"]["expires"] - consent["approved_at"], 600)
+
+    def test_cancel_before_start(self):
+        self.scheduled(30)
+        self.p.call("batch-stop", self.p.store, self.dir.name)
+        self.wait(self.dir / "finished.json")
+        self.assertFalse((self.dir / "attempt-0.json").exists())
+        self.assertFalse(self.p.wire.exists())
+
     def test_after_exit_and_no_replay(self):
         self.start()
         status = self.release()

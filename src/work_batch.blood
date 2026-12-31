@@ -36,6 +36,45 @@ struct BatchPlan {
     mode: str,
     items: Vec<BatchItem>,
     schedule: Option<ScheduleView>,
+    window: Option<BatchWindow>,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct BatchWindow { opened: i64, not_before: i64, closes: i64, }
+
+fn valid_window(batch: BatchPlan) -> bool {
+    let .Some(w) = batch.window else { return batch.version == "workspace-batch-v1" }
+    if batch.version != "workspace-batch-v2" || w.opened <= 0 ||
+        w.not_before < w.opened || w.closes <= w.not_before || w.closes - w.opened > 86400 ||
+        w.closes - w.opened < 180 { return false }
+    for item in batch.items {
+        if item.expires > w.closes || item.expires <= w.not_before || item.expires - w.not_before <= 80 { return false }
+    }
+    true
+}
+
+// Do not occupy the workspace lane or issue consent during a delayed start.
+fn await_window(batch: BatchPlan, dir: str) -> bool
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if !valid_window(batch) { return false }
+    let .Some(w) = batch.window else { return true }
+    let last = w.opened
+    let waiting = false
+    loop {
+        let now = now_s()
+        if now < last || now + 80 >= batch.items[0].expires || std.sys.Fs.exists("$dir/stop")? { return false }
+        if now >= w.not_before { break }
+        if !waiting {
+            save_event(dir, "scheduled", std.json.encode(w))?
+            waiting = true
+        }
+        last = now
+        if w.not_before - now > 10 { std.sys.Clock.sleep(std.time.millis(5000)) }
+        else { std.sys.Clock.sleep(std.time.millis(250)) }
+    }
+    if waiting { save_event(dir, "due", "true")? }
+    true
 }
 
 fn batch_ready(store: str, id: str) -> Option<Delivery>
@@ -120,7 +159,8 @@ fn run_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<TurnP
     if !owner_dir(base)? || std.sys.Fs.exists(dir)? { send("Batch unavailable or already recorded.")?; return true }
     std.sys.Fs.create_dir_mode(dir, 448)?
     save_event(dir, "plan", body)?
-    if background { return detach_batch(store, key, plans)? }
+    if background { return detach_batch(store, key, plans, batch.window)? }
+    if !await_window(batch, dir)? { send("Batch stopped before its start window.")?; return true }
     send("Batch $key | ${batch.mode} | keep this session open. No retries.\nStatus: work batch-status STORE $key")?
     let _ = advance_batch(store, batch, jobs, plans, dir)?
     true
@@ -155,6 +195,9 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
     if dir != "$store.batches/$controller" { return false }
     let completed: Vec<str> = []
     for i in 0..batch.items.len() {
+        if batch.window is .Some(w) {
+            if now_s() < w.not_before || now_s() >= w.closes { return false }
+        }
         let item = batch.items[i]
         let d = jobs[i]
         let rules_id = batch_rule_id(batch.schedule, item.id)
@@ -274,15 +317,30 @@ fn preview_batch(store: str, ids: Vec<str>, schedule: Option<ScheduleView>) -> b
     let .Some(mode) = menu_input("Policy: stop, continue, handoff, advance or adaptive")? else { return false }
     let .Some(policy) = batch_policy(mode) else { send("Cancelled.")?; return true }
     let mismatch = if policy.advance_checks { "continue" } else { "stop" }
-    let .Some(input) = menu_input("Shared authorization lifetime in minutes (3-10)")? else { return false }
-    let minutes = scope_expiry(input)
-    if minutes < 3 || minutes > 10 { send("Cancelled.")?; return true }
-    let end = now_s() + minutes * 60
+    let .Some(input) = menu_input("Batch minutes (3-1440), optionally followed by start delay in seconds, e.g. 480 3600")? else { return false }
+    let fields = input.split(" ")
+    if fields.is_empty() || fields.len() > 2 { send("Cancelled.")?; return true }
+    let minutes = scope_expiry(fields[0])
+    let delay = if fields.len() == 2 { scope_expiry(fields[1]) } else { 0 }
+    if minutes < 3 || minutes > 1440 || (fields.len() == 2 && delay == 0) || delay >= minutes * 60 {
+        send("Invalid window. Nothing sent.")?
+        return true
+    }
+    let opened = now_s()
+    let end = opened + minutes * 60
+    let due = opened + delay
+    let window: Option<BatchWindow> = .None
+    let version = "workspace-batch-v1"
+    if minutes > 10 || delay > 0 {
+        version = "workspace-batch-v2"
+        window = .Some(BatchWindow { opened: opened, not_before: due, closes: end })
+        send("One batch | $minutes minutes including review and delay | earliest start Unix $due | closes Unix $end. Each turn: up to 10 minutes of consent, 80 seconds runtime. No renewal.")?
+    }
     let jobs: Vec<Delivery> = []
     let plans: Vec<TurnPreview> = []
     let items: Vec<BatchItem> = []
     let targets: Vec<str> = []
-    let latest = now_s()
+    let latest = due
     for id in ids {
         let .Some(d) = (batch_ready(store, id) ?? .None) else {
             send("$id unavailable. Need a current, unsent original assignment. Nothing sent.")?
@@ -340,6 +398,9 @@ fn preview_batch(store: str, ids: Vec<str>, schedule: Option<ScheduleView>) -> b
     if split {
         send("Optional: fanout ${ids.len()} starts one independent background service per job. Independent stops. Codex turns queue one at a time in this workspace. No retries.")?
     }
+    if window is .Some(_) {
+        send("Earliest start Unix $due | batch ends Unix $end or earlier job deadlines. Delay measured from window entry. Confirm only these ${ids.len()} turns.")?
+    }
     let .Some(start) = menu_input("Type start ${ids.len()} for foreground or detach ${ids.len()} for a background user service (no restart)")? else { return false }
     let background = start == "detach ${ids.len()}"
     let fanout = split && start == "fanout ${ids.len()}"
@@ -347,6 +408,7 @@ fn preview_batch(store: str, ids: Vec<str>, schedule: Option<ScheduleView>) -> b
     let .Some(current) = menu_snapshot(store, "")? else { return true }
     if current.rows.len() + items.len() > 64 { send("No room for these reviews. Nothing sent.")?; return true }
     latest = now_s()
+    if latest < due { latest = due }
     for i in 0..items.len() {
         latest += 80
         if latest >= items[i].expires || !batch_current(store, jobs[i], items[i], plans[i], batch_rule_id(schedule, items[i].id))? {
@@ -364,14 +426,14 @@ fn preview_batch(store: str, ids: Vec<str>, schedule: Option<ScheduleView>) -> b
     if fanout {
         send("Independent handoffs. Check G for each job; never retry an uncertain handoff.")?
         for i in 0..items.len() {
-            let unit = BatchPlan { version: "workspace-batch-v1", mode: mode.clone(),
+            let unit = BatchPlan { version: version.clone(), window: window.clone(), mode: mode.clone(),
                 items: [items[i].clone()], schedule: schedule.clone() }
             send("Starting service for ${items[i].id}")?
             let _ = run_batch(store, unit, [jobs[i].clone()], [plans[i].clone()], true)?
         }
         return true
     }
-    run_batch(store, BatchPlan { version: "workspace-batch-v1", mode: mode.clone(), items: move items,
+    run_batch(store, BatchPlan { version: version.clone(), window: window.clone(), mode: mode.clone(), items: move items,
         schedule: schedule.clone() }, jobs, plans, background)?
 }
 
@@ -391,7 +453,7 @@ fn batch_status(store: str, key: str, json: bool) -> u8
     }
     let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/plan.json", 16384)?
     let .Ok(batch) = try std.json.decode_bytes<BatchPlan>(raw.view_of()) else { return invalid("invalid batch", json)? }
-    if batch_policy(batch.mode) is .None || hash(raw.view_of()) != key || batch.version != "workspace-batch-v1" ||
+    if batch_policy(batch.mode) is .None || hash(raw.view_of()) != key || !valid_window(batch) ||
         batch.items.is_empty() || batch.items.len() > 7 { return invalid("invalid batch", json)? }
     let rows: Vec<BatchProgress> = []
     for i in 0..batch.items.len() {
@@ -426,6 +488,7 @@ fn batch_status(store: str, key: str, json: bool) -> u8
     }
     if json { send(std.json.encode(rows))? }
     else {
+        if batch.window is .Some(w) { send("Window (Unix): ${w.not_before} to ${w.closes} | individual deadlines apply")? }
         let controller = controller_status(dir)?
         if !controller.is_empty() { send("Background controller | $controller")? }
         send("Batch | policy: ${batch.mode} | historical results only. Inspect J for uncertain delivery. No retry or approval.")?

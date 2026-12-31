@@ -42,6 +42,10 @@ without editing the schedule. Use **W → @NAME+** to [preapprove a prepared
 successor and its dependent work](docs/live-codex.md#preapprove-a-successor-and-dependent-work)
 in one bounded run.
 
+**Run later:** In **W**, enter `480 3600` for an [eight-hour batch window
+with a one-hour delay](docs/live-codex.md#batch-window-and-delayed-start).
+Review the named jobs and choose `detach N` to close the terminal.
+
 **Check a route before sending:** `./satori work route STORE ID` explains
 the candidate or hold. [Workspace routing](docs/portable-work.md#choose-and-explain-a-workspace-route)
 can restrict models by job, task type and subscription usage.

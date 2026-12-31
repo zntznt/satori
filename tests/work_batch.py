@@ -1,5 +1,6 @@
 """Sequential owner batches with a fake subscription peer per turn."""
 import json
+from hashlib import sha256
 import unittest
 
 import live_turn
@@ -89,6 +90,51 @@ exec "$HOME/first" "$@"
         rule = dict(id="marker", metric="occurrences", literal=text, min=1, max=1)
         (self.folder / "label.json").write_text(json.dumps(dict(
             version="text-rules-v1", id="wording", checks=[rule])))
+
+    def test_long_window_issues_only_short_consents(self):
+        p = self.p
+        out = p.drive(self.args.replace("\n10\n", "\n480\n"))
+        self.assertIn("Batch finished", out, out[-1600:])
+        folder, = self.batch.iterdir()
+        plan = json.loads((folder / "plan.json").read_bytes())
+        w = plan["window"]
+        self.assertEqual(w["closes"] - w["opened"], 480*60)
+        for item in plan["items"]:
+            job = p.saved / item["id"] / "job"
+            c = json.loads((job / "coding-consent.json").read_bytes())
+            self.assertLessEqual(c["terms"]["expires"] - c["approved_at"], 600)
+            self.assertLess(c["terms"]["expires"], item["expires"])
+            self.assertEqual(item["expires"], json.loads((job / "packet.json").read_bytes())["deadline"])
+            terms = dict(c["terms"], expires=item["expires"])
+            digest = sha256(json.dumps(terms, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+            self.assertEqual(item["plan"], digest)
+
+    def test_window_rejects_bad_or_late_starts(self):
+        for value in ("1441", "1440 86400", "5 170", "60 3600", "10 -1", "12 0", "4 1 2"):
+            out = self.p.drive(self.args.replace("\n10\n", "\n"+value+"\n"))
+            self.assertNotIn("LIVE REVIEW", out, value)
+            self.assertFalse(self.p.wire.exists(), value)
+
+    def test_profile_change_does_not_get_new_consent(self):
+        self.box.write_text(self.box.read_text().replace('exec "$HOME/first"',
+            'echo \'%s\' > "%s"\nexec "$HOME/first"' % (
+                json.dumps(dict(self.p.settings, stop_at_percent=65)), self.p.profile)))
+        out = self.p.drive(self.args.replace("\n10\n", "\n60\n"))
+        self.assertIn("Registered label.", out)
+        self.assertNotIn("Registered other.", out)
+        self.assertFalse((self.other / "coding-consent.json").exists())
+
+    def test_read_historical_plan_without_window(self):
+        self.p.drive(self.args)
+        folder, = self.batch.iterdir()
+        old = json.loads((folder / "plan.json").read_bytes())
+        old.pop("window", None)
+        raw = json.dumps(old).encode()
+        legacy = self.batch / sha256(raw).hexdigest()
+        legacy.mkdir(mode=0o700)
+        (legacy / "plan.json").write_bytes(raw)
+        rows = self.p.call("batch-status", self.p.store, legacy.name)
+        self.assertEqual([r["status"] for r in rows], ["not_started"] * 2)
 
     def test_both_returns_and_no_forwarding(self):
         self.rules("pending")
