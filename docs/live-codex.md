@@ -56,6 +56,44 @@ comparison](verification-recipes.md#verify-from-the-owner-workspace).
 That comparison does not resubmit the assignment, accept the result or
 authorize integration.
 
+## Ask a reviewer
+
+In a current **needs_review** detail screen, press **A**. This is a separate
+Codex subscription turn, not another revision by the author. It uses the
+workspace's existing route, quota gates and explicit disclosure. A fresh
+session may use the same model as the author; it is not an independent
+expert or a guarantee of correctness.
+
+1. State your criterion as a question (one line, up to 1,536 bytes).
+   For example: “Does the conclusion distinguish correlation from causation?
+   Cite the claim and say what evidence is missing.” For a design brief,
+   try “Could an illustrator identify which elements share a palette and
+   which should be unique? Identify any ambiguous direction.”
+2. Read the question. **yes** fixes it locally for this review. It does
+   not send anything. Inspect the full quoted scorecard, including the
+   draft, before continuing. Do not submit sensitive material.
+3. Type **send opinion** only to authorize the displayed turn. A cancelled
+   preview can be reopened with **A** within the 24-hour job lifetime.
+   A reservation is not reusable. Keep the terminal open.
+4. Read the verdict, quoted rationale and usage on the original review
+   or in `./satori work briefing STORE` (JSON field `advisory`). A reviewer
+   can recommend **meets**, **revise** or **uncertain**. This is not a
+   check pass, a decision, or a trigger for changes or integration.
+
+The only task content is the question, fixed instructions and a scorecard
+containing the full proposed file. The author conversation, original file,
+prior checks and owner history are not added. Include necessary context in
+your question. The reviewer has no tools or access to external evidence.
+Treat its answer as a claim and check it against the draft.
+
+The encoded scorecard must fit 65,536 bytes. Drafts containing the reserved
+marker `SATORI_PENDING` are not supported. Satori accepts only an exact
+replacement of that marker with a listed verdict. The candidate itself is
+never edited. Local reviewer storage is `STORE.opinions/REVISION/`; one
+slot per frozen review. If the source is stale, the response changes other
+bytes, or evidence cannot be validated, do not rely on a verdict. Inspect
+the private job rather than retrying a spent turn.
+
 ## Checked dispatch
 
 Use **J → job ID → V** for a new assignment on the installed Codeboy

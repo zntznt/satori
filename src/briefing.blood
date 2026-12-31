@@ -5,6 +5,7 @@ struct BriefReview {
     situation: Situation,
     historical_checks: str,
     text_checks: str,
+    advisory: str,
     verification: Option<Vec<VerificationStatus>>,
 }
 
@@ -76,6 +77,7 @@ fn workspace_briefing(store: str, entries: Vec<Registration>, json: bool) -> u8
         if item.inspected is .Some(i) { checks = i.checks.clone() }
         let verification = brief_verification(store, item, samples) ?? .None
         reviews.push(BriefReview { situation: item.row.clone(), historical_checks: move checks,
+            advisory: opinion_panel(store, e) ?? "Reviewer unavailable. No usable opinion.",
             text_checks: text_panel(store, e) ?? "Text rules unavailable.", verification: move verification })
     }
     let roots: Vec<str> = []
@@ -117,6 +119,7 @@ fn workspace_briefing(store: str, entries: Vec<Registration>, json: bool) -> u8
                 text.push("  ${row.id} | ${row.attention} | ${row.health}")
                 if row.objective != first.objective { text.push(" | ${review_quote(row.objective)}") }
                 text.push("${followup_line(row.followup)}${progress_line(row)}${member.historical_checks}\n")
+                if !member.advisory.is_empty() { text.push("  ${member.advisory}\n") }
                 if !member.text_checks.is_empty() { text.push("  ${member.text_checks}\n") }
                 if member.verification is .Some(updates) {
                     for update in updates {

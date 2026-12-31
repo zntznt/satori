@@ -25,6 +25,10 @@ the full comparison only; no manual request ID or fallback choice is needed.
 
 **Browse owner situations:** [register collected manual orders and inspect what needs attention](docs/worker-dispatch.md#browse-owner-situations). Reading a situation never collects or executes a return.
 
+**Get a second opinion:** open a current draft awaiting review and press
+**A** to [ask a fresh Codex session a specific question](docs/live-codex.md#ask-a-reviewer).
+Read its reasoning in the review or briefing. The decision stays yours.
+
 **Respond to a situation:** [preview and record a local intervention](docs/worker-dispatch.md#record-an-owner-intervention). Keep a draft, request changes, add context, defer or resume.
 
 **Request a revision:** [Queue one assignment or inspect its blocker](docs/worker-dispatch.md#queue-a-revision). Queueing alone starts nothing. [Arm a headless controller](docs/worker-dispatch.md#run-the-headless-controller) separately to process one fresh request locally while the owner workspace is closed. [Opt into evaluated return](docs/worker-dispatch.md#return-a-checked-draft) to receive the result under **Needs review** or see a blocker. Alternatively, [permit one conditional correction](docs/worker-dispatch.md#allow-one-conditional-correction) before leaving. [Stop revision](docs/worker-dispatch.md#stop-a-revision) revokes further work without deleting evidence.
