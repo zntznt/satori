@@ -1,0 +1,151 @@
+namespace satori
+
+// Edges point to earlier entries. The order is both priority and a
+// topological ordering; unknown, duplicate and cyclic edges are invalid.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct ScheduleJob {
+    id: str,
+    after: Vec<str>,
+    gate: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct WorkSchedule {
+    version: str,
+    jobs: Vec<ScheduleJob>,
+}
+
+@derive(std.Json)
+struct ScheduleRow {
+    id: str,
+    gate: str,
+    after: Vec<str>,
+    status: str,
+    reason: str,
+    pin: str,
+}
+
+@derive(std.Json)
+struct ScheduleView {
+    name: str,
+    digest: str,
+    rows: Vec<ScheduleRow>,
+}
+
+// "keep" is only a sequencing signal explicitly chosen by the schedule
+// author. Neither gate is a grant to run a job or accept its result.
+fn schedule_state(store: str, job: ScheduleJob) -> ScheduleRow
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let id = job.id
+    let row = ScheduleRow { id: id.clone(), after: job.after.clone(), gate: job.gate.clone(),
+        status: "blocked", reason: "missing, stale or reserved job", pin: "" }
+    if std.sys.Fs.exists("$store/$id.json")? {
+        let .Some(page) = menu_snapshot(store, id)? else { return row.clone() }
+        let .Some(e) = page.entry else { return row.clone() }
+        let .Some(item) = page.selected else { return row.clone() }
+        if e.job != "$store.jobs/$id/job" || item.row.health != "current" { return row.clone() }
+        if item.state.deferred || item.state.retired || item.state.disposition == "request_changes" {
+            row.reason = "deferred, retired or changes requested"
+            return row.clone()
+        }
+        let rules = ""
+        if job.gate == "keep" {
+            if item.state.disposition != "keep_draft" {
+                row.reason = "waiting for owner to keep draft"
+                return row.clone()
+            }
+        } else {
+            row.reason = "missing or invalid text checks"
+            if !owner_dir("$store.checks")? { return row.clone() }
+            let .Some(r) = review_text(store, e, "$store.checks/$id.json")? else { return row.clone() }
+            if r.status != "passed" { row.reason = "text checks failed"; return row.clone() }
+            rules = r.rules.clone()
+        }
+        row.status = "satisfied"
+        row.reason = if job.gate == "keep" { "owner kept draft" } else { "text checks passed" }
+        row.pin = hash(std.bytes.of_str("${e.revision}:$rules:${history_json(item.state)}"))
+        return row.clone()
+    }
+    let .Some(d) = batch_ready(store, id)? else { return row.clone() }
+    if now_s() + 80 >= d.deadline { row.reason = "expired or insufficient time"; return row.clone() }
+    let .Some(source) = coding_source(d.root, d.assignment.file)? else { return row.clone() }
+    let .Some(rules) = batch_rules(store, id, source)? else { row.reason = "invalid text checks"; return row.clone() }
+    if job.gate == "text" && rules.is_empty() { row.reason = "text gate requires rules"; return row.clone() }
+    row.status = "ready"
+    row.reason = "eligible for preview"
+    row.pin = hash(std.bytes.of_str("${std.json.encode(d)}:$rules"))
+    move row
+}
+
+fn schedule_view(store: str, name: str) -> Option<ScheduleView>
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let path = "$store.schedules/$name.json"
+    if !identifier(name) || !owner_dir(store)? || !owner_dir("$store.schedules")? || !plain_file(path)? { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 16384)?
+    let spec = std.json.decode_bytes<WorkSchedule>(raw.view_of()) ?? return .None
+    if spec.version != "work-schedule-v1" || spec.jobs.is_empty() || spec.jobs.len() > 7 { return .None }
+    let seen: Vec<str> = []
+    let rows: Vec<ScheduleRow> = []
+    for job in spec.jobs {
+        if !identifier(job.id) || seen.contains(job.id) || (job.gate != "keep" && job.gate != "text") { return .None }
+        let prior: Vec<str> = []
+        for dep in job.after {
+            if !seen.contains(dep) || prior.contains(dep) { return .None }
+            prior.push(dep.clone())
+        }
+        seen.push(job.id.clone())
+        let row = schedule_state(store, job) ?? ScheduleRow { id: job.id.clone(), gate: job.gate.clone(),
+            after: job.after.clone(), status: "blocked", reason: "cannot validate job or checks", pin: "" }
+        for parent in rows {
+            if !job.after.contains(parent.id) || parent.status == "satisfied" { continue }
+            if row.status == "blocked" { break }
+            if row.status == "satisfied" || parent.status == "blocked" || parent.gate == "keep" {
+                row.status = "blocked"
+                row.reason = "waiting for ${parent.id}"
+            } else {
+                row.status = "conditional"
+                row.reason = "requires earlier text checks"
+            }
+        }
+        rows.push(move row)
+    }
+    .Some(ScheduleView { name: name.clone(), digest: hash(raw.view_of()), rows: move rows })
+}
+
+fn show_schedule(view: ScheduleView) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    send("Schedule ${view.name} | current eligibility only, no authority")?
+    for row in view.rows {
+        send("${row.id} | ${row.status} | ${row.reason} | gate: ${row.gate} | after: ${std.json.encode(row.after)}")?
+    }
+}
+
+fn schedule_command(store: str, name: str, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(view) = schedule_view(store, name)? else { return invalid("invalid schedule, gate or dependency order", json)? }
+    if json { send(std.json.encode(view))? } else { show_schedule(view)? }
+    0
+}
+
+// Reconstruct eligibility from current evidence, never from a batch log.
+// Previously satisfied dependencies must still have the same evidence.
+// A newly satisfied gate must be the exact return of this foreground run.
+fn schedule_gate(store: str, original: ScheduleView, id: str, completed: Vec<str>) -> str
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(live) = schedule_view(store, original.name)? else { return "changed" }
+    if live.digest != original.digest || live.rows.len() != original.rows.len() { return "changed" }
+    for i in 0..live.rows.len() {
+        let row = live.rows[i]
+        let old = original.rows[i]
+        if old.status == "satisfied" && (row.pin != old.pin || row.status != "satisfied") { return "changed" }
+        if row.status == "satisfied" && old.status != "satisfied" && !completed.contains(row.pin) { return "changed" }
+        if row.id == id {
+            if row.pin != old.pin { return "changed" }
+            if row.status == "ready" { return "ready" }
+            if old.status == "conditional" && row.status == "blocked" { return "blocked" }
+            return "changed"
+        }
+    }
+    "changed"
+}

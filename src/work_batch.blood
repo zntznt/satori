@@ -17,6 +17,7 @@ struct BatchPlan {
     version: str,
     mode: str,
     items: Vec<BatchItem>,
+    schedule: Option<ScheduleView>,
 }
 
 fn batch_ready(store: str, id: str) -> Option<Delivery>
@@ -83,9 +84,19 @@ fn run_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<TurnP
     std.sys.Fs.create_dir_mode(dir, 448)?
     save_event(dir, "plan", body)?
     send("Batch $key | ${batch.mode} | keep this session open. No retries.\nStatus: work batch-status STORE $key")?
+    let completed: Vec<str> = []
     for i in 0..batch.items.len() {
         let item = batch.items[i]
         let d = jobs[i]
+        if batch.schedule is .Some(schedule) {
+            let gate = schedule_gate(store, schedule, item.id, completed)?
+            if gate == "blocked" {
+                save_event(dir, "blocked-$i", std.json.encode(item))?
+                send("Skipped ${item.id}: dependency not satisfied. No turn spent.")?
+                continue
+            }
+            if gate != "ready" { send("Schedule or evidence changed. Stopped before ${item.id}.")?; return true }
+        }
         if !batch_current(store, d, item, plans[i])? {
             send("Stopped before ${item.id}: job, rules, workspace or deadline changed. Remaining jobs not submitted.")?
             return true
@@ -100,6 +111,14 @@ fn run_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<TurnP
         let outcome = batch_result(store, item, d, consent) ?? "inspect"
         save_event(dir, "result-$i", std.json.encode(outcome))?
         send("Batch ${item.id} | $outcome")?
+        if batch.schedule is .Some(_) {
+            if outcome == "passed" {
+                let .Some(page) = menu_snapshot(store, item.id)? else { return true }
+                let .Some(e) = page.entry else { return true }
+                if e.job != d.job { return true }
+                completed.push(hash(std.bytes.of_str("${e.revision}:${item.rules}:[]")))
+            }
+        }
         if outcome == "inspect" || (outcome == "failed" && batch.mode == "stop") {
             send("Batch stopped. Review ${item.id}. Remaining jobs not submitted.")?
             return true
@@ -124,17 +143,31 @@ fn menu_batch(store: str) -> bool
     }
     available.sort()
     for name in available { send(name)? }
-    if available.len() < 2 { send("Need at least two current original assignments. Choose C to save more.")?; return true }
-    let .Some(line) = menu_input("Saved IDs separated by spaces (blank cancels)")? else { return false }
+    if available.is_empty() { send("Need at least two saved jobs for a manual batch, or one eligible scheduled job.")?; return true }
+    let .Some(line) = menu_input("Saved IDs separated by spaces or @schedule (blank cancels)")? else { return false }
     if line.is_empty() { return true }
     let ids: Vec<str> = []
-    for id in line.split(" ") {
-        if id.is_empty() { continue }
-        if !identifier(id) || ids.contains(id) { send("Use distinct saved IDs.")?; return true }
-        ids.push(id.clone())
+    let schedule: Option<ScheduleView> = .None
+    if line.starts_with("@") {
+        let .Some(view) = (schedule_view(store, line[1..line.len()].clone()) ?? .None) else {
+            send("Invalid schedule. Nothing sent.")?
+            return true
+        }
+        show_schedule(view)?
+        for row in view.rows {
+            if row.status == "ready" || row.status == "conditional" { ids.push(row.id.clone()) }
+        }
+        if ids.is_empty() { send("No eligible scheduled jobs.")?; return true }
+        schedule = .Some(move view)
+    } else {
+        for id in line.split(" ") {
+            if id.is_empty() { continue }
+            if !identifier(id) || ids.contains(id) { send("Use distinct saved IDs.")?; return true }
+            ids.push(id.clone())
+        }
     }
     let .Some(page) = menu_snapshot(store, "")? else { return true }
-    if ids.len() < 2 || ids.len() > 7 || ids.len() + page.rows.len() > 64 {
+    if (ids.len() < 2 && schedule is .None) || ids.len() > 7 || ids.len() + page.rows.len() > 64 {
         send("Choose 2 to 7 jobs with room in this workspace.")?
         return true
     }
@@ -197,7 +230,15 @@ fn menu_batch(store: str) -> bool
             return true
         }
     }
-    run_batch(store, BatchPlan { version: "workspace-batch-v1", mode: mode.clone(), items: move items }, jobs, plans)?
+    if schedule is .Some(original) {
+        let .Some(current_view) = schedule_view(store, original.name)? else { return true }
+        if std.json.encode(current_view) != std.json.encode(original) {
+            send("Schedule changed. Nothing sent.")?
+            return true
+        }
+    }
+    run_batch(store, BatchPlan { version: "workspace-batch-v1", mode: mode.clone(), items: move items,
+        schedule: move schedule }, jobs, plans)?
 }
 
 // Historical progress only. Neither a missing attempt nor an incomplete
@@ -214,10 +255,10 @@ fn batch_status(store: str, key: str, json: bool) -> u8
     if !owner_dir(store)? || !owner_dir(dir)? || !plain_file("$dir/plan.json")? {
         return invalid("expected private batch", json)?
     }
-    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/plan.json", 4096)?
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/plan.json", 16384)?
     let .Ok(batch) = try std.json.decode_bytes<BatchPlan>(raw.view_of()) else { return invalid("invalid batch", json)? }
     if hash(raw.view_of()) != key || batch.version != "workspace-batch-v1" ||
-        batch.items.len() < 2 || batch.items.len() > 7 { return invalid("invalid batch", json)? }
+        batch.items.is_empty() || batch.items.len() > 7 { return invalid("invalid batch", json)? }
     let rows: Vec<BatchProgress> = []
     for i in 0..batch.items.len() {
         let item = batch.items[i]
@@ -225,7 +266,14 @@ fn batch_status(store: str, key: str, json: bool) -> u8
         let result = "$dir/result-$i.json"
         if !identifier(item.id) || !digest(item.plan) { return invalid("invalid batch job", json)? }
         let status = "not_started"
-        if std.sys.Fs.exists(attempt)? {
+        let blocked = "$dir/blocked-$i.json"
+        if std.sys.Fs.exists(blocked)? {
+            if std.sys.Fs.exists(attempt)? || std.sys.Fs.exists(result)? || !plain_file(blocked)? ||
+                fingerprint(blocked)? != hash(std.bytes.of_str(std.json.encode(item))) {
+                return invalid("invalid skip record", json)?
+            }
+            status = "blocked"
+        } else if std.sys.Fs.exists(attempt)? {
             if !plain_file(attempt)? || fingerprint(attempt)? != hash(std.bytes.of_str(std.json.encode(item))) {
                 return invalid("batch attempt changed", json)?
             }

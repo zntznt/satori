@@ -94,6 +94,55 @@ slot per frozen review. If the source is stale, the response changes other
 bytes, or evidence cannot be validated, do not rely on a verdict. Inspect
 the private job rather than retrying a spent turn.
 
+## Schedule work by dependency
+
+A schedule is a saved order of work, not a timer or a standing grant.
+It controls **W → @NAME** only. Ordinary manual dispatches and batches
+do not consult it. Use the saved job IDs from **C**. Set `store` to the
+absolute workspace path and install the [example](../examples/verification/study-schedule.json):
+
+```sh
+mkdir -m 700 -p "$store.schedules"
+cp -i examples/verification/study-schedule.json "$store.schedules/study.json"
+./satori work schedule "$store" study
+./satori work schedule "$store" study --json
+```
+
+The read-only command checks current jobs, rules and decisions. A schedule
+has one to seven unique jobs in priority order. Every `after` ID must
+appear earlier, at most once per list. All prerequisites must be satisfied.
+Use regular files up to 16 KiB in the private directory.
+
+The **gate belongs to the prerequisite** and controls when other work
+can follow it:
+
+- **text** requires [local text checks](verification-recipes.md#owner-defined-text-checks)
+  for this job. A current registered draft passing them can unlock a
+  preauthorized dependent in the same batch. This is not a judgment of
+  scientific correctness or human approval.
+- **keep** requires a current draft with an explicit owner **Keep draft**
+  preference. Reopen the schedule after that decision to authorize the
+  next work. The preference itself does not grant execution or merge.
+
+In the example, a failed `foil-study` check holds `shader-plan`. With
+**continue**, `card-brief` can still run. The owner has to keep the
+brief before `card-sketches` becomes eligible. Dependencies only control
+ordering. They do **not** copy an earlier draft into another prompt.
+If the next task needs the actual output, prepare its source separately.
+
+Open **W** and enter `@study`. **ready** jobs can run now. **conditional**
+jobs are previewed too, but run only if all earlier text gates pass.
+**satisfied** jobs are not repeated. **blocked** jobs show why they
+cannot run. One eligible job is enough for a scheduled batch. Choose
+**stop** or **continue**, preview each selected job and confirm the batch
+as below. A changed schedule stops the run. A skipped dependent has
+status **blocked** in `work batch-status` and consumes no turn.
+
+Reopening recomputes readiness from current evidence, not last run's log.
+A stale draft, missing checks, deferral, retirement or change request
+cannot satisfy a gate. Check the saved schedule after a restart and
+authorize a new batch. No unattended process restarts itself.
+
 ## Work through a batch
 
 Use **W** on the main workspace screen to work through independent

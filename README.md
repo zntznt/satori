@@ -31,6 +31,11 @@ Read its reasoning in the review or briefing. On an eligible **revise** or
 **uncertain** finding, press **G** to [prepare a linked revision](docs/live-codex.md#turn-a-finding-into-a-revision).
 Saving it does not send it or decide the original review.
 
+**Choose work by dependency:** [save an ordered schedule](docs/live-codex.md#schedule-work-by-dependency)
+and inspect it with `./satori work schedule STORE NAME`. In **W**, enter
+`@NAME` to preview eligible work. A blocked prerequisite holds its
+dependents, not unrelated jobs.
+
 **Work through independent assignments while away:** press **W** on the
 workspace list to [preview an ordered batch](docs/live-codex.md#work-through-a-batch).
 Choose whether a failed local text check stops the batch or leaves the

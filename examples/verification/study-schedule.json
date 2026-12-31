@@ -1,0 +1,9 @@
+{
+  "version": "work-schedule-v1",
+  "jobs": [
+    {"id": "foil-study", "after": [], "gate": "text"},
+    {"id": "shader-plan", "after": ["foil-study"], "gate": "keep"},
+    {"id": "card-brief", "after": [], "gate": "keep"},
+    {"id": "card-sketches", "after": ["card-brief"], "gate": "keep"}
+  ]
+}
