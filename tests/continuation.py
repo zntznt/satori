@@ -85,6 +85,47 @@ class Continuation(unittest.TestCase):
         self.assertIn("Checkpoint unavailable", out)
         self.assertNotIn("[D] Review Codex", out)
 
+    def test_overview_recovery(self):
+        p = self.p
+        self.stop("interrupted")
+        before = p.wire.read_bytes()
+        out = p.drive("n\nr\nj1\nc\nb\nq\n")
+        self.assertIn("[J1] label | Stopped without answer", out)
+        self.assertIn("[C] Create local checkpoint", out)
+        self.assertNotIn("No situations yet", out)
+        page = out.split("Owner workspace  /  ")[-1]
+        self.assertIn("Needs review", page)
+        self.assertIn("[J1] label-next | Saved successor", page)
+        self.assertNotIn("[J1] label |", page)
+        self.assertEqual(before, p.wire.read_bytes())
+        p.fake_peer("ok", "label-next")
+        out = p.drive("J1\nd\nsend label-next\nq\n")
+        self.assertIn("Select label-next in All", out)
+        page = out.split("Owner workspace  /  ")[-1]
+        self.assertNotIn("Interrupted work", page)
+        self.assertIn("[1] label-next", page)
+
+    def test_overview_uncertain(self):
+        p = self.p
+        self.stop("after_ack")
+        sent = p.wire.read_bytes()
+        out = p.drive("J1\nq\n")
+        self.assertIn("[J1] label | Codex failed | inspect evidence; do not retry", out)
+        self.assertIn("events/eof", out)
+        self.assertNotIn("[C] Create local checkpoint", out)
+        self.assertFalse((p.saved / "label-next").exists())
+        self.assertEqual(sent, p.wire.read_bytes())
+
+    def test_overview_review_numbers(self):
+        p = self.p
+        self.stop("terminal_failed")
+        p.fake_peer("ok", "other")
+        p.drive("j\nother\nd\nsend other\nq\n")
+        out = p.drive("1\nq\n")
+        self.assertIn("[J1] label |", out)
+        self.assertIn("[1] other", out)
+        self.assertIn("SATORI  /  other  |", out)
+
     def test_context(self):
         p = self.p
         p.drive(p.submit + "q\n")

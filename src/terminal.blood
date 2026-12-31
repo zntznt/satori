@@ -118,7 +118,7 @@ fn menu_activity(store: str, detail: bool)
     send("Background: $finished finished, $open unfinished or stopped. [G] Job results  [R] Refresh")?
 }
 
-fn menu_list(store: str, rows: Vec<Situation>, filter: str) -> Vec<Situation>
+fn menu_list(store: str, rows: Vec<Situation>, filter: str, notices: Vec<JobNotice>) -> Vec<Situation>
     needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
     let shown: Vec<Situation> = []
     send("\nSATORI  /  Owner workspace  /  $filter")?
@@ -130,6 +130,14 @@ fn menu_list(store: str, rows: Vec<Situation>, filter: str) -> Vec<Situation>
     }
     send("Registered reviews: $pending need review [N] | $blocked blocked [B]")?
     menu_activity(store, false) ?? send("Background activity unavailable. Check batch storage.")?
+    if !notices.is_empty() {
+        send("Interrupted work | ${notices.len()} to inspect | [J] All saved jobs")?
+        for i in 0..notices.len() {
+            if i >= 3 { break }
+            let note = notices[i]
+            send("[J${i+1}] ${note.id} | ${note.hint}")?
+        }
+    }
     for row in rows {
         if !menu_matches(row, filter) { continue }
         shown.push(row.clone())
@@ -139,7 +147,8 @@ fn menu_list(store: str, rows: Vec<Situation>, filter: str) -> Vec<Situation>
         }
     }
     send("Showing ${shown.len()} of ${rows.len()}")?
-    if rows.is_empty() { send("No situations yet. Register a collected manual job or completed live draft with +.")? }
+    if rows.is_empty() && !notices.is_empty() { send("No registered reviews yet.")? }
+    else if rows.is_empty() { send("No situations yet. Register a collected manual job or completed live draft with +.")? }
     else if shown.is_empty() { send("No matches. Choose A for all situations.")? }
     send("[N] Needs review  [B] Blocked  [D] Deferred  [A] All  [S] Answered\n[C] Create assignment  [J] Saved jobs  [W] Work batch  [+] Register job  [L] Live status  [P] Preferences  [R] Refresh  [Q] Quit")?
     shown
@@ -464,7 +473,8 @@ fn terminal_workspace(store: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.s
             continue
         }
         if filter.is_empty() { filter = opening_filter(page.preferences) }
-        let rows = menu_list(store, page.rows, filter)?
+        let notices: Vec<JobNotice> = (job_notices(store) ?? .None) ?? { send("Interrupted work unavailable. Inspect saved jobs with J.")?; [] }
+        let rows = menu_list(store, page.rows, filter, notices)?
         let .Some(choice) = menu_input("Select number or key")? else { break }
         if choice == "q" || choice == "Q" { break }
         if choice == "a" || choice == "A" { filter = "All" }
@@ -490,6 +500,14 @@ fn terminal_workspace(store: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.s
         } else if choice == "j" || choice == "J" {
             if !menu_jobs(store)? { break }
             filter = "All"
+        } else if choice.starts_with("j") || choice.starts_with("J") {
+            let .Some(index) = menu_index(choice[1..choice.len()].clone(), notices.len()) else {
+                send("Choose a displayed saved job.")?
+                continue
+            }
+            if index >= 3 { send("Use J for all saved jobs.")?; continue }
+            let keep = open_notice(store, notices[index]) ?? { send("Saved job unavailable. Refresh before acting.")?; true }
+            if !keep { break }
         }
         else if choice == "p" || choice == "P" {
             if !menu_preferences(store, page.preferences)? { break }

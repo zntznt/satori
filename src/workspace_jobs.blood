@@ -117,6 +117,12 @@ fn menu_jobs(store: str) -> bool
     }
     let .Some(id) = menu_input("Job ID")? else { return false }
     if id.is_empty() { return true }
+    menu_saved_job(store, id)?
+}
+
+fn menu_saved_job(store: str, id: str) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    let parent = "$store.jobs"
     let .Some(d) = (saved_job(store, id) ?? .None) else { send("Job missing, incomplete or changed.")?; return true }
     let a = d.assignment
     send("$id | ${review_quote(d.root)} | ${a.file}\nObjective: ${review_quote(a.objective)}\nConstraints: ${review_quote(a.constraints)}\nAcceptance: ${review_quote(a.acceptance)}")?
@@ -182,4 +188,72 @@ fn job_result(store: str, d: Delivery, fresh: bool) -> bool
     if result == 0 { send("Select $id in All to review. No change has been applied.")? }
     else { send("Draft retained at ${review_quote(d.job)}. Use + with a free name.")? }
     true
+}
+
+// Separate shortcuts from review numbering. No checkpoint creation, dispatch,
+// provider probes or ledger writes while rendering the overview.
+struct JobNotice { id: str, packet: str, hint: str, }
+
+fn linked_successor(store: str, id: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let next = "$store.jobs/$id-next"
+    let job = "$store.jobs/$id/job"
+    if !owner_dir(next)? || !owner_dir("$next/job")? || !plain_file("$next/continuation.json")? ||
+        !plain_file("$next/checkpoint.json")? || !plain_file("$next/job/packet.json")? { return false }
+    let expected = continuation_body(id, fingerprint("$job/packet.json")?, fingerprint("$job/guard-end.json")?)
+    fingerprint("$next/continuation.json")? == hash(std.bytes.of_str(expected))
+}
+
+fn job_hint(store: str, id: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$store.jobs/$id"
+    let job = "$dir/job"
+    if !owner_dir(dir)? || !owner_dir(job)? || std.sys.Fs.exists("$store/$id.json")? { return "" }
+    if std.sys.Fs.exists("$job/api-turn.json")? {
+        if !std.sys.Fs.exists("$job/api-return.json")? { return "API reservation | result unconfirmed; do not retry" }
+        return ""
+    }
+    if !std.sys.Fs.exists("$job/coding-guard.json")? {
+        if std.sys.Fs.exists("$dir/continuation.json")? && saved_status(job)? == "saved" {
+            return "Saved successor | inspect checkpoint and routes"
+        }
+        return ""
+    }
+    let status = saved_status(job)?
+    if status == "closed_without_answer" {
+        if linked_successor(store, id) ?? false { return "" }
+        return "Stopped without answer | check recovery"
+    }
+    if status == "interrupted" || status == "failed" || status == "timeout" || status == "inspect" {
+        return "Codex $status | inspect evidence; do not retry"
+    }
+    ""
+}
+
+fn job_notices(store: str) -> Option<Vec<JobNotice>> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let list: Vec<JobNotice> = []
+    let base = "$store.jobs"
+    if !std.sys.Fs.exists(base)? { return .Some(move list) }
+    if !owner_dir(base)? { return .None }
+    let ids: Vec<str> = []
+    for e in std.sys.Fs.list(base)? {
+        if e.kind is .Dir && identifier(e.name) { ids.push(e.name.clone()) }
+    }
+    ids.sort()
+    for id in ids {
+        let hint = job_hint(store, id) ?? ""
+        if hint.is_empty() { continue }
+        let packet = fingerprint("$base/$id/job/packet.json") ?? ""
+        if digest(packet) { list.push(JobNotice { id: id.clone(), packet: move packet, hint: move hint }) }
+    }
+    .Some(move list)
+}
+
+fn open_notice(store: str, note: JobNotice) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    let id = note.id
+    if !owner_dir("$store.jobs")? || job_hint(store, id)? != note.hint ||
+        fingerprint("$store.jobs/$id/job/packet.json")? != note.packet {
+        send("Saved job changed. Select it again.")?
+        return true
+    }
+    menu_saved_job(store, id)?
 }

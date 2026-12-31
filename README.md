@@ -43,7 +43,11 @@ For a separate, explicitly confirmed [DeepSeek handoff](docs/deepseek.md), paid 
 
 **Continue an unsent job later:** [save a local checkpoint](docs/portable-work.md)
 with `./satori work checkpoint STORE ID`. Reopening requires fresh approval.
-If Codex explicitly ends without an answer, open **J**, select the stopped job and use **C** to [prepare a successor](docs/portable-work.md#continue-after-a-confirmed-unsuccessful-turn).
+
+**Interrupted work:** Type **J1**, **J2** or **J3** to open a job shown on
+the overview, or **J** to browse all saved jobs. If Codex explicitly ended
+without an answer, **C** can [prepare a successor](docs/portable-work.md#continue-after-a-confirmed-unsuccessful-turn).
+An uncertain result is for inspection only.
 
 **Build on a draft:** in a kept Codex review, press **I** to
 [use the draft as input for new work](docs/live-codex.md#use-a-kept-draft-as-input).

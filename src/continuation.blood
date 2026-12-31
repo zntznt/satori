@@ -65,7 +65,7 @@ fn continue_work(store: str, id: str, json: bool, preview: bool) -> u8
     }
     if preview { return 0 }
     std.sys.Fs.create_dir_mode(dir, 448)?
-    save_event(dir, "continuation", "{\"parent\":\"$id\",\"packet\":\"$packet\",\"receipt\":\"$receipt\"}")?
+    save_event(dir, "continuation", continuation_body(id, packet, receipt))?
     if bound_order(a) {
         let raw = std.sys.Fs.read_regular_bounded_nofollow("${d.root}/input.json", 131072)?
         let key = hash(raw.view_of())
@@ -181,4 +181,8 @@ fn menu_successor(store: str, id: str) -> bool
     }
     send("Left $id in J. No provider contacted.")?
     true
+}
+
+fn continuation_body(id: str, packet: str, receipt: str) -> str {
+    "{\"parent\":\"$id\",\"packet\":\"$packet\",\"receipt\":\"$receipt\"}"
 }

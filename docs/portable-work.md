@@ -39,7 +39,12 @@ to carry selected work into a fresh assignment instead.
 
 ## Continue after a confirmed unsuccessful turn
 
-Open **J** (Saved jobs) and select the ID marked **stopped without answer**.
+The overview shows up to three interrupted jobs in ID order, independently
+of the review filter. Enter the whole shortcut (for example **J1**) to
+inspect one. Plain numbers still open registered reviews. **R** refreshes
+the list, and **J** (Saved jobs) lets you look up any job by ID.
+
+Select a job marked **stopped without answer**.
 If the task still qualifies, press **C** to create a local checkpoint. Press
 **B** instead to leave the original alone. Once prepared, choose:
 
@@ -49,7 +54,8 @@ If the task still qualifies, press **C** to create a local checkpoint. Press
   allowance and budget permit it. This still requires the dedicated
   credential and a separate typed spending confirmation.
 - **B** to leave the successor saved. Return through **J** and select
-  `ID-next` to see the current options again.
+  `ID-next` to see the current options again. A saved successor replaces
+  the original interruption on the overview; **J** retains both jobs.
 
 The equivalent non-interactive preparation command is:
 
