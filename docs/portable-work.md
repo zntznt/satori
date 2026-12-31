@@ -39,7 +39,19 @@ to carry selected work into a fresh assignment instead.
 
 ## Continue after a confirmed unsuccessful turn
 
-If **J** reports that the Codex turn explicitly ended without an answer, run:
+Open **J** (Saved jobs) and select the ID marked **stopped without answer**.
+If the task still qualifies, press **C** to create a local checkpoint. Press
+**B** instead to leave the original alone. Once prepared, choose:
+
+- **D** to review Codex subscription dispatch. The normal capacity checks
+  and `send ID-next` confirmation still apply.
+- **A** to inspect the paid DeepSeek request, only when routing, the job
+  allowance and budget permit it. This still requires the dedicated
+  credential and a separate typed spending confirmation.
+- **B** to leave the successor saved. Return through **J** and select
+  `ID-next` to see the current options again.
+
+The equivalent non-interactive preparation command is:
 
 ```sh
 ./satori work continue STORE ID --json

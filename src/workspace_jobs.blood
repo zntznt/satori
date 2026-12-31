@@ -85,7 +85,12 @@ fn saved_status(job: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } 
         return "API reserved; inspect budget, no retry"
     }
     if std.sys.Fs.exists("$job/coding-guard.json")? {
-        return guard_state(job, fingerprint("$job/packet.json")?)?
+        let state = guard_state(job, fingerprint("$job/packet.json")?)?
+        if state == "failed" && std.sys.Fs.exists("$job/guard-seal.json")? &&
+            closed_without_answer(job, fingerprint("$job/guard-seal.json")?)? {
+            return "closed_without_answer"
+        }
+        return state.clone()
     }
     if std.sys.Fs.exists("$job/cancelled.json")? { return "cancelled" }
     if std.sys.Fs.exists("$job/coding-consent.json")? { return "reserved" }
@@ -107,7 +112,8 @@ fn menu_jobs(store: str) -> bool
     for name in names {
         let job = "$parent/$name/job"
         let status = saved_status(job) ?? "inspect"
-        send("$name | $status")?
+        if status == "closed_without_answer" { send("$name | stopped without answer | inspect recovery")? }
+        else { send("$name | $status")? }
     }
     let .Some(id) = menu_input("Job ID")? else { return false }
     if id.is_empty() { return true }
@@ -116,6 +122,9 @@ fn menu_jobs(store: str) -> bool
     send("$id | ${review_quote(d.root)} | ${a.file}\nObjective: ${review_quote(a.objective)}\nConstraints: ${review_quote(a.constraints)}\nAcceptance: ${review_quote(a.acceptance)}")?
     if coding_reserved(d.job)? || std.sys.Fs.exists("${d.job}/coding-consent.json")? {
         if !job_result(store, d, false)? { return false }
+        if (saved_status(d.job) ?? "") == "closed_without_answer" {
+            return menu_recovery(store, d)?
+        }
         if !bound_order(a) && std.sys.Fs.exists("$store/$id.json")? && std.sys.Fs.exists("${d.job}/guard-end.json")? {
             return offer_revision(store, d)?
         }
@@ -138,6 +147,9 @@ fn menu_jobs(store: str) -> bool
         let kind = if guided_revision(a) { "Owner-selected reviewer follow-up" }
             else if r.request.is_empty() { "Reviewer feedback" } else { "Recorded change request" }
         send("Revision of ${r.parent} | $kind: ${review_quote(r.feedback)}")?
+    }
+    if std.sys.Fs.exists("$parent/$id/continuation.json")? {
+        return menu_successor(store, id)?
     }
     let can_select = check_source(a.file)
     if can_select { send("[P] Dispatch with a saved exact-edit policy (Codeboy)")? }

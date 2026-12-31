@@ -9,7 +9,7 @@ fn closed_without_answer(dir: str, seal: str) -> bool needs { std.sys.Fs } fails
 
 // No inference, no reset of the old turn. A deterministic, exclusively
 // created successor directory prevents two callers minting parallel jobs.
-fn continue_work(store: str, id: str, json: bool) -> u8
+fn continue_work(store: str, id: str, json: bool, preview: bool) -> u8
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let next = "$id-next"
     let base = "$store.jobs"
@@ -63,6 +63,7 @@ fn continue_work(store: str, id: str, json: bool) -> u8
             return invalid("conflicting reference identity", json)?
         }
     }
+    if preview { return 0 }
     std.sys.Fs.create_dir_mode(dir, 448)?
     save_event(dir, "continuation", "{\"parent\":\"$id\",\"packet\":\"$packet\",\"receipt\":\"$receipt\"}")?
     if bound_order(a) {
@@ -87,4 +88,97 @@ fn continue_work(store: str, id: str, json: bool) -> u8
         send("Saved $next from $id | checkpoint ${cp.key}\nOriginal turn remains spent. No provider contacted. Review the new job and route before sending.")?
     }
     0
+}
+
+// The eligibility preview releases the job lock before prompting. Creation
+// repeats the same checks, including the deadline and kept-input decisions.
+fn menu_recovery(store: str, d: Delivery) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let id = d.assignment.id
+    let next = "$id-next"
+    if std.sys.Fs.exists("$store.jobs/$next")? {
+        send("Name $next already used. Inspect it in J. No new job created.")?
+        return true
+    }
+    if (continue_work(store, id, false, true) ?? 2) != 0 {
+        send("Recovery unavailable. Leave this turn closed.")?
+        return true
+    }
+    send("Recover $id as $next | original turn stays spent.\nKeep the task, source, references and deadline. No approval or provider session transfers.")?
+    let .Some(choice) = menu_input("[C] Create local checkpoint  [B] Back")? else { return false }
+    if choice != "c" && choice != "C" { return true }
+    if (continue_work(store, id, false, false) ?? 2) != 0 {
+        send("Could not finish recovery. Inspect J before proceeding.")?
+        return true
+    }
+    menu_successor(store, next)?
+}
+
+// Only show a paid option for an explicit route with available funds.
+// This read is advisory; flash_command repeats admission under the ledger lock.
+fn menu_reserve(store: str, d: Delivery) -> i64
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(p) = flash_policy(store, d)? else { return 0 }
+    let .Some(r) = spend_report(store)? else { return 0 }
+    if r.entries.len() >= 4096 || std.sys.Fs.exists("$store.spend/${d.assignment.id}")? ||
+        r.charged_microusd + r.held_microusd + p.reserve_microusd > p.total_microusd { return 0 }
+    p.reserve_microusd
+}
+
+fn menu_successor(store: str, id: str) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let dir = "$store.jobs/$id"
+    if !std.sys.Fs.exists("$dir/checkpoint.json")? || !plain_file("$dir/checkpoint.json")? {
+        send("Incomplete successor. Inspect saved files; nothing sent.")?
+        return true
+    }
+    let key = fingerprint("$dir/checkpoint.json")?
+    let .Some(cp) = (open_checkpoint(store, id, key) ?? .None) else {
+        send("Checkpoint unavailable or changed. Nothing sent.")?
+        return true
+    }
+    let d = cp.delivery
+    send("Continue $id | ${d.assignment.file} | ${d.deadline - now_s()} seconds left\nObjective: ${review_quote(d.assignment.objective)}")?
+    let settings = batch_route(store) ?? .None
+    let codex = true
+    if settings is .Some(base) {
+        let decision = route_decision(store, d, base) ?? .None
+        codex = false
+        if decision is .Some(r) {
+            if r.provider == "codex" && identifier(r.model) {
+                codex = true
+                send("[D] Review Codex subscription | ${r.model} | capacity checked before approval")?
+            }
+        }
+        if !codex { send("Codex held: no matching subscription route.")? }
+    } else {
+        send("[D] Review Codex subscription settings and route")?
+    }
+    let check = codex && check_source(d.assignment.file)
+    if check { send("[P] Dispatch with a saved exact-edit policy (Codeboy)")? }
+    let verify = codex && d.assignment.file == "src/terminal.blood"
+    if verify { send("[V] Dispatch with one conditional message check (Codeboy)")? }
+    let amount = menu_reserve(store, d) ?? 0
+    if amount > 0 {
+        send("[A] Review paid DeepSeek Flash request | reserve $amount micro-USD | separate confirmation required")?
+    } else { send("DeepSeek off or held: requires a matching route, job allowance and available budget.")? }
+    let .Some(choice) = menu_input("[B] Leave saved for later  |  Choose action")? else { return false }
+    if (choice == "a" || choice == "A") && amount > 0 {
+        let args: Vec<str> = ["work", "deepseek", store.clone(), id.clone(), key.clone()]
+        let result = flash_command(args, args.len(), false) ?? 3
+        if result == 3 { send("Inspect the budget before taking further action. No automatic retry.")? }
+        return true
+    }
+    let policy = if check && (choice == "p" || choice == "P") { "exact-edit-v1" }
+        else if verify && (choice == "v" || choice == "V") { "terminal-message-v1" }
+        else { "" }
+    if !policy.is_empty() || ((choice == "d" || choice == "D") && codex) {
+        let .Some(current) = (open_checkpoint(store, id, key) ?? .None) else {
+            send("Checkpoint changed. Nothing sent.")?
+            return true
+        }
+        return menu_dispatch(store, current.delivery, policy)?
+    }
+    send("Left $id in J. No provider contacted.")?
+    true
 }

@@ -32,6 +32,10 @@ It is not a price forecast. Changing policy does not reset spending.
 
 ## Send and account
 
+For a [recovered job](portable-work.md#continue-after-a-confirmed-unsuccessful-turn),
+**J** → successor ID → **A** opens the same paid preview as step 2.
+The allowlist must cover the successor ID. No automatic fallback occurs.
+
 1. Save `./satori work checkpoint STORE ID`. Keep its key. Supply
    `SATORI_DEEPSEEK_API_KEY` only in the dedicated process environment,
    never in settings, source files or command arguments.

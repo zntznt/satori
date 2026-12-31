@@ -41,6 +41,50 @@ class Continuation(unittest.TestCase):
         self.assertEqual(sent, p.wire.read_bytes())
         self.assertEqual(c.budget()["held_microusd"], 320000)
 
+    def test_menu_defer_and_resume(self):
+        p = self.p
+        self.stop("interrupted")
+        before = p.wire.read_bytes()
+        out = p.drive("j\nlabel\nb\nq\n")
+        self.assertIn("[C] Create local checkpoint", out)
+        self.assertFalse((p.saved / "label-next").exists())
+        out = p.drive("j\nlabel\nc\nb\nq\n")
+        self.assertIn("[D] Review Codex subscription", out)
+        self.assertNotIn("[A] Review paid", out)
+        self.assertIn("Left label-next in J", out)
+        self.assertEqual(before, p.wire.read_bytes())
+        self.assertNotIn("[C] Create local checkpoint", p.drive("j\nlabel\nq\n"))
+        p.fake_peer("ok", "label-next")
+        out = p.drive("j\nlabel-next\nd\nsend label-next\nq\n")
+        self.assertIn("Select label-next in All", out)
+        self.assertTrue((p.store / "label-next.json").exists())
+
+    def test_menu_paid(self):
+        p, c = self.p, self.c
+        self.stop("terminal_failed")
+        c.policy["jobs"] = ["label-next"]
+        c.save()
+        c.route.write_text(json.dumps(dict(version="workspace-routing-v1", stop_at_percent=70,
+            routes=[dict(provider="deepseek", model="deepseek-flash", capabilities=["edit"], jobs=["label-next"])])))
+        p.env["SATORI_DEEPSEEK_API_KEY"] = "offline-test-only"
+        out = p.drive("j\nlabel\nc\na\nyes\nq\n")
+        self.assertIn("Codex held", out)
+        self.assertIn("[A] Review paid", out)
+        self.assertIn("Type pay label-next 320000", out)
+        self.assertFalse(c.budget()["entries"])
+        out = p.drive("j\nlabel-next\na\npay label-next 320000\nq\n")
+        self.assertTrue((p.store / "label-next.json").exists(), out[-500:])
+        self.assertEqual(c.budget()["held_microusd"], 320000)
+
+    def test_menu_reject_stale_checkpoint(self):
+        self.stop("interrupted")
+        p = self.p
+        p.drive("j\nlabel\nc\nb\nq\n")
+        (p.saved / "label-next/checkpoint.json").write_text("{}")
+        out = p.drive("j\nlabel-next\nq\n")
+        self.assertIn("Checkpoint unavailable", out)
+        self.assertNotIn("[D] Review Codex", out)
+
     def test_context(self):
         p = self.p
         p.drive(p.submit + "q\n")
@@ -59,6 +103,7 @@ class Continuation(unittest.TestCase):
         self.blocked()
 
     def blocked(self):
+        self.assertNotIn("[C] Create local checkpoint", self.p.drive("j\nlabel\nq\n"))
         self.p.call("continue", self.p.store, "label", code=2)
         self.assertFalse((self.p.saved / "label-next").exists())
 
