@@ -56,7 +56,11 @@ the full comparison only; no manual request ID or fallback choice is needed.
 **Leave a wording change to be checked:** in **J → saved job → V**,
 [allow one message change before sending](docs/live-codex.md#checked-dispatch).
 Satori will compare an in-scope Codex return and leave the decision for you.
-For now this is limited to a plain terminal message in the installed checkout.
+
+**Check a specific code change:** in **J → saved job → P**, select a
+[reusable exact-edit policy](docs/live-codex.md#exact-edit-policies).
+You choose the acceptable replacements for one fragment in a Satori Blood
+source file. Only a complete match can trigger the isolated comparison.
 Use **D** for the ordinary send-only route.
 
 **Verify a returned Codex draft:** select its review in the workspace and

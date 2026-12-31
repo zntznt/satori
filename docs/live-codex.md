@@ -89,9 +89,44 @@ missed check. After a clean return Satori binds the exact eligible plan
 to a local `STORE.jobs/ID/return-check.json` receipt, then uses the existing
 [one-use queue](verification-recipes.md#automatic-verification-of-reviewed-drafts-codeboy).
 If interrupted, inspect the queue and evidence. A receipt alone does
-not establish pickup or completion. Use **T** for a separately reviewed
-comparison when none was queued. For changes outside this policy use
-**D** and inspect the draft before granting verification.
+not establish pickup or completion. For terminal drafts only, use **T** for
+a separately reviewed comparison when none was queued.
+
+## Exact-edit policies
+
+Use **J → saved job → P** to allow one of several specific edits to a
+direct child of the installed checkout's `src/` ending in `.blood`.
+For example, to let Codex choose between two excerpt lengths in
+`src/manual_review.blood`, install the [example](../examples/verification/preview-lines.json)
+beside your saved jobs. From the checkout, with `store` set to the workspace path:
+
+```sh
+mkdir -p -m 700 "$store.jobs/.policies"
+cp -i examples/verification/preview-lines.json "$store.jobs/.policies/compact.json"
+```
+
+1. Create an assignment for that file. Describe the goal and allowed edits
+   in the assignment itself, e.g. “Keep the most context within a 16-line
+   budget. Change only the review_lines limit from 24 to 12 or 16.”
+   The policy file is local and is **not** sent to Codex.
+2. Choose **P**, review the disclosure and enter `compact` without the extension.
+   Inspect **every** alternative as code before typing `allow ID`, then
+   `send ID`. The file is reusable; the permission is not.
+3. Leave the session open. Satori compares the entire returned file against
+   the versions computed before dispatch. Even an extra whitespace change
+   leaves the draft for review without running it. Changing the policy file
+   affects future selections, not the alternatives already authorized.
+
+Use a private, owner-controlled directory and regular JSON files (16 KiB
+maximum, no extra fields). Set `version` to `exact-edit-v1`, `file` to the
+assignment target, `before` to a fragment appearing exactly once, `choices`
+to 1–8 distinct replacements different from the original, and `minutes`
+to 1–15, capped by the job deadline. Each fragment must be nonblank and
+at most 2,048 bytes.
+
+The policy selects edits, not commands. The same release build and terminal
+regressions run on both versions. A pass does not establish that a new
+behavior meets its acceptance criteria. No draft is applied or merged.
 
 ## Review, then submit
 

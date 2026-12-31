@@ -26,7 +26,15 @@ else
     preview() { ./satori work verification-plan "$store" "$id" "$recipe" --json; }
     preview_json=$(preview)
     pin=$(jq -er '.digest' <<<"$preview_json")
-    jq -e '.plan.target=="src/terminal.blood"' <<<"$preview_json" >/dev/null || die 'unsupported target'
+    if [[ $(jq -er .plan.target <<<"$preview_json") != src/terminal.blood ]]; then
+        [[ $1 != run ]] || die 'only queued exact edits are supported for other sources'
+        exact=$(./satori work verification-eligibility "$store" "$id" "$recipe" --json |
+            jq -er --arg pin "$pin" 'select(.plan==$pin) | .return_check | select(test("^[0-9a-f]{64}$"))') ||
+            die 'expected an exact-edit return'
+        receipt="$store.jobs/$id/return-check.json"
+        [[ $(sha < "$receipt") == "$exact" && $(jq -er .scope.expires "$receipt") == "$expiry" ]] ||
+            die 'wrong return check or deadline'
+    fi
     policy=$(jq -ec .plan.recipe <<<"$preview_json")
 fi
 # Exact ordered check set, effects and selectors. Limits remain configurable.
@@ -63,7 +71,7 @@ eligible() {
     local queue="$store.verify-queue"
     [[ -d "$queue/$pin.claimed" && ! -L "$queue/$pin.claimed" && ! -e "$queue/$pin.cancel" && ! -e "$queue/$pin.finished" ]] || die 'queue closed'
     ./satori work verification-eligibility "$store" "$id" "$recipe" --json |
-        jq -e --arg p "$pin" --arg h "$owner" '.plan==$p and .history==$h' >/dev/null ||
+        jq -e --arg p "$pin" --arg h "$owner" --arg x "${exact:-}" '.plan==$p and .history==$h and (.return_check // "")==$x' >/dev/null ||
         die 'automatic verification no longer eligible'
 }
 eligible

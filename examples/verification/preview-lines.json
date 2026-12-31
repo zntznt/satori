@@ -1,0 +1,10 @@
+{
+  "version": "exact-edit-v1",
+  "file": "src/manual_review.blood",
+  "before": "count == 24 && start < value.len()",
+  "choices": [
+    "count == 12 && start < value.len()",
+    "count == 16 && start < value.len()"
+  ],
+  "minutes": 15
+}

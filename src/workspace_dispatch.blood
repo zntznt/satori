@@ -27,7 +27,7 @@ fn workspace_route(store: str) -> Option<WorkspaceCodex>
     .Some(WorkspaceCodex { model: model.clone(), harness: harness.clone(), profile: profile.clone() })
 }
 
-fn menu_dispatch(store: str, d: Delivery, checked: bool) -> bool
+fn menu_dispatch(store: str, d: Delivery, policy: str) -> bool
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
     let .Some(route) = (workspace_route(store) ?? .None) else { send("Missing or invalid Codex settings.")?; return true }
     if !identifier(route.model) || !clean_location(route.harness) || !clean_location(route.profile) ||
@@ -86,9 +86,9 @@ fn menu_dispatch(store: str, d: Delivery, checked: bool) -> bool
     }
     send("  resources: ${std.json.encode(field(t, "resources"))}\n  time limit: ${number(t, "timeout_seconds")}s | answer: ${number(t, "answer_bytes")} bytes\nPlan: $reviewed\n${review_quote(label(v, "attestation"))}")?
     let id = d.assignment.id
-    let scope: Option<MessageScope> = .None
-    if checked {
-        scope = prepare_message_check(d, bin, source, home) ?? .None
+    let scope: Option<CheckScope> = .None
+    if !policy.is_empty() {
+        scope = prepare_return_check(store, d, bin, source, home, policy) ?? .None
         if scope is .None { send("No conditional check granted. Nothing sent.")?; return true }
     }
     let .Some(answer) = menu_input("Type send $id to attest and submit, otherwise cancel")? else { return false }

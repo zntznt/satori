@@ -127,11 +127,14 @@ fn menu_jobs(store: str) -> bool
         let kind = if r.request.is_empty() { "Reviewer feedback" } else { "Recorded change request" }
         send("Revision of ${r.parent} | $kind: ${review_quote(r.feedback)}")?
     }
+    let can_select = check_source(a.file)
+    if can_select { send("[P] Dispatch with a saved exact-edit policy (Codeboy)")? }
     let can_check = a.file == "src/terminal.blood"
     if can_check { send("[V] Dispatch with one conditional message check (Codeboy)")? }
     let .Some(choice) = menu_input("[D] Review Codex dispatch  [B] Back")? else { return false }
-    if can_check && (choice == "v" || choice == "V") { return menu_dispatch(store, d, true)? }
-    if choice == "d" || choice == "D" { return menu_dispatch(store, d, false)? }
+    if can_select && (choice == "p" || choice == "P") { return menu_dispatch(store, d, "exact-edit-v1")? }
+    if can_check && (choice == "v" || choice == "V") { return menu_dispatch(store, d, "terminal-message-v1")? }
+    if choice == "d" || choice == "D" { return menu_dispatch(store, d, "")? }
     true
 }
 

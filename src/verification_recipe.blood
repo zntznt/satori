@@ -223,8 +223,15 @@ fn preview_verification(store: str, id: str, path: str, expected: str, dest: str
             if record.plan == pin { return invalid("already compared; inspect saved evidence", json)? }
         }
         let history = hash(std.bytes.of_str(history_json(item.state)))
+        let binding = ""
+        if plan.target != "src/terminal.blood" {
+            binding = exact_grant(store, id, plan, pin, "") ?? ""
+            if !digest(binding) || !item.state.records.is_empty() {
+                return invalid("this target requires an exact-edit return permission", json)?
+            }
+        }
         let change = std.json.encode(check.view.change)
-        send("{\"plan\":\"$pin\",\"review\":\"${plan.review}\",\"history\":\"$history\",\"change\":$change,\"authorized\":false}")?
+        send("{\"plan\":\"$pin\",\"review\":\"${plan.review}\",\"history\":\"$history\",\"change\":$change,\"return_check\":\"$binding\",\"authorized\":false}")?
         return 0
     }
     if dest != "" {
@@ -236,7 +243,7 @@ fn preview_verification(store: str, id: str, path: str, expected: str, dest: str
             if !separate_paths("$store.verification", d.root) || !separate_paths("$store.verification", job) {
                 return invalid("evidence path overlaps project or job", json)?
             }
-            return record_comparison(store, plan, pin, dest, grant, tools, json)?
+            return record_comparison(store, id, plan, pin, dest, grant, tools, json)?
         }
         if !stage_inputs(d, plan, dest)? { return invalid("nonempty stage or inputs changed", json)? }
         save_event(dest, "plan", body)?

@@ -83,7 +83,7 @@ fn comparison_history(dir: str, review: str, proposal: str) -> Option<Vec<Compar
     .Some(move records)
 }
 
-fn record_comparison(store: str, plan: VerificationPlan, pin: str, run: str, grant: str, tools: str, json: bool) -> u8
+fn record_comparison(store: str, id: str, plan: VerificationPlan, pin: str, run: str, grant: str, tools: str, json: bool) -> u8
     needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let parent = "$store.verification"
     let dir = "$parent/${plan.review}"
@@ -94,7 +94,7 @@ fn record_comparison(store: str, plan: VerificationPlan, pin: str, run: str, gra
         checks[1].kind != "build" || checks[1].capability != "blood-release-v1" ||
         checks[2].kind != "test" || checks[2].capability != "terminal-regression-v1" ||
         checks[3].kind != "test" || checks[3].capability != "decision-effects-v2" ||
-        plan.target != "src/terminal.blood" ||
+        (plan.target != "src/terminal.blood" && !digest(exact_grant(store, id, plan, pin, tools) ?? "")) ||
         !digest(grant) || !digest(tools) || !separate_paths(parent, run) ||
         !plain_file("$run/plan.json")? || fingerprint("$run/plan.json")? != pin ||
         !plain_file("$run/claim")? || fingerprint("$run/claim")? != hash(std.bytes.of_str("$grant\n$tools\n$pin\n")) {

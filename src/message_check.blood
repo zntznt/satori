@@ -3,8 +3,11 @@ namespace satori
 // Local owner policy, not part of the provider payload. Only a successful
 // live dispatch in this process can specialize it into one concrete plan.
 @derive(std.Json)
-struct MessageScope {
+struct CheckScope {
     kind: str,
+    target: str,
+    policy: str,
+    candidates: Vec<str>,
     line: u64,
     expires: i64,
     packet: str,
@@ -17,7 +20,7 @@ struct MessageScope {
 
 @derive(std.Json)
 struct ReturnCheck {
-    scope: MessageScope,
+    scope: CheckScope,
     store: str,
     id: str,
     consent: str,
@@ -63,9 +66,9 @@ fn message_only(source: str, line: u64, draft: str) -> bool {
     simple_message(draft[start..draft.len() - suffix.len()])
 }
 
-fn prepare_message_check(d: Delivery, bin: str, source: str, home: str) -> Option<MessageScope>
+fn prepare_return_check(store: str, d: Delivery, bin: str, source: str, home: str, kind: str) -> Option<CheckScope>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
-    if d.root != bin || d.assignment.file != "src/terminal.blood" { return .None }
+    if d.root != bin || !check_source(d.assignment.file) { return .None }
     let path = "$bin/examples/verification/terminal.json"
     let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 16384)?
     let recipe = std.json.decode_bytes<VerificationRecipe>(raw.view_of()) ?? return .None
@@ -77,28 +80,45 @@ fn prepare_message_check(d: Delivery, bin: str, source: str, home: str) -> Optio
     let out = std.sys.Process.run_status(cmd)?
     let tools = out.stdout.trim()
     if !work_ok(out) || !digest(tools) { return .None }
-    let .Some(number) = menu_input("Line of the plain send message to allow")? else { return .None }
-    let line = std.json.decode<u64>(number) ?? return .None
-    let start = message_offset(source, line)
-    if start == 0 { send("Expected a plain send message on that line.")?; return .None }
-    let len = source[start..source.len()].find("\")?") ?? return .None
-    let .Some(input) = menu_input("Check lifetime in minutes (1-15, capped by job deadline)")? else { return .None }
-    let minutes = scope_expiry(input)
-    if minutes < 1 || minutes > 15 { return .None }
+    let line: u64 = 0
+    let minutes: i64 = 0
+    let policy = ""
+    let candidates: Vec<str> = []
+    if kind == "exact-edit-v1" {
+        let .Some(name) = menu_input("Verification policy name")? else { return .None }
+        let .Some(choice) = exact_policy(store, name, d.assignment.file, source)? else {
+            send("Invalid policy, wrong file, or edit does not match exactly once.")?
+            return .None
+        }
+        minutes = choice.minutes
+        policy = choice.digest.clone()
+        candidates = choice.candidates.clone()
+    } else if kind == "terminal-message-v1" && d.assignment.file == "src/terminal.blood" {
+        let .Some(number) = menu_input("Line of the plain send message to allow")? else { return .None }
+        line = std.json.decode<u64>(number) ?? return .None
+        let start = message_offset(source, line)
+        if start == 0 { send("Expected a plain send message on that line.")?; return .None }
+        let len = source[start..source.len()].find("\")?") ?? return .None
+        let .Some(input) = menu_input("Check lifetime in minutes (1-15, capped by job deadline)")? else { return .None }
+        minutes = scope_expiry(input)
+        if minutes < 1 || minutes > 15 { return .None }
+        send("Line $line | ${review_quote(source[start..start + len])}\nOnly this message may change (1-512 printable ASCII bytes; no quotes, interpolation or escapes). All other bytes frozen.")?
+    } else { return .None }
     let expiry = now_s() + minutes * 60
     if expiry > d.deadline { expiry = d.deadline }
-    let rule = MessageScope { kind: "terminal-message-v1", line: line, expires: expiry,
+    let rule = CheckScope { kind: kind.clone(), target: d.assignment.file.clone(),
+        policy: move policy, candidates: move candidates, line: line, expires: expiry,
         packet: fingerprint("${d.job}/packet.json")?, tree: base.before_tree.clone(),
         recipe: base.recipe_digest.clone(), adapter: fingerprint("$bin/scripts/auto-verify")?,
         tools: tools.clone(), release: base.planner.clone() }
     let id = d.assignment.id
-    send("Separate verification permission | $id | line $line | ${review_quote(source[start..start + len])}\nOnly this message may change (1-512 printable ASCII bytes; no quotes, interpolation or escapes). All other bytes frozen.\nOne isolated build and test per side, including the unseen draft. No network, checkout edits, retries or merge. Expires $expiry.\nChecks: ${std.json.encode(recipe.checks)}\nLimits: ${std.json.encode(recipe.limits)}\nTree: ${rule.tree} | tools: $tools")?
+    send("Separate verification permission | $id | ${rule.target} | $kind\nOne isolated build and test per side, including the unseen draft. No network, checkout edits, retries or merge. Expires $expiry.\nChecks: ${std.json.encode(recipe.checks)}\nLimits: ${std.json.encode(recipe.limits)}\nTree: ${rule.tree} | tools: $tools")?
     let .Some(answer) = menu_input("Type allow $id for this check only; sending still requires confirmation")? else { return .None }
     if answer != "allow $id" { return .None }
     .Some(move rule)
 }
 
-fn check_return(store: str, d: Delivery, rule: MessageScope, consent: str, source: str) -> bool
+fn check_return(store: str, d: Delivery, rule: CheckScope, consent: str, source: str) -> bool
     needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
     let id = d.assignment.id
     let job = d.job
@@ -115,7 +135,14 @@ fn check_return(store: str, d: Delivery, rule: MessageScope, consent: str, sourc
     let raw = std.sys.Fs.read_regular_bounded_nofollow("$job/inbox/proposal.json", 1048576)?
     if hash(raw.view_of()) != info.view.review.proposal { return false }
     let p = std.json.decode_bytes<WorkProposal>(raw.view_of()) ?? return false
-    if !message_only(source, rule.line, p.replacement) {
+    if rule.target != d.assignment.file || !proposal_ok(d.assignment, p) { return false }
+    if rule.kind == "exact-edit-v1" {
+        if !digest(rule.policy) || !rule.candidates.contains(file_revision(rule.target, p.digest)) {
+            send("Draft outside the approved replacements. No comparison started.")?
+            return false
+        }
+    } else if rule.kind != "terminal-message-v1" || rule.target != "src/terminal.blood" ||
+        !message_only(source, rule.line, p.replacement) {
         send("Draft outside the allowed message. No comparison started.")?
         return false
     }
@@ -124,7 +151,8 @@ fn check_return(store: str, d: Delivery, rule: MessageScope, consent: str, sourc
     let v = std.json.Value.parse(result) ?? .Null
     let plan = field(v, "plan")
     let pin = label(v, "digest")
-    if !digest(pin) || label(plan, "review") != entry.revision || label(plan, "proposal") != info.view.review.proposal ||
+    if label(plan, "target") != rule.target || label(plan, "candidate") != file_revision(rule.target, p.digest) ||
+        !digest(pin) || label(plan, "review") != entry.revision || label(plan, "proposal") != info.view.review.proposal ||
         label(plan, "before_tree") != rule.tree || label(plan, "recipe_digest") != rule.recipe ||
         label(plan, "planner") != rule.release || now_s() >= rule.expires { return false }
     let receipt = std.json.encode(ReturnCheck { scope: rule.clone(), store: store.clone(), id: id.clone(),
@@ -136,7 +164,8 @@ fn check_return(store: str, d: Delivery, rule: MessageScope, consent: str, sourc
     if std.sys.Fs.exists("$parent/return-check.json")? { return false }
     save_event(parent, "return-check", receipt)?
     std.sys.Fs.lock(lock, .Unlock)?
-    send("Draft matched line ${rule.line}. Starting the authorized comparison.")?
+    if rule.kind == "exact-edit-v1" { send("Draft matched an approved replacement. Starting the authorized comparison.")? }
+    else { send("Draft matched line ${rule.line}. Starting the authorized comparison.")? }
     menu_verify_now(store, entry, item.state, hash(std.bytes.of_str(receipt)))?
     let .Some(updates) = brief_verification(store, item, queue_samples(store)?)? else { return false }
     for update in updates {

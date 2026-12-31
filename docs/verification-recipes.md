@@ -71,7 +71,10 @@ For a preview `runner` is `unresolved`; `authorized`, `executed` and
 On Codeboy, start with the full preview above. Inspect the diff and the
 selected local tests and sources. Use a stable, owner-controlled checkout,
 toolchain, private workspace and cache, with no concurrent writers.
-Only the terminal recipe and src/terminal.blood are supported. The adapter
+Manual runs support only the terminal recipe and `src/terminal.blood`.
+For other direct `src/*.blood` files, only a queued comparison bound to a
+[preauthorized exact edit](live-codex.md#exact-edit-policies) can run.
+It uses the same checks, not a target-specific suite. The adapter
 pins the recipe shape excluding limits; limits can be lowered from the
 shipped values. Other checks, targets or higher limits are refused.
 

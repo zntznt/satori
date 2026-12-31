@@ -72,6 +72,8 @@ queue|run)
     if [[ $mode == run ]]; then
         [[ $review == "$4" && $history == "$5" ]] || die 'review or history changed; refresh before verification'
     fi
+    required=$(jq -r '.return_check // ""' <<<"$eligible")
+    if [[ -n $required && $required != "${6:-}" ]]; then die 'expected bound return check'; fi
     dir=$(mktemp -d "$HOME/.cache/satori-check.XXXXXXXX")
     expiry=$(($(date +%s)+900))
     release=$(stamp)
@@ -89,7 +91,7 @@ queue|run)
         expiry=$(jq -er --arg p "$pin" --arg h "$history" --arg r "$review" --arg s "$store" --arg id "$id" \
             --arg adapter "$(sha256sum scripts/auto-verify | cut -d' ' -f1)" '
             select(.plan==$p and .history==$h and .review==$r and .store==$s and .id==$id and
-                .scope.adapter==$adapter and .scope.kind=="terminal-message-v1") | .scope.expires' <<<"$binding")
+                .scope.adapter==$adapter and (.scope.kind=="terminal-message-v1" or .scope.kind=="exact-edit-v1")) | .scope.expires' <<<"$binding")
         [[ $expiry =~ ^[0-9]{10}$ && $expiry -gt $(date +%s) && $expiry -le $(($(date +%s)+900)) ]] ||
             die 'expired verification receipt'
     fi
@@ -102,7 +104,11 @@ queue|run)
     if [[ $mode == run ]]; then effect='queue and run now'; fi
     if [[ $# == 6 ]]; then
         [[ $(jq -er .tools <<<"$resolved") == "$(jq -er .scope.tools <<<"$binding")" ]] || die 'tools changed'
-        echo "Matched the one-use message permission for $id."
+        if [[ $(jq -r .scope.kind <<<"$binding") == exact-edit-v1 ]]; then
+            echo "Matched the one-use exact-edit permission for $id."
+        else
+            echo "Matched the one-use message permission for $id."
+        fi
     else
         printf 'Type verify %s to %s, otherwise cancel > ' "$id" "$effect"
         IFS= read -r answer && [[ $answer == "verify $id" ]] || die 'not queued'

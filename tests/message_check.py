@@ -46,6 +46,55 @@ if [[ $1 == profile ]]; then printf '%064d\\n' 1; exit; fi
         shutil.copy(p.tmp / "scripts/codex-box", p.base / "scripts")
         return p.drive(self.prefix + end)
 
+    def policy(self, **changes):
+        p = self.peer
+        spec = json.loads((ROOT / "examples/verification/preview-lines.json").read_bytes())
+        folder = p.saved / ".policies"
+        folder.mkdir(mode=0o700)
+        (folder / "short.json").write_text(json.dumps(dict(spec, **changes)))
+        file = spec["file"]
+        self.label = spec["before"]
+        pages = ((p.base / file).stat().st_size - 1) // 2048
+        self.prefix = p.create.replace("label.js", file) + "j\nlabel\np\n" + "\n"*pages + "short\n"
+        return spec["choices"]
+
+    def test_exact_policy(self):
+        choices = self.policy()
+        out = self.submit(choices[1])
+        self.assertIn("Matched the one-use exact-edit permission", out[-2700:])
+        self.assertIn("Verification label | unconfirmed", out)
+        p = self.peer
+        self.assertEqual((p.base / "launches").read_text(), "called\n")
+        self.assertNotIn(choices[0], p.wire.read_text())
+        receipt = p.saved / "label/return-check.json"
+        binding = json.loads(receipt.read_bytes())
+        self.assertEqual(len(binding["scope"]["candidates"]), 2)
+        args = ("verification-eligibility", p.store, "label", p.base / "examples/verification/terminal.json")
+        self.assertEqual(p.call(*args)["plan"], binding["plan"])
+        binding["scope"]["candidates"] = []
+        receipt.write_text(json.dumps(binding))
+        p.call(*args, code=2)
+
+    def test_unlisted_code_is_review_only(self):
+        self.policy()
+        out = self.submit("count == 14 && start < value.len()")
+        self.assertIn("Registered label.", out)
+        self.assertIn("Draft outside the approved replacements", out)
+        self.assertFalse((self.peer.base / "launches").exists())
+        self.assertFalse((self.peer.saved / "label/return-check.json").exists())
+
+    def test_ambiguous_policy_stops_before_send(self):
+        self.policy(before="let ")
+        out = self.submit("anything")
+        self.assertIn("Invalid policy", out)
+        self.assertFalse(self.peer.wire.exists())
+
+    def test_unknown_policy_field_is_not_a_command(self):
+        self.policy(command="noop")
+        out = self.submit("anything")
+        self.assertIn("Invalid policy", out)
+        self.assertFalse(self.peer.wire.exists())
+
     def test_one_use(self):
         p = self.peer
         out = self.submit("Nothing matches. Press A to see everything.")

@@ -65,19 +65,27 @@ fn worker_return(a: WorkAssignment, replacement: str, evidence: str, author: str
 // the complete replacement locally, not by trusting a worker-supplied path.
 fn apply_worker_edit(task: AdapterTask, edit: WorkerEdit, origin: str) -> Option<WorkProposal> {
     if edit.id != task.assignment.id || edit.before.is_empty() || edit.before == edit.after { return .None }
-    let pos = task.source.find(edit.before) ?? return .None
-    let tail = pos + edit.before.len()
-    let skip: u64 = 1
-    while pos + skip < tail && task.source.byte(pos + skip) >= 128 && task.source.byte(pos + skip) < 192 {
-        skip += 1
-    }
-    let rest = task.source[pos + skip..task.source.len()]
-    if (rest.find(edit.before) ?? rest.len()) < rest.len() { return .None }
-    let replacement = task.source[0..pos].clone()
-    replacement.push(edit.after)
-    replacement.push(task.source[tail..task.source.len()])
+    let .Some(replacement) = exact_edit(task.source, edit.before, edit.after) else { return .None }
     if task.revision is .Some(r) {
         if file_revision(task.assignment.file, hash(std.bytes.of_str(replacement))) == r.previous_candidate { return .None }
     }
     worker_return(task.assignment, replacement, edit.evidence, "coding-worker", origin)
+}
+
+
+// Owner policies and worker edits must agree even on overlapping matches.
+fn exact_edit(source: str, before: str, after: str) -> Option<str> {
+    if before.is_empty() || before == after { return .None }
+    let pos = source.find(before) ?? return .None
+    let tail = pos + before.len()
+    let skip: u64 = 1
+    while pos + skip < tail && source.byte(pos + skip) >= 128 && source.byte(pos + skip) < 192 {
+        skip += 1
+    }
+    let rest = source[pos + skip..source.len()]
+    if (rest.find(before) ?? rest.len()) < rest.len() { return .None }
+    let replacement = source[0..pos].clone()
+    replacement.push(after)
+    replacement.push(source[tail..source.len()])
+    .Some(move replacement)
 }
