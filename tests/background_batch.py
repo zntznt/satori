@@ -69,6 +69,20 @@ exit 1'''))
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(len(p.call("briefing", p.store)), 2)
 
+    def test_routing_change_holds_unreserved_sibling(self):
+        p = self.p
+        policy = p.saved / ".routing.json"
+        policy.write_text(json.dumps(dict(version="workspace-routing-v1", stop_at_percent=70,
+            routes=[dict(provider="codex", model=p.model, capabilities=["edit"], jobs=[])])))
+        (p.tmp / "scripts/codex-capacity").write_text("""#!/bin/sh
+echo '{"fleet":"pass","quota":"pass","memory":"pass","job_storage":"pass","pressure":"pass"}'
+""")
+        self.start()
+        policy.write_text(json.dumps(dict(version="workspace-routing-v1", stop_at_percent=70, routes=[])))
+        status = self.release()
+        self.assertEqual([x["status"] for x in status], ["unchecked", "not_started"])
+        self.assertFalse((self.batch.other / "coding-consent.json").exists())
+
     def test_cooperative_stop(self):
         self.start()
         p = self.p

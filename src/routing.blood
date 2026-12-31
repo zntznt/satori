@@ -1,0 +1,150 @@
+namespace satori
+
+// Ordered preferences select data, never executable paths or billing authority.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct RouteRule {
+    provider: str,
+    model: str,
+    capabilities: Vec<str>,
+    jobs: Vec<str>,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct RoutePolicy {
+    version: str,
+    stop_at_percent: i64,
+    routes: Vec<RouteRule>,
+}
+
+@derive(std.Json)
+struct RouteDecision {
+    policy: str,
+    capability: str,
+    provider: str,
+    model: str,
+    stop_at_percent: i64,
+    reasons: Vec<str>,
+    paid_enabled: bool,
+    authorized: bool,
+}
+
+fn route_policy(store: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$store.jobs"
+    if !owner_dir(dir)? { return "invalid" }
+    for e in std.sys.Fs.list(dir)? {
+        if e.name != ".routing.json" { continue }
+        let path = "$dir/.routing.json"
+        if !plain_file(path)? { return "invalid" }
+        let data = std.sys.Fs.read_regular_bounded_nofollow(path, 16384)?
+        return hash(data.view_of())
+    }
+    "default"
+}
+
+fn route_decision(store: str, d: Delivery, base: WorkspaceCodex) -> Option<RouteDecision>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let pin = route_policy(store)?
+    let a = d.assignment
+    let kind = if hosted_revision(a) { "revision" } else if multi_input(a) { "synthesis" }
+        else if bound_order(a) { "reference" } else if d.job.starts_with("$store.opinions/") { "review" }
+        else { "edit" }
+    let result = RouteDecision { policy: pin.clone(), capability: kind.clone(), provider: "", model: "",
+        stop_at_percent: 100, reasons: [], paid_enabled: false, authorized: false }
+    if pin == "default" {
+        result.provider = "codex"
+        result.model = base.model.clone()
+        result.reasons.push("Default subscription route")
+        return .Some(result.clone())
+    }
+    if !digest(pin) { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$store.jobs/.routing.json", 16384)?
+    if hash(raw.view_of()) != pin { return .None }
+    let policy = std.json.decode_bytes<RoutePolicy>(raw.view_of()) ?? return .None
+    if policy.version != "workspace-routing-v1" || policy.stop_at_percent < 1 ||
+        policy.stop_at_percent > 100 || policy.routes.len() > 32 { return .None }
+    result.stop_at_percent = policy.stop_at_percent
+    for rule in policy.routes {
+        if !identifier(rule.provider) || !identifier(rule.model) || rule.capabilities.is_empty() { return .None }
+        for cap in rule.capabilities {
+            if cap != "edit" && cap != "review" && cap != "revision" && cap != "reference" && cap != "synthesis" { return .None }
+        }
+        for id in rule.jobs { if !identifier(id) { return .None } }
+        if !result.provider.is_empty() { continue }
+        let name = "${rule.provider}/${rule.model}"
+        if !rule.jobs.is_empty() && !rule.jobs.contains(a.id) { result.reasons.push("$name: job not listed"); continue }
+        if !rule.capabilities.contains(kind) { result.reasons.push("$name: no $kind capability"); continue }
+        if rule.provider != "codex" {
+            result.reasons.push("$name: no live adapter; paid routes disabled")
+            continue
+        }
+        result.provider = rule.provider.clone()
+        result.model = rule.model.clone()
+        result.reasons.push("$name: matches $kind; subscription only")
+    }
+    if result.provider.is_empty() { result.reasons.push("No eligible provider") }
+    .Some(move result)
+}
+
+// This is an additional pre-consent veto. The contained supervisor and
+// provider still independently enforce their own admission checks.
+fn route_capacity(home: str, bin: str, d: Delivery, route: WorkspaceCodex, limit: i64) -> str
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let helper = "$bin/scripts/codex-capacity"
+    if !clean_location(home) || !order_text(home) || (home.find(":") ?? home.len()) < home.len() ||
+        !clean_location(route.profile) || !plain_file(route.profile)? || !plain_file(helper)? { return "Missing capacity settings" }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(route.profile, 4096)?
+    let p = std.json.decode_bytes<ResourceProfile>(raw.view_of()) ?? return "Invalid profile"
+    if !valid_resources(p) { return "Invalid profile" }
+    if limit < p.stop_at_percent { p.stop_at_percent = limit }
+    let cmd = std.sys.Command { program: helper.clone(), cwd: "/", args: [d.job.clone(), std.json.encode(p)],
+        env: .Some(["HOME=$home", "PATH=$home/.local/bin:/usr/bin:/bin"]), stdout: .Capture,
+        stderr: .Null, timeout_ns: 12000000000 }
+    let out = std.sys.Process.run_status(cmd)?
+    let v = std.json.Value.parse(out.stdout) ?? .Null
+    for name in ["fleet", "quota", "memory", "job_storage", "pressure"] {
+        if label(v, name) != "pass" { return "$name held or unavailable (effective cutoff ${p.stop_at_percent}%)" }
+    }
+    if !work_ok(out) { return "Capacity probe failed" }
+    ""
+}
+
+fn print_route(r: RouteDecision, json: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if json { send(std.json.encode(r))?; return }
+    for reason in r.reasons { send("Route | $reason")? }
+    if r.provider.is_empty() { send("HOLD | No authorization. No fallback.")? }
+    else { send("Candidate: ${r.provider}/${r.model} | fresh approval required; paid usage disabled.")? }
+}
+
+fn route_command(store: str, id: str, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    if !owner_dir(store)? { return invalid("private workspace required", json)? }
+    let .Some(d) = batch_ready(store, id)? else { return invalid("need a current unsent assignment", json)? }
+    let .Some(base) = batch_route(store)? else { return invalid("need saved Codex settings", json)? }
+    let .Some(choice) = route_decision(store, d, base)? else { return invalid("invalid routing policy; held", json)? }
+    let result = choice.clone()
+    if !choice.provider.is_empty() {
+        let exe = std.sys.Fs.read_link("/proc/self/exe")?
+        if !exe.ends_with("/satori") { return invalid("expected installed satori", json)? }
+        let bin = exe[0..exe.len()-7].clone()
+        let home = std.sys.Env.var("HOME") ?? ""
+        let reason = route_capacity(home, bin, d, base, choice.stop_at_percent) ?? "Capacity unavailable"
+        let end = now_s() + 600
+        if end > d.deadline { end = d.deadline }
+        if reason.is_empty() {
+            let plan = workspace_call(["work", "coding-plan", d.job.clone(), choice.model.clone(), base.harness.clone(),
+                "$end", "--live-once-no-extra-charges", "--resources", base.profile.clone()])?
+            if !digest(label(std.json.Value.parse(plan) ?? .Null, "digest")) || end <= now_s() + 80 {
+                reason = "Job, harness, deadline or profile unavailable"
+            }
+        }
+        if !reason.is_empty() {
+            result.reasons.push(reason.clone())
+            result.provider = ""
+            result.model = ""
+        }
+    }
+    print_route(result, json)?
+    if result.provider.is_empty() { 3 } else { 0 }
+}

@@ -5,6 +5,7 @@ namespace satori
 // approve-coding still recomputes the complete previously displayed plan.
 @derive(std.Json)
 struct BatchLaunch {
+    policy_pin: str,
     store: str,
     key: str,
     home: str,
@@ -22,8 +23,8 @@ fn batch_route(store: str) -> Option<WorkspaceCodex> needs { std.sys.Fs } fails 
     .Some(move route)
 }
 
-fn launch_key(store: str, key: str, home: str, bin: str, route: WorkspaceCodex, script: str, release: str) -> str {
-    let data = BatchLaunch { store: store.clone(), key: key.clone(), home: home.clone(), bin: bin.clone(),
+fn launch_key(policy_pin: str, store: str, key: str, home: str, bin: str, route: WorkspaceCodex, script: str, release: str) -> str {
+    let data = BatchLaunch { policy_pin: policy_pin.clone(), store: store.clone(), key: key.clone(), home: home.clone(), bin: bin.clone(),
         route: hash(std.bytes.of_str(std.json.encode(route))), script: script.clone(), release: release.clone() }
     hash(std.bytes.of_str(std.json.encode(data)))
 }
@@ -38,14 +39,17 @@ fn detach_batch(store: str, key: str, plans: Vec<TurnPreview>) -> bool
     if !clean_location(runtime) { send("No user service manager environment. Nothing sent.")?; return true }
     let first = plans[0]
     for p in plans {
-        if p.release != first.release || p.script != first.script || p.bin != first.bin ||
-            p.home != first.home || std.json.encode(route) != std.json.encode(p.route) {
+        let expected = route.clone()
+        if first.policy_pin != "default" { expected.model = p.route.model.clone() }
+        if p.policy_pin != first.policy_pin || p.release != first.release || p.script != first.script || p.bin != first.bin ||
+            p.home != first.home || std.json.encode(expected) != std.json.encode(p.route) {
             send("Background launch requires one unchanged release and saved route. Nothing sent.")?
             return true
         }
     }
     let dir = "$store.batches/$key"
-    let pin = launch_key(store, key, first.home, first.bin, route, first.script, first.release)
+    if route_policy(store)? != first.policy_pin { send("Routing policy changed. Nothing sent.")?; return true }
+    let pin = launch_key(first.policy_pin, store, key, first.home, first.bin, route, first.script, first.release)
     save_event(dir, "background", std.json.encode(pin))?
     send("Background batch $key\nStatus: work batch-status STORE $key\nStop before the next attempt: work batch-stop STORE $key")?
     let cmd = std.sys.Command { program: "/usr/bin/systemd-run", cwd: "/",
@@ -122,14 +126,20 @@ fn controller_run(store: str, key: str, pin: str, dir: str) -> bool
     let .Some(route) = batch_route(store)? else { return false }
     let script = fingerprint("$bin/scripts/check-codex")?
     let release = work_binary(exe)?
-    if launch_key(store, key, home, bin, route, script, release) != pin { return false }
+    let policy = route_policy(store)?
+    if launch_key(policy, store, key, home, bin, route, script, release) != pin { return false }
     let jobs: Vec<Delivery> = []
     let plans: Vec<TurnPreview> = []
     for item in batch.items {
         if !digest(item.plan) || now_s() + 80 >= item.expires { return false }
         let .Some(d) = batch_ready(store, item.id)? else { return false }
         let .Some(source) = coding_source("${d.job}/delivery/source", "target.txt")? else { return false }
-        let plan = TurnPreview { route: route.clone(), home: home.clone(), bin: bin.clone(),
+        let .Some(choice) = route_decision(store, d, route)? else { return false }
+        if choice.policy != policy || choice.provider != "codex" { return false }
+        let selected = route.clone()
+        selected.model = choice.model.clone()
+        let plan = TurnPreview { store: store.clone(), policy_pin: policy.clone(), cutoff: choice.stop_at_percent,
+            route: move selected, home: home.clone(), bin: bin.clone(),
             script: script.clone(), release: release.clone(), source: move source,
             reviewed: item.plan.clone(), expiry: item.expires }
         if !batch_current(store, d, item, plan)? { return false }

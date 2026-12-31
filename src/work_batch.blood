@@ -49,6 +49,7 @@ fn batch_rules(store: str, id: str, source: str) -> Option<str>
 
 fn batch_current(store: str, d: Delivery, item: BatchItem, plan: TurnPreview) -> bool
     needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if route_policy(store)? != plan.policy_pin { return false }
     let .Some(current) = batch_ready(store, item.id)? else { return false }
     let .Some(rules) = batch_rules(store, item.id, plan.source)? else { return false }
     if rules != item.rules || now_s() + 80 >= item.expires ||

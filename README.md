@@ -36,6 +36,10 @@ and inspect it with `./satori work schedule STORE NAME`. In **W**, enter
 `@NAME` to preview eligible work. A blocked prerequisite holds its
 dependents, not unrelated jobs.
 
+**Check a route before sending:** `./satori work route STORE ID` explains
+the candidate or hold. [Workspace routing](docs/portable-work.md#choose-and-explain-a-workspace-route)
+can restrict models by job, task type and subscription usage.
+
 **Continue an unsent job later:** [save a local checkpoint](docs/portable-work.md)
 with `./satori work checkpoint STORE ID`. Reopening requires fresh approval.
 

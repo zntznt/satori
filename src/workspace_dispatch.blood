@@ -69,6 +69,9 @@ fn dispatch_turn(store: str, d: Delivery, policy: str, reviewer: Option<Registra
 // A detached batch reconstructs previews from pinned local inputs. The
 // approval command compares every term before recording consent.
 struct TurnPreview {
+    store: str,
+    policy_pin: str,
+    cutoff: i64,
     route: WorkspaceCodex,
     home: str,
     bin: str,
@@ -81,7 +84,15 @@ struct TurnPreview {
 
 fn preview_turn(store: str, d: Delivery, until: i64) -> Option<TurnPreview>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
-    let .Some(route) = (workspace_route(store) ?? .None) else { send("Missing or invalid Codex settings.")?; return .None }
+    let .Some(base) = (workspace_route(store) ?? .None) else { send("Missing or invalid Codex settings.")?; return .None }
+    let .Some(decision) = (route_decision(store, d, base) ?? .None) else {
+        send("Invalid routing policy. Held before consent.")?
+        return .None
+    }
+    if decision.policy != "default" { print_route(decision, false)? }
+    if decision.provider != "codex" { return .None }
+    let route = base.clone()
+    route.model = decision.model.clone()
     if !identifier(route.model) || !clean_location(route.harness) || !clean_location(route.profile) ||
         !order_text(route.profile) || !order_text(route.harness) || !(plain_file(route.profile) ?? false) {
         send("Check the exact model, native Codex path and resource profile.")?
@@ -97,6 +108,10 @@ fn preview_turn(store: str, d: Delivery, until: i64) -> Option<TurnPreview>
     let bin = exe[0..exe.len() - 7].clone()
     let supervisor = "$bin/scripts/check-codex"
     if !(plain_file(supervisor) ?? false) { send("Missing installed supervisor. No fallback.")?; return .None }
+    if decision.policy != "default" {
+        let why = route_capacity(home, bin, d, route, decision.stop_at_percent) ?? "Capacity unavailable"
+        if !why.is_empty() { send("HOLD | $why. Nothing sent.")?; return .None }
+    }
     let script = fingerprint(supervisor)?
     let job = d.job
     let expiry = until
@@ -143,7 +158,7 @@ fn preview_turn(store: str, d: Delivery, until: i64) -> Option<TurnPreview>
         send("  $key: ${review_quote(label(t, key))}")?
     }
     send("  resources: ${std.json.encode(field(t, "resources"))}\n  time limit: ${number(t, "timeout_seconds")}s | answer: ${number(t, "answer_bytes")} bytes\nPlan: $reviewed\n${review_quote(label(v, "attestation"))}")?
-    .Some(TurnPreview { route: route.clone(), home: home.clone(), bin: bin.clone(),
+    .Some(TurnPreview { store: store.clone(), policy_pin: decision.policy.clone(), cutoff: decision.stop_at_percent, route: route.clone(), home: home.clone(), bin: bin.clone(),
         script: script.clone(), release: label(t, "supervisor"), source: source.clone(),
         reviewed: reviewed.clone(), expiry: expiry })
 }
@@ -160,6 +175,14 @@ fn submit_turn(plan: TurnPreview, d: Delivery) -> Option<str>
     if now_s() + 80 >= expiry || fingerprint(supervisor)? != plan.script ||
         work_binary("${plan.bin}/satori")? != plan.release {
         send("Release changed or plan too close to expiry. Not submitted.")?
+        return .None
+    }
+    if plan.policy_pin != "default" {
+        let why = route_capacity(home, plan.bin, d, route, plan.cutoff) ?? "Capacity unavailable"
+        if !why.is_empty() { send("HOLD | $why. Nothing sent.")?; return .None }
+    }
+    if (route_policy(plan.store) ?? "invalid") != plan.policy_pin {
+        send("Routing policy changed. No consent recorded.")?
         return .None
     }
     let approved = workspace_call(["work", "approve-coding", job.clone(), route.model.clone(), route.harness.clone(),

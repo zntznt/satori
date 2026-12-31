@@ -1,0 +1,18 @@
+{
+  "version": "workspace-routing-v1",
+  "stop_at_percent": 70,
+  "routes": [
+    {
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "capabilities": ["reference", "synthesis"],
+      "jobs": []
+    },
+    {
+      "provider": "codex",
+      "model": "REPLACE-WITH-EXACT-MODEL",
+      "capabilities": ["edit", "reference", "synthesis", "revision", "review"],
+      "jobs": []
+    }
+  ]
+}

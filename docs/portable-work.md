@@ -64,3 +64,42 @@ A provider-specific thread, hidden reasoning and cache hits are not durable
 state. Compare future routes on the same pinned inputs and edit criteria;
 track rejected answers, first-pass quality, latency and actual charges
 separately, not just a successful response.
+
+## Choose and explain a workspace route
+
+Run `./satori work route STORE ID [--json]` on a current unsent original
+or kept-input job with saved Codex settings. This checks the candidate,
+Fleet, local headroom, and whether a local coding plan can be constructed.
+It does not contact the model, reserve a turn, confirm account entitlement
+or guarantee that the model will be available. Exit 0 means candidate,
+3 means hold, and 2 means invalid or unavailable inputs.
+
+The optional policy lives at `STORE.jobs/.routing.json`. Start from
+[the example](../examples/work/routing.json) and replace the model
+placeholder with the exact subscription model before installing it.
+The example lists DeepSeek to demonstrate an unavailable route, **not**
+to authorize API calls. No API keys belong in either settings file.
+
+- List up to 32 rules in priority order. `jobs: []` allows all IDs;
+  otherwise only exact listed assignment IDs match. `capabilities` must
+  explicitly include the task: `edit` for original work, `reference` for
+  one kept draft, `synthesis` for multiple, `revision` for a hosted
+  revision or `review` for an opinion. Names are case-sensitive.
+- Only `codex` has a live adapter. Its first matching rule selects the
+  exact model in place of the default, using the existing harness and
+  resource profile. Other providers are skipped with a reason. No match
+  (including an empty rule list) holds the job. A capacity refusal does
+  **not** try another model. Unknown fields or malformed policies fail closed.
+- The optional policy adds a Fleet and local capacity check before preview
+  and again before consent. The lower of the profile and policy
+  `stop_at_percent` applies to this check. A value of 70 holds at 70% used,
+  leaving 30% in reserve. This is not a token reservation or money budget.
+  The supervisor still enforces its own independent checks.
+- Workspace launches, including checkpoint resume and detached work, pin
+  the policy bytes. Changing a policy stops unreserved work at recheck; it
+  does not revoke a turn already sent. Removing the file restores the
+  original subscription behavior for future previews. To hold all new
+  work, install an empty rule list instead.
+- These preferences apply to workspace dispatch, not independent low-level
+  CLI grants. A recommendation never carries approval. Paid inference stays
+  unavailable regardless of the preference order.
