@@ -37,6 +37,7 @@ struct BatchPlan {
     items: Vec<BatchItem>,
     schedule: Option<ScheduleView>,
     window: Option<BatchWindow>,
+    attempt_limit: Option<u64>,
 }
 
 @derive(std.Json)
@@ -152,6 +153,7 @@ fn batch_result(store: str, item: BatchItem, d: Delivery, consent: str, rules_id
 fn run_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<TurnPreview>, background: bool) -> bool
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
     let body = std.json.encode(batch)
+    if !valid_pool(batch) || body.len() > 1048576 { send("Invalid or oversized batch. Nothing sent.")?; return true }
     let key = hash(std.bytes.of_str(body))
     let base = "$store.batches"
     let dir = "$base/$key"
@@ -194,15 +196,33 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
     let controller = hash(std.bytes.of_str(std.json.encode(batch)))
     if dir != "$store.batches/$controller" { return false }
     let completed: Vec<str> = []
-    for i in 0..batch.items.len() {
+    let visited: Vec<str> = []
+    let attempts: u64 = 0
+    let limit = batch.attempt_limit ?? batch.items.len()
+    for position in 0..batch.items.len() {
+        if attempts >= limit {
+            send("Attempt limit reached. Unstarted jobs remain in the backlog.")?
+            break
+        }
+        let i = position
+        let gate = "ready"
+        if batch.attempt_limit is .Some(_) {
+            let .Some(pick) = backlog_pick(store, batch, visited, completed)? else {
+                send("Backlog dependency, job or evidence changed. No further attempts.")?
+                return false
+            }
+            i = pick.index
+            gate = pick.gate.clone()
+        }
         if batch.window is .Some(w) {
             if now_s() < w.not_before || now_s() >= w.closes { return false }
         }
         let item = batch.items[i]
         let d = jobs[i]
         let rules_id = batch_rule_id(batch.schedule, item.id)
+        visited.push(item.id.clone())
         if batch.schedule is .Some(schedule) {
-            let gate = schedule_gate(store, schedule, item.id, completed)?
+            if batch.attempt_limit is .None { gate = schedule_gate(store, schedule, item.id, completed)? }
             if gate == "blocked" {
                 save_event(dir, "blocked-$i", std.json.encode(item))?
                 send("Skipped ${item.id}: dependency not satisfied. No turn spent.")?
@@ -214,7 +234,8 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
             send("Stopped before ${item.id}: job, rules, workspace or deadline changed. Remaining jobs not submitted.")?
             return false
         }
-        send("Batch ${i+1}/${batch.items.len()} | ${item.id} | submitting one turn")?
+        attempts += 1
+        send("Batch $attempts/$limit | ${item.id} | submitting one turn")?
         if !batch_attempt(dir, i, item)? { return false }
         let grants: Vec<str> = []
         let .Some(consent) = submit_recorded(plans[i], d, mut grants)? else {
@@ -277,12 +298,20 @@ fn menu_batch(store: str) -> bool
     available.sort()
     for name in available { send(name)? }
     if available.is_empty() { send("Need at least two saved jobs for a manual batch, or one eligible scheduled job.")?; return true }
-    let .Some(line) = menu_input("Saved IDs, @schedule, or @schedule+ to include prepared successors (blank cancels)")? else { return false }
+    let .Some(line) = menu_input("Saved IDs, @schedule (+ for prepared successors), or @schedule N for a live backlog capped at N attempts (blank cancels)")? else { return false }
     if line.is_empty() { return true }
     let ids: Vec<str> = []
     let schedule: Option<ScheduleView> = .None
+    let budget: Option<u64> = .None
     if line.starts_with("@") {
-        let .Some(view) = (schedule_view(store, line[1..line.len()].clone()) ?? .None) else {
+        let parts = line[1..line.len()].clone().split(" ")
+        if parts.is_empty() || parts.len() > 2 { send("Expected @schedule or @schedule N.")?; return true }
+        if parts.len() == 2 {
+            let count = scope_expiry(parts[1])
+            if count < 1 || count.to_u64() > backlog_limit() { send("Invalid attempt limit.")?; return true }
+            budget = .Some(count.to_u64())
+        }
+        let .Some(view) = (schedule_view(store, parts[0]) ?? .None) else {
             send("Invalid schedule. Nothing sent.")?
             return true
         }
@@ -302,16 +331,26 @@ fn menu_batch(store: str) -> bool
             ids.push(id.clone())
         }
     }
-    preview_batch(store, ids, schedule)?
+    preview_pool(store, ids, schedule, budget)?
 }
 
 // Both manual and review-linked launches require the same explicit grants.
 fn preview_batch(store: str, ids: Vec<str>, schedule: Option<ScheduleView>) -> bool
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    preview_pool(store, ids, schedule, .None)?
+}
+
+fn preview_pool(store: str, ids: Vec<str>, schedule: Option<ScheduleView>, budget: Option<u64>) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
     let .Some(page) = menu_snapshot(store, "")? else { return true }
-    if (ids.len() < 2 && schedule is .None) || ids.len() > 7 || ids.len() + page.rows.len() > 64 {
-        send("Choose 2 to 7 jobs with room in this workspace.")?
+    let limit = budget ?? ids.len()
+    if limit == 0 || limit > ids.len() || (ids.len() < 2 && schedule is .None) ||
+        ids.len() > backlog_limit() || limit + page.rows.len() > 64 {
+        send("Choose up to 64 jobs, with room for the attempt limit. Manual batches need at least two jobs.")?
         return true
+    }
+    if budget is .Some(_) {
+        send("Live backlog | allow ${ids.len()} candidates, at most $limit attempts. Priority can change between turns. New jobs are not authorized. Blocked jobs consume no attempts.")?
     }
     send("Continuity | stop: pause on failure | continue: pass text mismatches only.\nFor a confirmed turn ending without an answer: handoff = save ID-next and pause; advance = move to independent jobs; adaptive = save and advance.\nAdvance and adaptive also continue on text mismatches. Uncertain delivery always stops. No retries or automatic provider changes.")?
     let .Some(mode) = menu_input("Policy: stop, continue, handoff, advance or adaptive")? else { return false }
@@ -341,6 +380,7 @@ fn preview_batch(store: str, ids: Vec<str>, schedule: Option<ScheduleView>) -> b
     let items: Vec<BatchItem> = []
     let targets: Vec<str> = []
     let latest = due
+    if budget is .Some(_) { latest += limit.to_i64() * 80 }
     for id in ids {
         let .Some(d) = (batch_ready(store, id) ?? .None) else {
             send("$id unavailable. Need a current, unsent original assignment. Nothing sent.")?
@@ -352,7 +392,7 @@ fn preview_batch(store: str, ids: Vec<str>, schedule: Option<ScheduleView>) -> b
         }
         let a = d.assignment
         let target = "${d.root}/${a.file}"
-        latest += 80
+        if budget is .None { latest += 80 }
         if targets.contains(target) || latest >= end || latest >= d.deadline {
             send("Repeated target or too little time for $id. Nothing sent.")?
             return true
@@ -388,29 +428,32 @@ fn preview_batch(store: str, ids: Vec<str>, schedule: Option<ScheduleView>) -> b
     // across them or launch a consumer whose prerequisites are conditional.
     let split = false
     if schedule is .Some(view) {
-        split = !view.name.ends_with("+") && mode == "continue" && ids.len() > 1
+        split = ids.len() <= 7 && budget is .None && !view.name.ends_with("+") && mode == "continue" && ids.len() > 1
         for row in view.rows {
             if ids.contains(row.id) && (row.status != "ready" || row.gate != "keep") { split = false }
         }
         for job in jobs { if !bound_order(job.assignment) { split = false } }
     }
-    send("Order: ${std.json.encode(ids)} | policy: $mode | $mismatch on text mismatch. Only disclosed inputs will be sent.")?
+    let order = if budget is .Some(_) { "Live priorities, approved pool" } else { "Order" }
+    send("$order: ${std.json.encode(ids)} | policy: $mode | $mismatch on text mismatch. Only disclosed inputs will be sent.")?
     if split {
         send("Optional: fanout ${ids.len()} starts one independent background service per job. Independent stops. Codex turns queue one at a time in this workspace. No retries.")?
     }
     if window is .Some(_) {
-        send("Earliest start Unix $due | batch ends Unix $end or earlier job deadlines. Delay measured from window entry. Confirm only these ${ids.len()} turns.")?
+        send("Earliest start Unix $due | batch ends Unix $end or earlier job deadlines. Delay measured from window entry. At most $limit attempts.")?
     }
-    let .Some(start) = menu_input("Type start ${ids.len()} for foreground or detach ${ids.len()} for a background user service (no restart)")? else { return false }
-    let background = start == "detach ${ids.len()}"
+    if budget is .Some(_) { send("Live order | $limit attempts maximum among ${ids.len()} approved candidates.")? }
+    let .Some(start) = menu_input("Type start $limit for foreground or detach $limit for a background user service (no restart)")? else { return false }
+    let background = start == "detach $limit"
     let fanout = split && start == "fanout ${ids.len()}"
-    if !fanout && !background && start != "start ${ids.len()}" { send("Batch cancelled. Nothing sent.")?; return true }
+    if !fanout && !background && start != "start $limit" { send("Batch cancelled. Nothing sent.")?; return true }
     let .Some(current) = menu_snapshot(store, "")? else { return true }
-    if current.rows.len() + items.len() > 64 { send("No room for these reviews. Nothing sent.")?; return true }
+    if current.rows.len() + limit > 64 { send("No room for these reviews. Nothing sent.")?; return true }
     latest = now_s()
     if latest < due { latest = due }
+    if budget is .Some(_) { latest += limit.to_i64() * 80 }
     for i in 0..items.len() {
-        latest += 80
+        if budget is .None { latest += 80 }
         if latest >= items[i].expires || !batch_current(store, jobs[i], items[i], plans[i], batch_rule_id(schedule, items[i].id))? {
             send("Batch changed or insufficient time. Nothing sent.")?
             return true
@@ -426,14 +469,14 @@ fn preview_batch(store: str, ids: Vec<str>, schedule: Option<ScheduleView>) -> b
     if fanout {
         send("Independent handoffs. Check G for each job; never retry an uncertain handoff.")?
         for i in 0..items.len() {
-            let unit = BatchPlan { version: version.clone(), window: window.clone(), mode: mode.clone(),
+            let unit = BatchPlan { attempt_limit: .None, version: version.clone(), window: window.clone(), mode: mode.clone(),
                 items: [items[i].clone()], schedule: schedule.clone() }
             send("Starting service for ${items[i].id}")?
             let _ = run_batch(store, unit, [jobs[i].clone()], [plans[i].clone()], true)?
         }
         return true
     }
-    run_batch(store, BatchPlan { version: version.clone(), window: window.clone(), mode: mode.clone(), items: move items,
+    run_batch(store, BatchPlan { attempt_limit: budget.clone(), version: version.clone(), window: window.clone(), mode: mode.clone(), items: move items,
         schedule: schedule.clone() }, jobs, plans, background)?
 }
 
@@ -451,10 +494,10 @@ fn batch_status(store: str, key: str, json: bool) -> u8
     if !owner_dir(store)? || !owner_dir(dir)? || !plain_file("$dir/plan.json")? {
         return invalid("expected private batch", json)?
     }
-    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/plan.json", 16384)?
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/plan.json", 1048576)?
     let .Ok(batch) = try std.json.decode_bytes<BatchPlan>(raw.view_of()) else { return invalid("invalid batch", json)? }
     if batch_policy(batch.mode) is .None || hash(raw.view_of()) != key || !valid_window(batch) ||
-        batch.items.is_empty() || batch.items.len() > 7 { return invalid("invalid batch", json)? }
+        batch.items.is_empty() || !valid_pool(batch) { return invalid("invalid batch", json)? }
     let rows: Vec<BatchProgress> = []
     for i in 0..batch.items.len() {
         let item = batch.items[i]
@@ -489,6 +532,7 @@ fn batch_status(store: str, key: str, json: bool) -> u8
     if json { send(std.json.encode(rows))? }
     else {
         if batch.window is .Some(w) { send("Window (Unix): ${w.not_before} to ${w.closes} | individual deadlines apply")? }
+        if batch.attempt_limit is .Some(n) { send("Live backlog | $n attempts maximum | ${batch.items.len()} approved candidates")? }
         let controller = controller_status(dir)?
         if !controller.is_empty() { send("Background controller | $controller")? }
         send("Batch | policy: ${batch.mode} | historical results only. Inspect J for uncertain delivery. No retry or approval.")?

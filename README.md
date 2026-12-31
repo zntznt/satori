@@ -42,6 +42,10 @@ without editing the schedule. Use **W → @NAME+** to [preapprove a prepared
 successor and its dependent work](docs/live-codex.md#preapprove-a-successor-and-dependent-work)
 in one bounded run.
 
+**Manage a backlog:** In **W**, enter `@study 3` to [run at most three
+attempts from an approved pool](docs/live-codex.md#live-backlog). Reorder
+priorities between turns. Newly added jobs wait for separate approval.
+
 **Run later:** In **W**, enter `480 3600` for an [eight-hour batch window
 with a one-hour delay](docs/live-codex.md#batch-window-and-delayed-start).
 Review the named jobs and choose `detach N` to close the terminal.

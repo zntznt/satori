@@ -172,9 +172,9 @@ cp -i examples/verification/study-schedule.json "$store.schedules/study.json"
 ```
 
 The read-only command checks current jobs, rules and decisions. A schedule
-has one to seven unique jobs in priority order. Every `after` ID must
+has one to 64 unique jobs in priority order. Every `after` ID must
 appear earlier, at most once per list. All prerequisites must be satisfied.
-Use regular files up to 16 KiB in the private directory.
+Use regular schedule files up to 256 KiB in the private directory.
 
 The **gate belongs to the prerequisite** and controls when other work
 can follow it:
@@ -260,8 +260,37 @@ rules. A separate successor check file holds the job for individual review.
 A **keep** gate still needs an owner decision; its dependent is not
 preapproved here. No future successor, paid call, retry, new job, or
 automatic restart is covered. If another interruption creates a new
-checkpoint, review it separately. The usual seven-job and time limits
+checkpoint, review it separately. The usual workspace and time limits
 apply. This mode does not split jobs into separate controllers.
+
+### Live backlog
+
+Enter **W → @study 3** to spend at most three attempts on an approved
+pool from `study.json`. Use **@study+ 3** to include prepared successors.
+Without the space and number, order stays fixed and schedule edits stop
+the batch.
+
+1. Inspect the candidates. The limit must be between one and the number
+   of ready and conditional candidates. Each needs a separate disclosure
+   and `allow ID`. Allow room for three reviews and more than 240 seconds
+   after any delay for this example. All candidates must fit that window
+   because any one of them may be last.
+2. Type `start 3` or `detach 3`. The number is the **attempt limit**, not
+   the pool size. A failed attempt counts; a blocked dependency does not.
+3. Between attempts, Satori reads the schedule again. To reprioritize,
+   replace the schedule file atomically, keeping dependencies before their
+   consumers. You may reorder existing rows and add new IDs. New jobs wait
+   for a later approval even if moved to the front. Removing an original
+   row, changing its gate or edges, or losing required evidence stops work.
+4. Use **G** for detached results. `not_started` means no attempt was
+   reserved for that job. Open **W** again for the remaining eligible work.
+   No approvals roll over.
+
+This is one sequential controller, not a recurring service. A schedule
+and candidate pool can each contain up to 64 jobs. The workspace must
+have room for the attempt limit within its 64 registered reviews.
+Separate-service fanout remains limited to seven jobs and is unavailable
+in live backlog mode.
 
 ## Work through a batch
 
@@ -275,7 +304,7 @@ review instead when one job depends on the verdict of another.
    at `STORE.checks/ID.json` before starting. This path never builds the
    returned code or launches a reviewer.
 2. Press **W**. Enter saved IDs separated by spaces in the order to run,
-   for example `foil-study card-brief`. The list accepts 2–7 jobs and
+   for example `foil-study card-brief`. The list accepts 2–64 jobs and
    requires room for every review. Satori checks paths, not conceptual
    independence. No draft or conversation is passed to the next worker.
 3. Choose a continuity policy for this batch. This choice is part of
@@ -306,7 +335,7 @@ The timer starts **when you enter the window**, not when you finish the
 disclosures. Confirmation is always required. Review, delay and queue
 time all consume the same window. Each job retains its own earlier
 deadline, so save assignments with adequate lifetimes. A long window
-doesn't increase the seven-job limit, add jobs or guarantee a full
+doesn't increase workspace capacity, authorize unseen jobs or guarantee a full
 night of work. Use `detach N` before closing the terminal.
 
 A delayed controller waits without taking the workspace Codex slot or

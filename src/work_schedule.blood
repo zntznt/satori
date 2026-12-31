@@ -206,9 +206,9 @@ fn read_schedule(store: str, name: str, preview: str) -> Option<ScheduleRead>
     let file = if include_prepared { name[0..name.len()-1].clone() } else { name.clone() }
     let path = "$store.schedules/$file.json"
     if !identifier(file) || !owner_dir(store)? || !owner_dir("$store.schedules")? || !plain_file(path)? { return .None }
-    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 16384)?
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 262144)?
     let spec = std.json.decode_bytes<WorkSchedule>(raw.view_of()) ?? return .None
-    if spec.version != "work-schedule-v1" || spec.jobs.is_empty() || spec.jobs.len() > 7 { return .None }
+    if spec.version != "work-schedule-v1" || spec.jobs.is_empty() || spec.jobs.len() > backlog_limit() { return .None }
     let seen: Vec<str> = []
     let rows: Vec<ScheduleRow> = []
     let projected: Vec<ScheduleRow> = []

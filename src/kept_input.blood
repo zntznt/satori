@@ -59,7 +59,7 @@ fn frozen_inputs(d: Delivery, current: bool) -> Option<Vec<KeptInput>> needs { s
     .Some(move inputs)
 }
 
-// Six parents plus the consuming job fit in the existing seven-job schedule.
+// The six-reference input bound is independent of backlog capacity.
 // The text budget applies to the whole bundle, not to each reference.
 fn valid_inputs(inputs: Vec<KeptInput>, id: str) -> bool {
     let seen: Vec<str> = []

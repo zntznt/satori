@@ -1,0 +1,49 @@
+namespace satori
+
+// Independent of the per-turn reference limit. The registry can hold
+// 64 reviews; a smaller attempt budget needs only that many free slots.
+fn backlog_limit() -> u64 { 64 }
+
+fn valid_pool(batch: BatchPlan) -> bool {
+    if batch.items.is_empty() || batch.items.len() > backlog_limit() { return false }
+    if batch.attempt_limit is .Some(n) {
+        if n == 0 || n > batch.items.len() || batch.schedule is .None { return false }
+    }
+    true
+}
+
+struct BacklogPick { index: u64, gate: str, }
+
+// Compare by logical ID, never by position. The owner may reprioritize
+// rows or append work, not replace an approved task or alter its edges.
+// Only the pinned item vector ever supplies an executable job.
+fn backlog_pick(store: str, batch: BatchPlan, visited: Vec<str>, completed: Vec<str>) -> Option<BacklogPick>
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(original) = batch.schedule else { return .None }
+    let .Some(live) = schedule_view(store, original.name)? else { return .None }
+    let matched: u64 = 0
+    let pick: Option<BacklogPick> = .None
+    for row in live.rows {
+        for old in original.rows {
+            if old.id != row.id { continue }
+            matched += 1
+            if old.gate != row.gate || std.json.encode(old.after) != std.json.encode(row.after) { return .None }
+            if old.status == "satisfied" && (row.status != "satisfied" || old.pin != row.pin) { return .None }
+            if row.status == "satisfied" && old.status != "satisfied" && !completed.contains(row.pin) { return .None }
+            let id = old.recovered_by ?? old.id
+            if visited.contains(id) || pick is .Some(_) { continue }
+            for i in 0..batch.items.len() {
+                if batch.items[i].id != id { continue }
+                if (row.recovered_by ?? row.id) != id || row.pin != old.pin { return .None }
+                if row.status == "ready" {
+                    pick = .Some(BacklogPick { index: i, gate: "ready" })
+                } else if old.status == "conditional" && (row.status == "blocked" || row.status == "conditional") {
+                    pick = .Some(BacklogPick { index: i, gate: "blocked" })
+                } else { return .None }
+                break
+            }
+        }
+    }
+    if matched != original.rows.len() { return .None }
+    move pick
+}

@@ -89,6 +89,18 @@ exit 1'''))
         self.assertFalse((self.dir / "attempt-0.json").exists())
         self.assertFalse(self.p.wire.exists())
 
+    def test_live_backlog_limits_detached_attempts(self):
+        p = self.p
+        folder = p.tmp / "owner workspace.schedules"
+        folder.mkdir(mode=0o700)
+        (folder / "queue.json").write_text(json.dumps(dict(version="work-schedule-v1", jobs=[
+            dict(id=name, gate="keep", after=[]) for name in ("label", "other")])))
+        self.lines = self.lines.replace("label other", "@queue 1").replace("detach 2", "detach 1")
+        self.start()
+        rows = self.release()
+        self.assertEqual([r["status"] for r in rows], ["unchecked", "not_started"])
+        self.assertFalse((self.batch.other / "coding-consent.json").exists())
+
     def test_after_exit_and_no_replay(self):
         self.start()
         status = self.release()
