@@ -2,16 +2,31 @@ namespace satori
 
 // One task, one file. The provider never chooses paths, identity, permissions
 // or digests. This projection deliberately omits the private job and ledger.
-@derive(std.Json)
 struct AdapterTask {
+    context: Option<KeptInput>,
     assignment: WorkAssignment,
     source: str,
     revision: Option<RevisionContext>,
 }
 
+@derive(std.Json)
+struct ReferenceText { digest: str, text: str, }
+
+@derive(std.Json)
+struct ContextTask { assignment: WorkAssignment, source: str, context: ReferenceText, }
+
+@derive(std.Json)
+struct RevisionTask { assignment: WorkAssignment, source: str, revision: Option<RevisionContext>, }
+
 // Preserve the exact legacy payload (including absence of a revision key).
 fn task_body(task: AdapterTask) -> str {
-    if task.revision is .Some(_) { return std.json.encode(task) }
+    if task.context is .Some(c) {
+        return std.json.encode(ContextTask { assignment: task.assignment.clone(), source: task.source.clone(),
+            context: ReferenceText { digest: c.digest.clone(), text: c.text.clone() } })
+    }
+    if task.revision is .Some(_) {
+        return std.json.encode(RevisionTask { assignment: task.assignment.clone(), source: task.source.clone(), revision: task.revision.clone() })
+    }
     std.json.encode(OriginalTask { assignment: task.assignment.clone(), source: task.source.clone() })
 }
 
@@ -38,17 +53,22 @@ fn adapter_task(d: Delivery) -> Option<AdapterTask> needs { std.sys.Fs } fails {
     if coding_order(a) {
         let .Some(source) = coding_source(root, "target.txt")? else { return .None }
         if file_revision(a.file, hash(std.bytes.of_str(source))) != a.base { return .None }
+        if bound_order(a) {
+            let .Some(c) = frozen_input(d, true)? else { return .None }
+            if source != "SATORI_OUTPUT" || a.file != "output.md" { return .None }
+            return .Some(AdapterTask { context: .Some(c.clone()), assignment: a.clone(), source: move source, revision: .None })
+        }
         if hosted_revision(a) {
             let .Some(r) = frozen_revision(d.job)? else { return .None }
             if !revision_current(d, r)? { return .None }
-            return .Some(AdapterTask { assignment: a.clone(), source: move source, revision: .Some(r.clone()) })
+            return .Some(AdapterTask { context: .None, assignment: a.clone(), source: move source, revision: .Some(r.clone()) })
         }
-        return .Some(AdapterTask { assignment: a.clone(), source: move source, revision: .None })
+        return .Some(AdapterTask { context: .None, assignment: a.clone(), source: move source, revision: .None })
     }
     let bytes = std.sys.Fs.read_regular_bounded_nofollow("$root/src/satori.blood", 65536)?
     let source = bytes.to_str() ?? ""
     if source.is_empty() || work_manifest(root, "", a.base, hash(bytes.view_of()))? != a.base { return .None }
-    .Some(AdapterTask { assignment: a.clone(), source: move source, revision: .None })
+    .Some(AdapterTask { context: .None, assignment: a.clone(), source: move source, revision: .None })
 }
 
 fn worker_return(a: WorkAssignment, replacement: str, evidence: str, author: str, origin: str) -> Option<WorkProposal> {

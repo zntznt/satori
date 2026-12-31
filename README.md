@@ -36,6 +36,10 @@ and inspect it with `./satori work schedule STORE NAME`. In **W**, enter
 `@NAME` to preview eligible work. A blocked prerequisite holds its
 dependents, not unrelated jobs.
 
+**Build on a draft:** in a kept Codex review, press **I** to
+[use the draft as input for new work](docs/live-codex.md#use-a-kept-draft-as-input).
+The worker gets a read-only reference and a fresh output, not your review history.
+
 **Work through independent assignments while away:** press **W** on the
 workspace list to [preview an ordered batch](docs/live-codex.md#work-through-a-batch).
 Choose whether a failed local text check stops the batch or leaves the

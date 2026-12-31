@@ -21,10 +21,15 @@ fn live_terms(d: Delivery, packet: str) -> Option<LiveTerms>
         t.turns != 1 || c.reviewed != hash(std.bytes.of_str(std.json.encode(t))) ||
         file_revision(a.file, t.source) != a.base { return .None }
     let lineage: Option<RevisionContext> = .None
+    if bound_order(a) {
+        let .Some(c) = frozen_input(d, false)? else { return .None }
+        let task = AdapterTask { context: .Some(c.clone()), assignment: a.clone(), source: "SATORI_OUTPUT", revision: .None }
+        if hash(std.bytes.of_str(task_body(task))) != t.payload { return .None }
+    }
     if hosted_revision(a) {
         let .Some(r) = frozen_revision(job)? else { return .None }
         let .Some(source) = coding_source("$job/delivery/source", "target.txt")? else { return .None }
-        let task = AdapterTask { assignment: a.clone(), source: move source, revision: .Some(r.clone()) }
+        let task = AdapterTask { context: .None, assignment: a.clone(), source: move source, revision: .Some(r.clone()) }
         if hash(std.bytes.of_str(task_body(task))) != t.payload { return .None }
         lineage = .Some(r.clone())
     }
@@ -66,6 +71,10 @@ fn inspect_live(store: str, d: Delivery, packet: str, limit: u64) -> Option<Insp
     let view = manual_decision(a, r, p, spans.preview, spans.change, live_health(d))
     view.launch = "contained_codex"
     view.usage = "Codex | ${t.terms.model} | 1 turn spent | $tokens | billing unresolved | no retry"
+    if bound_order(a) {
+        let .Some(c) = frozen_input(d, false)? else { return .None }
+        view.usage.push("\nInput: kept ${c.parent} | review ${c.review} | SHA-256 ${c.digest}")
+    }
     if t.lineage is .Some(context) {
         if context.previous_candidate == view.review.candidate { return .None }
         view.usage.push("\nRevision of ${context.parent} | Feedback: ${review_quote(context.feedback)}")

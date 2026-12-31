@@ -94,6 +94,34 @@ slot per frozen review. If the source is stale, the response changes other
 bytes, or evidence cannot be validated, do not rely on a verdict. Inspect
 the private job rather than retrying a spent turn.
 
+## Use a kept draft as input
+
+Open a current saved Codex review and choose **Keep draft**. Press **I**
+to use its full proposed text as a read-only reference for a new assignment.
+Enter a new ID, objective, constraints, acceptance criteria and lifetime.
+Saving is local. For example, use a kept art brief to write a print checklist.
+No project file or copied prompt is needed.
+
+Return with **B**, press **J**, enter the new ID and press **D**.
+Read the order and quoted reference before typing `send ID`. The worker
+receives the new assignment, a fresh `SATORI_OUTPUT` placeholder and
+`context` containing only the reference text and its SHA-256. The entire
+draft goes to the provider, including any sensitive text in it. Satori
+does not add your decision reason, other notes, prior conversation or
+earlier permissions. The result is a separate draft for review, not an
+edit to the parent or a write into your project.
+
+The child packet pins a private `STORE.artifacts/ID/DIGEST/input.json`
+snapshot containing parent ID, review, proposal, keep receipt digest and
+text. Keep this folder with the jobs. Dispatch checks the parent again;
+a stale source or changed binding stops a send. The completed child's
+review identifies the frozen input, not the parent's latest state.
+
+This first version supports one current, kept text draft up to 16 KiB,
+one direct Codex turn via **J**, and a Markdown output. You can keep
+that result and use it again. No automatic forwarding, scheduled launches
+of these assignments, recursive invalidation or multi-input synthesis.
+
 ## Schedule work by dependency
 
 A schedule is a saved order of work, not a timer or a standing grant.
@@ -127,7 +155,7 @@ In the example, a failed `foil-study` check holds `shader-plan`. With
 **continue**, `card-brief` can still run. The owner has to keep the
 brief before `card-sketches` becomes eligible. Dependencies only control
 ordering. They do **not** copy an earlier draft into another prompt.
-If the next task needs the actual output, prepare its source separately.
+For a new task that needs the actual draft, use [a kept input](#use-a-kept-draft-as-input).
 
 **From a review:** Open `card-brief`. Before deciding, compare what
 **Keep draft** and **Request changes** mean for each direct dependent.

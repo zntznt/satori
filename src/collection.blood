@@ -39,7 +39,7 @@ fn evaluate_response(t: ControllerTarget, b: RevisionBrief, end: TurnEnd, raw: s
         return .Some(Evaluated { record: move check, proposal: .None })
     }
     let bytes = std.sys.Fs.read_regular_bounded_nofollow("${t.entry.job}/delivery/source/src/terminal.blood", 131072)?
-    let task = AdapterTask { revision: .None, assignment: b.assignment.clone(), source: bytes.to_str() ?? return .None }
+    let task = AdapterTask { context: .None, revision: .None, assignment: b.assignment.clone(), source: bytes.to_str() ?? return .None }
     let .Some(p) = copy_proposal(task, before, answer) else { return .None }
     check.verdict = "reviewable"
     check.proposal = hash(std.bytes.of_str(std.json.encode(p)))

@@ -336,7 +336,13 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
         identifier("${entry.id}-rev") && !std.sys.Fs.exists("$store.jobs/${entry.id}-rev")? &&
         !std.sys.Fs.exists("$store/${entry.id}-rev.json")?
     if !advisory.is_empty() { send(advisory)? }
-    let ask = row.health == "current" && row.attention == "needs_review" &&
+    let can_bind = row.health == "current" && item.state.disposition == "keep_draft" &&
+        !item.state.retired && !item.state.deferred && view.launch == "contained_codex" &&
+        entry.job == "$store.jobs/${entry.id}/job"
+    let saved = saved_job(store, entry.id) ?? .None
+    let uses_input = false
+    if saved is .Some(job) { uses_input = bound_order(job.assignment) }
+    let ask = !uses_input && row.health == "current" && row.attention == "needs_review" &&
         (can_ask_opinion(store, entry) ?? false)
     let can_loop = ask && view.launch == "contained_codex" && entry.job == "$store.jobs/${entry.id}/job" &&
         identifier("${entry.id}-rev") && !std.sys.Fs.exists("$store.opinions/${entry.revision}/loop.json")?
@@ -373,6 +379,7 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     if !links.is_empty() { send("[W] Preview ready dependent work")? }
     if row.eligible.is_empty() { send("No actions available for this review.")? }
     for i in 0..row.eligible.len() { send("[${i + 1}] ${menu_label(row.eligible[i])}")? }
+    if can_bind { send("[I] Use kept draft as input for new work")? }
     if guide { send("[G] Prepare revision from reviewer finding (local only)")? }
     if ask { send("[A] Ask reviewer (one Codex turn, separate confirmation)")? }
     if can_loop { send("[L] Review and conditionally revise (preview both turns)")? }
@@ -381,7 +388,10 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     let .Some(choice) = menu_input("Choose action")? else { return "quit" }
     if choice == "q" || choice == "Q" { return "quit" }
     if choice == "b" || choice == "B" { return "back" }
-    if !links.is_empty() && (choice == "w" || choice == "W") {
+    if can_bind && (choice == "i" || choice == "I") {
+        let keep = create_from_input(store, entry) ?? { send("Input unavailable. Inspect saved jobs. Nothing sent.")?; true }
+        if !keep { return "quit" }
+    } else if !links.is_empty() && (choice == "w" || choice == "W") {
         let keep = linked_preview(store, links) ?? { send("Preview stopped. Inspect J before acting.")?; true }
         if !keep { return "quit" }
     } else if guide && (choice == "g" || choice == "G") {
