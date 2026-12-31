@@ -3,7 +3,9 @@
 Proposed release. Supersedes the workspace-first plan at 549a884. Baseline:
 229e0db. This is a delivery plan, not a new authorization or a claim that
 these capabilities have shipped. One implementation cycle, one release.
-See the [charter](charter.md) and [work-loop criteria](roadmap.md#when-to-call-the-first-work-loop-useful).
+Track progress in [STATUS](../STATUS.md), not by rewriting the release
+criteria after a run. Apply the [independent alignment review](../AGENTS.md#independent-alignment-review)
+at the release decision. See the [charter](charter.md) and [work-loop criteria](roadmap.md#when-to-call-the-first-work-loop-useful).
 
 ## Outcome and limits
 

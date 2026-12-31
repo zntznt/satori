@@ -1,6 +1,11 @@
 # Product charter
 
-**Draft.** What can someone now reliably accomplish with the same time, attention and resources?
+**What can someone now reliably accomplish with the same time, attention and resources?**
+
+This charter governs product direction. Challenge its assumptions explicitly;
+do not redefine an outcome to match an implementation. See the
+[roadmap](roadmap.md) for sequencing and [current handoff](../STATUS.md)
+for delivery status. Product goals do not grant execution authority.
 
 Satori starts with software architecture and engineering. Scientific investigation and creative production are tests of whether the design generalizes, not promised integrations.
 
@@ -44,7 +49,9 @@ Three defaults follow:
 
 Start with a versioned brief, existing runner, retained evidence and ordinary human review. Compare that workflow with and without a short checklist. Count the effort of preparing, verifying, correcting and resuming work. If a checklist supports equally good decisions at lower total cost, keep it. A scheduler, dashboard, general workflow language and new machine management system are outside this pilot.
 
-The pilot allows a local, navigable handoff for manual jobs the owner selects.
+The pilot allows a local, navigable handoff for jobs the owner selects,
+including explicitly authorized, bounded batches. A batch may run detached;
+it is not an open-ended scheduler or permission to select arbitrary new work.
 It should show what needs attention and let the owner respond without reconstructing
 a conversation. Deferring a situation does not clear a blocker. Recording a
 preference does not verify a claim, change the assignment or authorize work.

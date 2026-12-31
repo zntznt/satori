@@ -1,5 +1,10 @@
 # Pilot roadmap
 
+Use the [charter](charter.md) for product priorities and [STATUS](../STATUS.md)
+for the current implementation and next action. Earlier work orders and pilot
+checkpoints below preserve history, not standing instructions to repeat them.
+Their evidence and permission boundaries still apply.
+
 ## Proposed release: unattended objective completion
 
 [Delivery plan and release criteria](backlog-workspace-plan.md). Start with

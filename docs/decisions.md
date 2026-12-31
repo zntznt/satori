@@ -1,6 +1,6 @@
 # Design decision register
 
-M0 is a documentation and research proposal, not a release. Read [the charter](charter.md) for purpose, [the model](lifecycle.md) for terms and [the roadmap](roadmap.md) for implementation status.
+M0 is a documentation and research proposal, not a release. Read [the charter](charter.md) for purpose, [the model](lifecycle.md) for terms and [STATUS](../STATUS.md) for implementation status.
 
 ## In use in the pilot
 

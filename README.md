@@ -1,10 +1,12 @@
 # Satori
 
+[Current handoff](STATUS.md) · [Product charter](docs/charter.md) · [Development rules](AGENTS.md)
+
 **Keep projects moving while you're away, without losing control of what gets done.**
 
 Satori is a local-first framework in development for coordinating AI-assisted work across people, tools and machines. The first milestone is a trustworthy handoff: a short account of what changed, what the evidence establishes and which decision still needs you.
 
-> **Status: Blood CLI for local assessments, decisions and recovery.** There is no installed service or autonomous scheduler yet. Offline examples use synthetic data. The optional supervised pilot requires authenticated access.
+> **Status: Blood CLI for local assessments, decisions and recovery.** Authorized batches can run in the background; there is no permanent scheduler. Offline examples use synthetic data. The optional supervised pilot requires authenticated access.
 
 ## What should happen overnight?
 
