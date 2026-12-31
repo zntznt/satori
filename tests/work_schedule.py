@@ -52,6 +52,23 @@ class Schedule(unittest.TestCase):
         self.assertEqual([r["status"] for r in results], ["failed", "blocked", "unchecked"])
         self.assertEqual(self.states(), ["blocked", "blocked", "blocked"])
 
+    def test_adaptive_closed_parent_skips_dependency(self):
+        f = self.fixture
+        p = self.p
+        (p.base / "dependent.js").write_text("draft")
+        p.drive(p.create.replace("label", "dependent") + "q\n")
+        self.write(self.first, dict(self.next, id="dependent"), dict(self.next, after=[]))
+        f.rules("pending")
+        f.interrupt_first("interrupted")
+        out = p.drive(self.args.replace("continue", "adaptive").replace("allow other", "allow dependent\nallow other")
+                      .replace("start 2", "start 3"))
+        folder, = f.batch.iterdir()
+        rows = p.call("batch-status", p.store, folder.name)
+        self.assertEqual([r["status"] for r in rows], ["handoff_prepared", "blocked", "unchecked"], out[-1800:])
+        self.assertFalse((p.saved / "dependent/job/coding-consent.json").exists())
+        self.assertTrue((p.saved / "label-next/checkpoint.json").exists())
+        self.assertTrue((p.store / "other.json").exists())
+
     def test_keep_requires_real_decision_across_sessions(self):
         self.write(dict(self.first, gate="keep"), self.next)
         self.assertEqual(self.states(), ["ready", "blocked"])

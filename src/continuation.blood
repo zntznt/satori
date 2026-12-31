@@ -11,6 +11,11 @@ fn closed_without_answer(dir: str, seal: str) -> bool needs { std.sys.Fs } fails
 // created successor directory prevents two callers minting parallel jobs.
 fn continue_work(store: str, id: str, json: bool, preview: bool) -> u8
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    continue_for_batch(store, id, json, preview, "", "")?
+}
+
+fn continue_for_batch(store: str, id: str, json: bool, preview: bool, controller: str, consent: str) -> u8
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let next = "$id-next"
     let base = "$store.jobs"
     let dir = "$base/$next"
@@ -22,6 +27,7 @@ fn continue_work(store: str, id: str, json: bool, preview: bool) -> u8
     }
     let .Some(rows) = background_rows(store)? else { return invalid("inspect background work", json)? }
     for row in rows {
+        if digest(controller) && row.key == controller && row.jobs.contains(id) && !row.jobs.contains(next) { continue }
         if row.jobs.is_empty() || ((row.jobs.contains(id) || row.jobs.contains(next)) &&
             row.status != "finished" && !row.status.starts_with("stopped;")) {
             return invalid("background work pending", json)?
@@ -32,6 +38,8 @@ fn continue_work(store: str, id: str, json: bool, preview: bool) -> u8
     defer std.sys.Fs.close_quiet(move lock)
     std.sys.Fs.lock(lock, .Exclusive)?
     let .Some(d) = saved_job(store, id)? else { return invalid("invalid saved job", json)? }
+    if !controller.is_empty() && (!digest(controller) || !digest(consent) ||
+        fingerprint("$job/coding-consent.json")? != consent) { return invalid("batch consent changed", json)? }
     let packet = fingerprint("$job/packet.json")?
     if (d.assignment.version != "satori-assignment-v3" && !bound_order(d.assignment)) ||
         d.deadline <= now_s() + 80 || packet != hash(std.bytes.of_str(std.json.encode(d))) ||

@@ -205,7 +205,7 @@ schedule or changed evidence can require a fresh preview.
 jobs are previewed too, but run only if all earlier text gates pass.
 **satisfied** jobs are not repeated. **blocked** jobs show why they
 cannot run. One eligible job is enough for a scheduled batch. Choose
-**stop** or **continue**, preview each selected job and confirm the batch
+a continuity policy, preview each selected job and confirm the batch
 as below. A changed schedule stops the run. A skipped dependent has
 status **blocked** in `work batch-status` and consumes no turn.
 
@@ -229,11 +229,9 @@ review instead when one job depends on the verdict of another.
    for example `foil-study card-brief`. The list accepts 2–7 jobs and
    requires room for every review. Satori checks paths, not conceptual
    independence. No draft or conversation is passed to the next worker.
-3. Choose **stop** or **continue** for a failed text check. Both modes
-   stop if a submission fails, delivery is uncertain, inputs or check
-   definitions change, or a job can no longer be admitted. Without a
-   rule file, a successfully registered draft is **unchecked** and the
-   batch continues in either mode.
+3. Choose a continuity policy for this batch. This choice is part of
+   the saved plan, including when detached. For jobs without text rules,
+   a successfully registered draft counts as **unchecked** in every mode.
 4. Choose 3–10 minutes for the shared authorization window, bounded by
    each individual job deadline. Allow more than 80 seconds per turn
    plus time to review. All disclosures happen before the first send.
@@ -244,6 +242,38 @@ review instead when one job depends on the verdict of another.
    Cancelling before this point sends nothing. Each turn still gets fresh
    subscription and capacity checks. The batch never retries, approves a
    proposal or applies a change.
+
+### Continuity policy
+
+| Enter in W | Text check fails | Confirmed unsuccessful turn without an answer |
+| --- | --- | --- |
+| `stop` | Stop | Stop |
+| `continue` | Advance | Stop |
+| `handoff` | Stop | Save a successor and stop |
+| `advance` | Advance | Leave recovery to the owner and advance |
+| `adaptive` | Advance | Save a successor and advance |
+
+**Advance** only considers remaining jobs you already approved. A failed
+job does not satisfy any prerequisite. For example, if B needs A's text
+checks to pass and C is independent, `adaptive` can save A-next, skip B
+and run C. Declare dependencies in a schedule. Manually listed IDs are
+your assertion of independence.
+
+A [successor](portable-work.md#continue-after-a-confirmed-unsuccessful-turn)
+is a local checkpoint, **not another turn**. Open it from the overview or
+**J** to choose a provider and grant fresh approval. No automatic fallback,
+new spending or inherited check rules. A successor does not replace its
+parent in an existing schedule.
+
+Only an eligible, verified closure from this batch's own consent can
+trigger this behavior. All modes stop on uncertain delivery, admission
+failure or stale inputs. If recovery checks fail (including an unavailable
+`ID-next` name), inspect **J**. A stopped batch never restarts itself.
+**G** and `work batch-status` distinguish `handoff_prepared` from
+`closed_without_answer`. A finished controller means the approved list
+was processed, not that every assignment succeeded.
+
+### Detached batches
 
 For **detach**, use a session with a running systemd user manager,
 `XDG_RUNTIME_DIR` and one saved Codex route (`STORE.jobs/.codex.json`).
@@ -276,7 +306,7 @@ does not prove the service is still running. Check the active unit with
 collected. Use `work batches STORE --json` for controller states and
 `work batch-status STORE KEY --json` for per-job results.
 
-The local records in `STORE.batches/KEY` report historical text-rule
+The local records in `STORE.batches/KEY` report historical batch
 results (**passed**, **failed**, **unchecked**), not code correctness.
 **not_started** means no attempt recorded by this batch; **inspect** means
 an attempt has no confirmed result yet. Inspect **J** before acting.

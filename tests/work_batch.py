@@ -31,6 +31,46 @@ exec "$HOME/first" "$@"
         self.folder.mkdir(mode=0o700)
         self.batch = p.tmp / "owner workspace.batches"
 
+    def interrupt_first(self, mode="terminal_failed"):
+        wrapper = self.box.read_text()
+        self.p.fake_peer(mode)
+        self.box.replace(self.p.tmp / "first")
+        self.box.write_text(wrapper)
+        self.box.chmod(0o700)
+
+    def run_policy(self, mode, failure="terminal_failed"):
+        self.interrupt_first(failure)
+        out = self.p.drive(self.args.replace("stop", mode))
+        folder, = self.batch.iterdir()
+        rows = self.p.call("batch-status", self.p.store, folder.name)
+        self.assertEqual(json.loads((folder / "plan.json").read_text())["mode"], mode)
+        self.assertEqual((self.p.tmp / ("previous" if (self.p.tmp / "previous").exists() else "wire")).read_bytes().count(b'"method":"turn/start"'), 1)
+        self.assertFalse((self.p.saved / "label-next/job/coding-consent.json").exists())
+        return [r["status"] for r in rows], out
+
+    def test_handoff_then_pause(self):
+        states, out = self.run_policy("handoff")
+        self.assertEqual(states, ["handoff_prepared", "not_started"], out[-1500:])
+        self.assertTrue((self.p.saved / "label-next/checkpoint.json").exists())
+        self.assertFalse((self.other / "coding-consent.json").exists())
+
+    def test_advance_without_successor(self):
+        states, out = self.run_policy("advance")
+        self.assertEqual(states, ["closed_without_answer", "unchecked"], out[-1500:])
+        self.assertFalse((self.p.saved / "label-next").exists())
+        self.assertTrue((self.p.store / "other.json").exists())
+
+    def test_uncertain_stops_adaptive(self):
+        states, out = self.run_policy("adaptive", "after_ack")
+        self.assertEqual(states, ["inspect", "not_started"], out[-1500:])
+        self.assertFalse((self.p.saved / "label-next").exists())
+        self.assertFalse((self.other / "coding-consent.json").exists())
+
+    def test_old_continue_never_advances_on_interruption(self):
+        states, out = self.run_policy("continue")
+        self.assertEqual(states, ["inspect", "not_started"], out[-1500:])
+        self.assertFalse((self.p.saved / "label-next").exists())
+
     def rules(self, text):
         rule = dict(id="marker", metric="occurrences", literal=text, min=1, max=1)
         (self.folder / "label.json").write_text(json.dumps(dict(

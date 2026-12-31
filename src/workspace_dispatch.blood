@@ -165,6 +165,14 @@ fn preview_turn(store: str, d: Delivery, until: i64) -> Option<TurnPreview>
 
 fn submit_turn(plan: TurnPreview, d: Delivery) -> Option<str>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let grants: Vec<str> = []
+    submit_recorded(plan, d, mut grants)?
+}
+
+// A failed subprocess alone is not evidence of a failed provider turn.
+// Only this invocation's issued consent can identify a continuable attempt.
+fn submit_recorded(plan: TurnPreview, d: Delivery, mut grants: Vec<str>) -> Option<str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     let route = plan.route
     let home = plan.home
     let supervisor = "${plan.bin}/scripts/check-codex"
@@ -193,6 +201,7 @@ fn submit_turn(plan: TurnPreview, d: Delivery) -> Option<str>
         send("Approval unavailable. Inspect the saved job. No dispatch started.")?
         return .None
     }
+    grants.push(consent.clone())
     send("Starting contained supervisor. Keep this window open. No automatic retries.")?
     let cmd = std.sys.Command { program: supervisor.clone(), cwd: "/",
         args: ["--submit-contained", route.model.clone(), route.harness.clone(), job.clone(), consent.clone()],

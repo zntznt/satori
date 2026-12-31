@@ -118,7 +118,7 @@ fn controller_run(store: str, key: str, pin: str, dir: str) -> bool
     let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/plan.json", 16384)?
     let .Ok(batch) = try std.json.decode_bytes<BatchPlan>(raw.view_of()) else { return false }
     if hash(raw.view_of()) != key || batch.version != "workspace-batch-v1" || batch.items.is_empty() ||
-        batch.items.len() > 7 || (batch.mode != "stop" && batch.mode != "continue") { return false }
+        batch.items.len() > 7 || (batch_policy(batch.mode) is .None) { return false }
     let exe = std.sys.Fs.read_link("/proc/self/exe")?
     if !exe.ends_with("/satori") { return false }
     let bin = exe[0..exe.len()-7].clone()

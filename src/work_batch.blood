@@ -1,5 +1,23 @@
 namespace satori
 
+// These named presets are pinned by the batch digest. A new policy can
+// combine the same independent choices without changing historical runs.
+struct ContinuityPolicy {
+    advance_checks: bool,
+    advance_closed: bool,
+    prepare: bool,
+}
+
+fn batch_policy(mode: str) -> Option<ContinuityPolicy> {
+    if mode != "stop" && mode != "continue" && mode != "advance" &&
+        mode != "handoff" && mode != "adaptive" { return .None }
+    .Some(ContinuityPolicy {
+        advance_checks: mode == "continue" || mode == "advance" || mode == "adaptive",
+        advance_closed: mode == "advance" || mode == "adaptive",
+        prepare: mode == "handoff" || mode == "adaptive",
+    })
+}
+
 // An ordered list of independently disclosed, one-turn plans. The receipt
 // records what was selected. A background handoff separately binds the release and route.
 @derive(std.Json)
@@ -115,6 +133,9 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
         std.sys.Clock.sleep(std.time.millis(250))
     }
     if waiting { save_event(dir, "acquired", "true")? }
+    let .Some(policy) = batch_policy(batch.mode) else { return false }
+    let controller = hash(std.bytes.of_str(std.json.encode(batch)))
+    if dir != "$store.batches/$controller" { return false }
     let completed: Vec<str> = []
     for i in 0..batch.items.len() {
         let item = batch.items[i]
@@ -134,7 +155,21 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
         }
         send("Batch ${i+1}/${batch.items.len()} | ${item.id} | submitting one turn")?
         if !batch_attempt(dir, i, item)? { return false }
-        let .Some(consent) = submit_turn(plans[i], d)? else {
+        let grants: Vec<str> = []
+        let .Some(consent) = submit_recorded(plans[i], d, mut grants)? else {
+            if (policy.advance_closed || policy.prepare) && grants.len() == 1 &&
+                !std.sys.Fs.exists("$dir/stop")? && now_s() < item.expires &&
+                route_policy(store)? == plans[i].policy_pin &&
+                (batch_rules(store, item.id, plans[i].source)? ?? "invalid") == item.rules &&
+                (continue_for_batch(store, item.id, false, !policy.prepare, controller, grants[0]) ?? 2) == 0 {
+                let status = if policy.prepare { "handoff_prepared" } else { "closed_without_answer" }
+                save_event(dir, "result-$i", std.json.encode(status))?
+                send("Batch ${item.id} | $status | original turn spent. No provider switch or retry.")?
+                if policy.advance_closed {
+                    send("Checking remaining independent work. This job satisfies no dependencies.")?
+                    continue
+                }
+            }
             send("Batch stopped at ${item.id}. Inspect J before further action. No retry.")?
             return false
         }
@@ -150,7 +185,7 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
                 completed.push(hash(std.bytes.of_str("${e.revision}:${item.rules}:[]")))
             }
         }
-        if outcome == "inspect" || (outcome == "failed" && batch.mode == "stop") {
+        if outcome == "inspect" || (outcome == "failed" && !policy.advance_checks) {
             send("Batch stopped. Review ${item.id}. Remaining jobs not submitted.")?
             return false
         }
@@ -208,8 +243,10 @@ fn preview_batch(store: str, ids: Vec<str>, schedule: Option<ScheduleView>) -> b
         send("Choose 2 to 7 jobs with room in this workspace.")?
         return true
     }
-    let .Some(mode) = menu_input("On failed text checks: stop or continue (independent work only)")? else { return false }
-    if mode != "stop" && mode != "continue" { send("Cancelled.")?; return true }
+    send("Continuity | stop: pause on failure | continue: pass text mismatches only.\nFor a confirmed turn ending without an answer: handoff = save ID-next and pause; advance = move to independent jobs; adaptive = save and advance.\nAdvance and adaptive also continue on text mismatches. Uncertain delivery always stops. No retries or automatic provider changes.")?
+    let .Some(mode) = menu_input("Policy: stop, continue, handoff, advance or adaptive")? else { return false }
+    let .Some(policy) = batch_policy(mode) else { send("Cancelled.")?; return true }
+    let mismatch = if policy.advance_checks { "continue" } else { "stop" }
     let .Some(input) = menu_input("Shared authorization lifetime in minutes (3-10)")? else { return false }
     let minutes = scope_expiry(input)
     if minutes < 3 || minutes > 10 { send("Cancelled.")?; return true }
@@ -251,7 +288,7 @@ fn preview_batch(store: str, ids: Vec<str>, schedule: Option<ScheduleView>) -> b
         else {
             let raw = std.sys.Fs.read_regular_bounded_nofollow("$store.checks/$id.json", 16384)?
             if hash(raw.view_of()) != rules { send("Rules changed. Nothing sent.")?; return true }
-            send("Local text rules | $mode on mismatch: ${review_quote(raw.to_str() ?? "")}")?
+            send("Local text rules | $mismatch on mismatch: ${review_quote(raw.to_str() ?? "")}")?
         }
         let .Some(answer) = menu_input("Type allow $id to attest for this batch, otherwise cancel")? else { return false }
         if answer != "allow $id" { send("Batch cancelled. Nothing sent.")?; return true }
@@ -268,7 +305,7 @@ fn preview_batch(store: str, ids: Vec<str>, schedule: Option<ScheduleView>) -> b
         }
         for job in jobs { if !bound_order(job.assignment) { split = false } }
     }
-    send("Order: ${std.json.encode(ids)} | $mode on text mismatch. Only disclosed inputs will be sent.")?
+    send("Order: ${std.json.encode(ids)} | policy: $mode | $mismatch on text mismatch. Only disclosed inputs will be sent.")?
     if split {
         send("Optional: fanout ${ids.len()} starts one independent background service per job. Independent stops. Codex turns queue one at a time in this workspace. No retries.")?
     }
@@ -323,7 +360,7 @@ fn batch_status(store: str, key: str, json: bool) -> u8
     }
     let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/plan.json", 16384)?
     let .Ok(batch) = try std.json.decode_bytes<BatchPlan>(raw.view_of()) else { return invalid("invalid batch", json)? }
-    if hash(raw.view_of()) != key || batch.version != "workspace-batch-v1" ||
+    if batch_policy(batch.mode) is .None || hash(raw.view_of()) != key || batch.version != "workspace-batch-v1" ||
         batch.items.is_empty() || batch.items.len() > 7 { return invalid("invalid batch", json)? }
     let rows: Vec<BatchProgress> = []
     for i in 0..batch.items.len() {
@@ -348,6 +385,10 @@ fn batch_status(store: str, key: str, json: bool) -> u8
                 let data = std.sys.Fs.read_regular_bounded_nofollow(result, 64)?
                 let value = std.json.decode_bytes<str>(data.view_of()) ?? ""
                 if value == "passed" || value == "failed" || value == "unchecked" { status = value.clone() }
+                if batch_policy(batch.mode) is .Some(p) {
+                    if (value == "handoff_prepared" && p.prepare) ||
+                        (value == "closed_without_answer" && p.advance_closed && !p.prepare) { status = value.clone() }
+                }
             }
         } else if std.sys.Fs.exists(result)? { return invalid("missing batch attempt", json)? }
         rows.push(BatchProgress { id: item.id.clone(), status: status.clone() })
@@ -356,7 +397,7 @@ fn batch_status(store: str, key: str, json: bool) -> u8
     else {
         let controller = controller_status(dir)?
         if !controller.is_empty() { send("Background controller | $controller")? }
-        send("Batch | historical text checks only. Inspect J for uncertain delivery. No retry or approval.")?
+        send("Batch | policy: ${batch.mode} | historical results only. Inspect J for uncertain delivery. No retry or approval.")?
         for row in rows { send("${row.id} | ${row.status}")? }
     }
     0

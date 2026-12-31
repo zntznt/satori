@@ -34,7 +34,9 @@ Saving it does not send it or decide the original review.
 **Choose work by dependency:** [save an ordered schedule](docs/live-codex.md#schedule-work-by-dependency)
 and inspect it with `./satori work schedule STORE NAME`. In **W**, enter
 `@NAME` to preview eligible work. A blocked prerequisite holds its
-dependents, not unrelated jobs.
+dependents, not unrelated jobs. With the [adaptive policy](docs/live-codex.md#continuity-policy),
+a confirmed interruption without an answer saves a local successor while
+independent, preapproved jobs continue. Uncertain delivery stops the batch.
 
 **Check a route before sending:** `./satori work route STORE ID` explains
 the candidate or hold. [Workspace routing](docs/portable-work.md#choose-and-explain-a-workspace-route)

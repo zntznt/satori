@@ -83,6 +83,16 @@ echo '{"fleet":"pass","quota":"pass","memory":"pass","job_storage":"pass","press
         self.assertEqual([x["status"] for x in status], ["unchecked", "not_started"])
         self.assertFalse((self.batch.other / "coding-consent.json").exists())
 
+    def test_detached_adaptive_handoff(self):
+        self.batch.interrupt_first()
+        self.lines = self.lines.replace("stop", "adaptive")
+        self.start()
+        rows = self.release()
+        self.assertEqual([r["status"] for r in rows], ["handoff_prepared", "unchecked"])
+        self.assertTrue((self.p.saved / "label-next/checkpoint.json").exists())
+        self.assertFalse((self.p.saved / "label-next/job/coding-consent.json").exists())
+        self.assertTrue((self.p.store / "other.json").exists())
+
     def test_cooperative_stop(self):
         self.start()
         p = self.p
