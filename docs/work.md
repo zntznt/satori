@@ -398,7 +398,7 @@ There is no scheduler, merge, inference call, automatic retry or release.
 ## Scope and recovery
 
 The revision hashes names and bytes for `package.blood`, a flat `src/`
-of up to 64 Blood files and the four export inputs (1 MiB per file).
+of up to 96 Blood files and the four export inputs (1 MiB per file, 69 MiB total including the package).
 It includes uncommitted changes to those inputs, not unrelated repository
 files. Within each attempt, the runner copies those bytes into `RUN/build`, builds there and
 uses `RUN/changed` for the second probe. Keep these files available.

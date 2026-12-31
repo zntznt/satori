@@ -54,8 +54,12 @@ fn target_manifest(root: str, dest: str, base: str, replacement: str, target: st
     needs { std.sys.Fs } fails { std.sys.IoError } {
     let names: Vec<str> = ["package.blood", "examples/export/packet.json",
         "examples/export/candidate.csv", "examples/export/baseline.csv", "examples/export/fixture.json"]
+    // Allow smaller modules without raising the old 69 MiB aggregate ceiling.
+    let source_limit: u64 = 96
+    let fixed = names.len()
+    let total: u64 = 0
     for e in std.sys.Fs.list("$root/src")? {
-        if !(e.kind is .File) || !identifier(e.name) || !e.name.ends_with(".blood") || names.len() >= 69 { return "" }
+        if !(e.kind is .File) || !identifier(e.name) || !e.name.ends_with(".blood") || names.len() >= fixed + source_limit { return "" }
         names.push("src/${e.name}")
     }
     if !names.contains("src/satori.blood") || !names.contains(target) { return "" }
@@ -64,6 +68,8 @@ fn target_manifest(root: str, dest: str, base: str, replacement: str, target: st
     let proposed = ""
     for name in names {
         let bytes = std.sys.Fs.read_regular_bounded_nofollow("$root/$name", 1048576)?
+        total += bytes.len()
+        if total > 72351744 { return "" }
         let key = hash(bytes.view_of())
         manifest.push("$name $key\n")
         if !replacement.is_empty() {
