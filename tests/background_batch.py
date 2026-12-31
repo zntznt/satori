@@ -32,7 +32,7 @@ exit 1'''))
             time.sleep(0.1)
         self.fail(f"timed out waiting for {path.name}")
 
-    def start(self):
+    def start(self, first="label"):
         out = self.p.drive(self.lines)
         self.dir, = self.batch.batch.iterdir()
         self.assertIn("Handed to the user service manager", out[-1200:])
@@ -41,7 +41,7 @@ exit 1'''))
         self.assertFalse(self.p.wire.exists())
         row, = self.p.call("batches", self.p.store)
         self.assertEqual(row["key"], self.dir.name)
-        self.assertEqual(row["jobs"], ["label", "other"])
+        self.assertEqual(row["jobs"], [first, "other"])
         self.assertIn("claimed", row["status"])
         self.assertIn("Background | service active", self.p.drive("q\n"))
 
@@ -49,6 +49,19 @@ exit 1'''))
         (self.p.tmp / "go").touch()
         self.wait(self.dir / "finished.json")
         return self.p.call("batch-status", self.p.store, self.dir.name)
+
+    def test_detached_recovery_unblocks_preapproved_job(self):
+        p = self.p
+        self.lines = self.batch.prepared_successor().replace("start 2", "detach 2")
+        folder = p.tmp / "owner workspace.schedules"
+        folder.mkdir(mode=0o700)
+        (folder / "study.json").write_text(json.dumps(dict(version="work-schedule-v1", jobs=[
+            dict(id="label", gate="text", after=[]), dict(id="other", gate="keep", after=["label"])])))
+        self.start("label-next")
+        self.assertFalse((self.batch.other / "coding-consent.json").exists())
+        rows = self.release()
+        self.assertEqual([r["status"] for r in rows], ["passed", "unchecked"])
+        self.assertTrue((p.store / "other.json").exists())
 
     def test_after_exit_and_no_replay(self):
         self.start()

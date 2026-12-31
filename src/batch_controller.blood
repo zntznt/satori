@@ -142,7 +142,7 @@ fn controller_run(store: str, key: str, pin: str, dir: str) -> bool
             route: move selected, home: home.clone(), bin: bin.clone(),
             script: script.clone(), release: release.clone(), source: move source,
             reviewed: item.plan.clone(), expiry: item.expires }
-        if !batch_current(store, d, item, plan)? { return false }
+        if !batch_current(store, d, item, plan, batch_rule_id(batch.schedule, item.id))? { return false }
         jobs.push(d.clone())
         plans.push(move plan)
     }

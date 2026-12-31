@@ -38,7 +38,9 @@ dependents, not unrelated jobs. With the [adaptive policy](docs/live-codex.md#co
 a confirmed interruption without an answer saves a local successor while
 independent, preapproved jobs continue. Uncertain delivery stops the batch.
 A verified successor can [satisfy the original dependency](docs/live-codex.md#recovery-and-dependencies)
-without editing the schedule.
+without editing the schedule. Use **W → @NAME+** to [preapprove a prepared
+successor and its dependent work](docs/live-codex.md#preapprove-a-successor-and-dependent-work)
+in one bounded run.
 
 **Check a route before sending:** `./satori work route STORE ID` explains
 the candidate or hold. [Workspace routing](docs/portable-work.md#choose-and-explain-a-workspace-route)

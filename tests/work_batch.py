@@ -31,6 +31,20 @@ exec "$HOME/first" "$@"
         self.folder.mkdir(mode=0o700)
         self.batch = p.tmp / "owner workspace.batches"
 
+    def prepared_successor(self):
+        p = self.p
+        wrapper = self.box.read_text()
+        p.fake_peer("interrupted")
+        p.drive(p.submit + "q\n")
+        p.wire.rename(p.tmp / "original-turn")
+        p.call("continue", p.store, "label")
+        p.fake_peer("ok", "label-next")
+        self.box.replace(p.tmp / "first")
+        self.box.write_text(wrapper)
+        self.box.chmod(0o700)
+        self.rules("pending")
+        return self.args.replace("label other", "@study+").replace("allow label", "allow label-next")
+
     def interrupt_first(self, mode="terminal_failed"):
         wrapper = self.box.read_text()
         self.p.fake_peer(mode)

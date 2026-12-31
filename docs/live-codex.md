@@ -235,6 +235,34 @@ requested changes block it again. Refresh **W → @NAME** to authorize ready
 jobs. Recovery never edits the schedule, reopens a stopped batch, or
 forwards draft contents unless you separately bound a kept input.
 
+### Preapprove a successor and dependent work
+
+Use **W → @study+** to include verified, already prepared successors from
+`study.json`. No second schedule file is needed. Preview without sending
+with `./satori work schedule STORE study+ --json`. Plain `@study` never
+selects an unsent successor on behalf of its parent.
+
+For example, suppose `foil-study-next` is prepared, and `shader-plan`
+depends on `foil-study` passing its original text checks:
+
+1. Review the list. Expect `foil-study` ready via `foil-study-next` and
+   `shader-plan` conditional. Check for any other selected jobs.
+2. Choose the policy and a 3–10 minute window sufficient for the batch.
+   Inspect each disclosure. Approve the **actual** IDs with
+   `allow foil-study-next` and `allow shader-plan`.
+3. If these are the only two turns, confirm `detach 2` to leave the
+   workspace, or `start 2` to watch. The dependent can run without another
+   prompt only after this batch's own recovered draft passes the pinned
+   checks and the remaining inputs and approvals are still current.
+
+The successor uses **its own** Codex route and the **original node's**
+rules. A separate successor check file holds the job for individual review.
+A **keep** gate still needs an owner decision; its dependent is not
+preapproved here. No future successor, paid call, retry, new job, or
+automatic restart is covered. If another interruption creates a new
+checkpoint, review it separately. The usual seven-job and time limits
+apply. This mode does not split jobs into separate controllers.
+
 ## Work through a batch
 
 Use **W** on the main workspace screen to work through independent

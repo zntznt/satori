@@ -89,6 +89,68 @@ class Schedule(unittest.TestCase):
         self.write(self.first, dict(self.first, id=child, gate="keep"), self.next)
         self.assertEqual(self.states(), ["blocked", "blocked", "blocked"])
 
+    def test_opt_in_prepared_successor_and_dependent(self):
+        p, f = self.p, self.fixture
+        lines = f.prepared_successor()
+        self.assertEqual(self.states(), ["blocked", "blocked"])
+        rows = p.call("schedule", p.store, "study+")["rows"]
+        self.assertEqual([r["status"] for r in rows], ["ready", "conditional"])
+        self.assertEqual(rows[0]["recovered_by"], "label-next")
+        p.drive(lines.replace("allow other", "cancel"))
+        self.assertFalse(p.wire.exists())
+        out = p.drive(lines)
+        self.assertIn("Recovery: label-next for label", out)
+        self.assertIn("Registered other.", out, out[-1800:])
+        folder, = f.batch.iterdir()
+        status = p.call("batch-status", p.store, folder.name)
+        self.assertEqual([(r["id"], r["status"]) for r in status],
+                         [("label-next", "passed"), ("other", "unchecked")])
+        self.assertEqual(self.states(), ["satisfied", "blocked"])
+
+    def test_recovery_keeps_human_gate(self):
+        p, f = self.p, self.fixture
+        lines = f.prepared_successor()
+        self.write(dict(self.first, gate="keep"), self.next)
+        rows = p.call("schedule", p.store, "study+")["rows"]
+        self.assertEqual([r["status"] for r in rows], ["ready", "blocked"])
+        out = p.drive(lines.replace("allow other\nstart 2", "start 1"))
+        self.assertIn("Registered label-next.", out)
+        self.assertFalse((f.other / "coding-consent.json").exists())
+        self.assertEqual(self.states(), ["blocked", "blocked"])
+
+    def test_successor_mismatch_cannot_release_dependent(self):
+        f = self.fixture
+        lines = f.prepared_successor()
+        f.rules("absent")
+        out = self.p.drive(lines.replace("stop", "continue"))
+        self.assertIn("Batch label-next | failed", out)
+        self.assertIn("Skipped other", out)
+        self.assertFalse((f.other / "coding-consent.json").exists())
+
+    def test_separate_rules_or_broken_chain_hold_successor(self):
+        p, f = self.p, self.fixture
+        f.prepared_successor()
+        rules = f.folder / "label-next.json"
+        rules.write_bytes((f.folder / "label.json").read_bytes())
+        for i in range(2):
+            rows = p.call("schedule", p.store, "study+")["rows"]
+            self.assertEqual([r["status"] for r in rows], ["blocked", "blocked"])
+            if not i:
+                rules.unlink()
+                (p.saved / "label-next/checkpoint.json").write_text("{}")
+        self.assertFalse(p.wire.exists())
+
+    def test_late_successor_not_covered(self):
+        f = self.fixture
+        lines = f.prepared_successor()
+        f.interrupt_first()
+        out = self.p.drive(lines.replace("stop", "adaptive"))
+        self.assertIn("Skipped other", out, out[-1800:])
+        self.assertFalse((f.other / "coding-consent.json").exists())
+        new = self.p.saved / "label-next-next"
+        self.assertTrue((new / "checkpoint.json").exists())
+        self.assertFalse((new / "job/coding-consent.json").exists())
+
     def test_success_unlocks_child(self):
         self.fixture.rules("pending")
         self.assertEqual(self.states(), ["ready", "conditional"])

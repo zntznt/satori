@@ -65,18 +65,35 @@ fn batch_rules(store: str, id: str, source: str) -> Option<str>
     .Some("")
 }
 
-fn batch_current(store: str, d: Delivery, item: BatchItem, plan: TurnPreview) -> bool
+// A recovered turn uses its own packet, route and consent, but the
+// original prerequisite's rules. Never import a different successor rule.
+fn batch_rule_id(schedule: Option<ScheduleView>, id: str) -> str {
+    if schedule is .Some(view) {
+        for row in view.rows {
+            if (row.recovered_by ?? "") == id { return row.id.clone() }
+        }
+    }
+    id.clone()
+}
+
+fn selected_rules(store: str, id: str, rules_id: str, source: str) -> Option<str>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if id != rules_id && std.sys.Fs.exists("$store.checks/$id.json")? { return .None }
+    batch_rules(store, rules_id, source)?
+}
+
+fn batch_current(store: str, d: Delivery, item: BatchItem, plan: TurnPreview, rules_id: str) -> bool
     needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     if route_policy(store)? != plan.policy_pin { return false }
     let .Some(current) = batch_ready(store, item.id)? else { return false }
-    let .Some(rules) = batch_rules(store, item.id, plan.source)? else { return false }
+    let .Some(rules) = selected_rules(store, item.id, rules_id, plan.source)? else { return false }
     if rules != item.rules || now_s() + 80 >= item.expires ||
         std.json.encode(current) != std.json.encode(d) { return false }
     let .Some(page) = menu_snapshot(store, "")? else { return false }
     page.rows.len() < 64
 }
 
-fn batch_result(store: str, item: BatchItem, d: Delivery, consent: str) -> str
+fn batch_result(store: str, item: BatchItem, d: Delivery, consent: str, rules_id: str) -> str
     needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let .Some(page) = menu_snapshot(store, item.id)? else { return "inspect" }
     let .Some(entry) = page.entry else { return "inspect" }
@@ -84,10 +101,10 @@ fn batch_result(store: str, item: BatchItem, d: Delivery, consent: str) -> str
     if entry.job != d.job || review.row.health != "current" ||
         fingerprint("${d.job}/coding-consent.json")? != consent { return "inspect" }
     let .Some(source) = coding_source(d.root, d.assignment.file)? else { return "inspect" }
-    let .Some(rules) = batch_rules(store, item.id, source)? else { return "inspect" }
+    let .Some(rules) = selected_rules(store, item.id, rules_id, source)? else { return "inspect" }
     if rules != item.rules { return "inspect" }
     if rules.is_empty() { return "unchecked" }
-    let .Some(report) = review_text(store, entry, "$store.checks/${item.id}.json")? else { return "inspect" }
+    let .Some(report) = review_text(store, entry, "$store.checks/$rules_id.json")? else { return "inspect" }
     if report.rules != item.rules { return "inspect" }
     send(text_summary(report))?
     report.status.clone()
@@ -140,6 +157,7 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
     for i in 0..batch.items.len() {
         let item = batch.items[i]
         let d = jobs[i]
+        let rules_id = batch_rule_id(batch.schedule, item.id)
         if batch.schedule is .Some(schedule) {
             let gate = schedule_gate(store, schedule, item.id, completed)?
             if gate == "blocked" {
@@ -149,7 +167,7 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
             }
             if gate != "ready" { send("Schedule or evidence changed. Stopped before ${item.id}.")?; return false }
         }
-        if !batch_current(store, d, item, plans[i])? {
+        if !batch_current(store, d, item, plans[i], rules_id)? {
             send("Stopped before ${item.id}: job, rules, workspace or deadline changed. Remaining jobs not submitted.")?
             return false
         }
@@ -160,7 +178,7 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
             if (policy.advance_closed || policy.prepare) && grants.len() == 1 &&
                 !std.sys.Fs.exists("$dir/stop")? && now_s() < item.expires &&
                 route_policy(store)? == plans[i].policy_pin &&
-                (batch_rules(store, item.id, plans[i].source)? ?? "invalid") == item.rules &&
+                (selected_rules(store, item.id, rules_id, plans[i].source)? ?? "invalid") == item.rules &&
                 (continue_for_batch(store, item.id, false, !policy.prepare, controller, grants[0]) ?? 2) == 0 {
                 let status = if policy.prepare { "handoff_prepared" } else { "closed_without_answer" }
                 save_event(dir, "result-$i", std.json.encode(status))?
@@ -174,15 +192,21 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
             return false
         }
         if !job_result(store, d, true)? { return false }
-        let outcome = batch_result(store, item, d, consent) ?? "inspect"
+        let outcome = batch_result(store, item, d, consent, rules_id) ?? "inspect"
         save_event(dir, "result-$i", std.json.encode(outcome))?
         send("Batch ${item.id} | $outcome")?
-        if batch.schedule is .Some(_) {
+        if batch.schedule is .Some(snapshot) {
             if outcome == "passed" {
                 let .Some(page) = menu_snapshot(store, item.id)? else { return false }
                 let .Some(e) = page.entry else { return false }
                 if e.job != d.job { return false }
-                completed.push(hash(std.bytes.of_str("${e.revision}:${item.rules}:[]")))
+                let proof = hash(std.bytes.of_str("${e.revision}:${item.rules}:[]"))
+                for prior in snapshot.rows {
+                    if (prior.recovered_by ?? "") == item.id {
+                        proof = hash(std.bytes.of_str("${prior.pin}:$proof"))
+                    }
+                }
+                completed.push(move proof)
             }
         }
         if outcome == "inspect" || (outcome == "failed" && !policy.advance_checks) {
@@ -210,7 +234,7 @@ fn menu_batch(store: str) -> bool
     available.sort()
     for name in available { send(name)? }
     if available.is_empty() { send("Need at least two saved jobs for a manual batch, or one eligible scheduled job.")?; return true }
-    let .Some(line) = menu_input("Saved IDs separated by spaces or @schedule (blank cancels)")? else { return false }
+    let .Some(line) = menu_input("Saved IDs, @schedule, or @schedule+ to include prepared successors (blank cancels)")? else { return false }
     if line.is_empty() { return true }
     let ids: Vec<str> = []
     let schedule: Option<ScheduleView> = .None
@@ -220,8 +244,11 @@ fn menu_batch(store: str) -> bool
             return true
         }
         show_schedule(view)?
+        if view.name.ends_with("+") {
+            send("Include verified, already prepared successors only. No future jobs, automatic retries or paid fallback. Keep gates still require your decision.")?
+        }
         for row in view.rows {
-            if row.status == "ready" || row.status == "conditional" { ids.push(row.id.clone()) }
+            if row.status == "ready" || row.status == "conditional" { ids.push((row.recovered_by ?? row.id).clone()) }
         }
         if ids.is_empty() { send("No eligible scheduled jobs.")?; return true }
         schedule = .Some(move view)
@@ -280,13 +307,17 @@ fn preview_batch(store: str, ids: Vec<str>, schedule: Option<ScheduleView>) -> b
         let id = a.id
         send("Batch job $id | ${review_quote(d.root)}\nObjective: ${review_quote(a.objective)}\nConstraints: ${review_quote(a.constraints)}\nAcceptance: ${review_quote(a.acceptance)}")?
         let .Some(plan) = preview_turn(store, d, end)? else { send("Batch cancelled. Nothing sent.")?; return true }
-        let .Some(rules) = (batch_rules(store, id, plan.source) ?? .None) else {
+        let rules_id = batch_rule_id(schedule, id)
+        if rules_id != id {
+            send("Recovery: $id for $rules_id | original checks, fresh approval. Dependent turns require their own approval and a passed gate.")?
+        }
+        let .Some(rules) = (selected_rules(store, id, rules_id, plan.source) ?? .None) else {
             send("Invalid text checks for $id. Nothing sent.")?
             return true
         }
         if rules.is_empty() { send("No text rules. A registered draft advances the batch unchecked.")? }
         else {
-            let raw = std.sys.Fs.read_regular_bounded_nofollow("$store.checks/$id.json", 16384)?
+            let raw = std.sys.Fs.read_regular_bounded_nofollow("$store.checks/$rules_id.json", 16384)?
             if hash(raw.view_of()) != rules { send("Rules changed. Nothing sent.")?; return true }
             send("Local text rules | $mismatch on mismatch: ${review_quote(raw.to_str() ?? "")}")?
         }
@@ -299,7 +330,7 @@ fn preview_batch(store: str, ids: Vec<str>, schedule: Option<ScheduleView>) -> b
     // across them or launch a consumer whose prerequisites are conditional.
     let split = false
     if schedule is .Some(view) {
-        split = mode == "continue" && ids.len() > 1
+        split = !view.name.ends_with("+") && mode == "continue" && ids.len() > 1
         for row in view.rows {
             if ids.contains(row.id) && (row.status != "ready" || row.gate != "keep") { split = false }
         }
@@ -318,7 +349,7 @@ fn preview_batch(store: str, ids: Vec<str>, schedule: Option<ScheduleView>) -> b
     latest = now_s()
     for i in 0..items.len() {
         latest += 80
-        if latest >= items[i].expires || !batch_current(store, jobs[i], items[i], plans[i])? {
+        if latest >= items[i].expires || !batch_current(store, jobs[i], items[i], plans[i], batch_rule_id(schedule, items[i].id))? {
             send("Batch changed or insufficient time. Nothing sent.")?
             return true
         }
