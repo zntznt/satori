@@ -1,6 +1,13 @@
 # Pilot roadmap
 
-## Next build: verify a Satori change
+## Proposed release: unattended objective completion
+
+[Delivery plan and release criteria](backlog-workspace-plan.md). Start with
+one engineering decision. Measure useful work while away and the effort to
+recover the decision, not the number of workspace controls. This proposal
+does not expand provider or execution permissions.
+
+## Earlier build: verify a Satori change
 
 **[Increments 1–3 are available](work.md#resume-a-beforefix-comparison).** Let an owner leave one real change to be
 checked, close the session and return to one decision. Build this in Blood
