@@ -124,7 +124,8 @@ fn menu_jobs(store: str) -> bool
     if hosted_revision(a) {
         let .Some(r) = (frozen_revision(d.job) ?? .None) else { send("Missing revision context.")?; return true }
         if !(revision_current(d, r) ?? false) { send("Parent review changed. No dispatch.")?; return true }
-        let kind = if r.request.is_empty() { "Reviewer feedback" } else { "Recorded change request" }
+        let kind = if guided_revision(a) { "Owner-selected reviewer follow-up" }
+            else if r.request.is_empty() { "Reviewer feedback" } else { "Recorded change request" }
         send("Revision of ${r.parent} | $kind: ${review_quote(r.feedback)}")?
     }
     let can_select = check_source(a.file)

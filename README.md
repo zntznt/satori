@@ -27,7 +27,9 @@ the full comparison only; no manual request ID or fallback choice is needed.
 
 **Get a second opinion:** open a current draft awaiting review and press
 **A** to [ask a fresh Codex session a specific question](docs/live-codex.md#ask-a-reviewer).
-Read its reasoning in the review or briefing. The decision stays yours.
+Read its reasoning in the review or briefing. On an eligible **revise** or
+**uncertain** finding, press **G** to [prepare a linked revision](docs/live-codex.md#turn-a-finding-into-a-revision).
+Saving it does not send it or decide the original review.
 
 **Respond to a situation:** [preview and record a local intervention](docs/worker-dispatch.md#record-an-owner-intervention). Keep a draft, request changes, add context, defer or resume.
 

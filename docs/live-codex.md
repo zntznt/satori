@@ -94,6 +94,41 @@ slot per frozen review. If the source is stale, the response changes other
 bytes, or evidence cannot be validated, do not rely on a verdict. Inspect
 the private job rather than retrying a spent turn.
 
+## Turn a finding into a revision
+
+On an unanswered Codex review, **G** is available for a **revise** or
+**uncertain** opinion when the saved parent and revision slot are eligible.
+Use this to act on a finding without asking the reviewer to rewrite the
+draft or recording a decision on your behalf.
+
+1. Read the quoted reason as an unverified claim. Type `use` to forward it
+   exactly, or write the feedback you want the worker to receive instead.
+   Feedback must fit one nonblank line of 1,536 bytes. Blank cancels.
+   The review question and private history are not automatically forwarded.
+2. Compare the finding with the existing constraints. Type `keep` to
+   preserve them. If they prevent the fix, type `replace` and supply the
+   **complete** constraints for the child. Restate any limits you need to
+   preserve. Only this field can change: the objective, acceptance criteria,
+   target and original source stay fixed.
+3. Review the child brief, choose a lifetime and type `yes` to save
+   locally. This occupies the same single `ID-rev` slot as **J → F**.
+   Neither the current draft nor its decision history changes.
+4. Open **J → ID-rev** to inspect the new assignment. Dispatch requires a
+   fresh confirmation. The saved reviewer evidence, selected feedback and
+   child assignment must still match. A changed parent decision or missing
+   reviewer evidence can block dispatch. No parent permission carries over.
+
+For example, a reviewer might find that two allowed phrasings both omit
+a necessary keystroke. To permit a third phrasing without broadening the
+target, replace the wording restriction with “Change only the message;
+include the verified key and preserve all behavior.” If the objective or
+acceptance criteria themselves need changing, start a new assignment.
+
+A **meets** opinion does not offer **G**. For an existing owner change
+request use **J → F**; the owner's recorded feedback takes precedence.
+The [linked revision limits](#carry-feedback-into-a-linked-revision-5d6b)
+also apply here.
+
 ## Checked dispatch
 
 Use **J → job ID → V** for a new assignment on the installed Codeboy
@@ -259,8 +294,8 @@ not answer the owner review. No private notes, reference files or unrelated
 history are included. Do not include secrets in feedback.
 
 Review the feedback, supply a new lifetime and confirm the local save.
-Open **J** and select `ID-rev` to inspect the child. Only **D** followed by
-a fresh plan and explicit confirmation can submit it. The same contained
+Open **J** and select `ID-rev` to inspect the child. Submission requires a fresh
+plan and explicit confirmation. Use **D** for send-only dispatch. The same contained
 adapter, subscription controls, capacity gate and one-shot reservation apply.
 An earlier decision, plan, consent, or worker session is never reused as a grant.
 

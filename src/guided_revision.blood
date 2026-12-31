@@ -1,0 +1,49 @@
+namespace satori
+
+fn actionable(f: ReviewerFinding) -> bool {
+    digest(f.revision) && (f.verdict == "revise" || f.verdict == "uncertain")
+}
+
+// Keep the provenance local. Neither the question nor the raw model answer
+// belongs in the outgoing payload unless the owner selects it as feedback.
+@derive(std.Json)
+struct GuidancePin {
+    reviewer: str,
+    assignment: str,
+    context: str,
+}
+
+fn guidance_pin(f: ReviewerFinding, a: WorkAssignment, r: RevisionContext) -> str {
+    std.json.encode(GuidancePin { reviewer: f.revision.clone(),
+        assignment: hash(std.bytes.of_str(std.json.encode(a))),
+        context: hash(std.bytes.of_str(std.json.encode(r))) })
+}
+
+fn prepare_guided(store: str, entry: Registration, f: ReviewerFinding) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(parent) = saved_job(store, entry.id)? else { send("Missing saved parent.")?; return true }
+    let .Some(context) = revision_input(store, parent, "")? else {
+        send("Need a current, eligible parent and a complete changed span up to 16 KiB per side.")?
+        return true
+    }
+    if context.review != entry.revision || !context.request.is_empty() || !actionable(f) {
+        send("Review changed. Inspect the current decision.")?
+        return true
+    }
+    let a = revised_order(parent.assignment)
+    a.version = "satori-guided-revision-v1"
+    send("Reviewer says ${f.verdict}. This is not an owner decision. Check the finding before forwarding.\nUnverified finding: ${review_quote(f.reason)}")?
+    let .Some(note) = menu_input("Write replacement feedback, or type use to forward the quoted finding (blank cancels)")? else { return false }
+    let feedback = if note == "use" { f.reason.clone() } else { note.clone() }
+    if !order_text(feedback) { send("Cancelled. Write one line up to 1536 bytes.")?; return true }
+    context.feedback = feedback.clone()
+    send("Existing constraints: ${review_quote(a.constraints)}\nIf they prevent this fix, only you can replace them for the child. Objective, acceptance, target and original source stay fixed.")?
+    let .Some(scope) = menu_input("Type keep or replace (blank cancels)")? else { return false }
+    if scope == "replace" {
+        let .Some(value) = menu_input("Complete new constraints for this revision")? else { return false }
+        a.constraints = value.clone()
+    } else if scope != "keep" { return true }
+    if !valid_assignment(a) { send("Invalid constraints or assignment size. Nothing saved.")?; return true }
+    send("Objective: ${review_quote(a.objective)}\nChild constraints: ${review_quote(a.constraints)}\nAcceptance: ${review_quote(a.acceptance)}")?
+    save_revision(store, parent, a, context, "", .Some(f.clone()))?
+}

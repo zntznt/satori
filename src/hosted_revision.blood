@@ -15,7 +15,9 @@ struct RevisionContext {
     request: str,
 }
 
-fn hosted_revision(a: WorkAssignment) -> bool { a.version == "satori-revision-v1" }
+fn guided_revision(a: WorkAssignment) -> bool { a.version == "satori-guided-revision-v1" }
+
+fn hosted_revision(a: WorkAssignment) -> bool { a.version == "satori-revision-v1" || guided_revision(a) }
 
 fn frozen_revision(job: str) -> Option<RevisionContext> needs { std.sys.Fs } fails { std.sys.IoError } {
     let path = "$job/revision.json"
@@ -74,7 +76,18 @@ fn revision_current(d: Delivery, r: RevisionContext) -> bool needs { std.sys.Fs 
     if !clean_location(d.job) || !d.job.ends_with(tail) || d.job.len() <= tail.len() { return false }
     let store = d.job[0..d.job.len() - tail.len()].clone()
     let .Some(parent) = saved_job(store, r.parent)? else { return false }
-    if parent.root != d.root || std.json.encode(revised_order(parent.assignment)) != std.json.encode(d.assignment) { return false }
+    let order = revised_order(parent.assignment)
+    if guided_revision(d.assignment) {
+        if !r.request.is_empty() { return false }
+        let entry = Registration { id: r.parent.clone(), job: parent.job.clone(), revision: r.review.clone() }
+        let finding = read_opinion(store, entry)?
+        if !actionable(finding) || !plain_file("${d.job}/guidance.json")? { return false }
+        let pin = guidance_pin(finding, d.assignment, r)
+        if fingerprint("${d.job}/guidance.json")? != hash(std.bytes.of_str(pin)) { return false }
+        order.version = d.assignment.version.clone()
+        order.constraints = d.assignment.constraints.clone()
+    }
+    if parent.root != d.root || std.json.encode(order) != std.json.encode(d.assignment) { return false }
     let .Some(expected) = revision_input(store, parent, r.feedback)? else { return false }
     std.json.encode(expected) == std.json.encode(r)
 }
@@ -122,6 +135,15 @@ fn offer_revision(store: str, parent: Delivery) -> bool
         if !order_text(note) { send("Cancelled. Use one line up to 1536 bytes.")?; return true }
         context.feedback = note.clone()
     }
+    save_revision(store, parent, a, context, selected, .None)?
+}
+
+fn save_revision(store: str, parent: Delivery, a: WorkAssignment, context: RevisionContext,
+    selected: str, finding: Option<ReviewerFinding>) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let id = a.id
+    let dir = "$store.jobs/$id"
+    let r = context
     send("Revision $id | original file ${a.file} | previous proposal ${r.proposal}\nFeedback: ${review_quote(context.feedback)}\nIncludes the previous changed lines. No approval or worker contact.")?
     let .Some(minutes) = menu_input("New job lifetime in minutes (10 to 525600; blank cancels)")? else { return false }
     let duration = std.json.decode<i64>(minutes) ?? 0
@@ -142,12 +164,25 @@ fn offer_revision(store: str, parent: Delivery) -> bool
         }
         if !found { send("Comparison changed. Nothing saved.")?; return true }
     }
+    if finding is .Some(f) {
+        let entry = Registration { id: r.parent.clone(), job: parent.job.clone(), revision: r.review.clone() }
+        let latest = read_opinion(store, entry)?
+        if latest.revision != f.revision || !actionable(latest) {
+            send("Reviewer evidence changed. Nothing saved.")?
+            return true
+        }
+    }
+    if std.sys.Fs.exists(dir)? || std.sys.Fs.exists("$store/$id.json")? {
+        send("Revision slot already occupied. Nothing saved.")?
+        return true
+    }
     std.sys.Fs.create_dir_mode(dir, 448)?
     save_event(dir, "assignment", std.json.encode(a))?
     std.sys.Fs.create_dir_mode("$dir/job", 448)?
     let deadline = now_s() + duration * 60
     let prepared = workspace_call(["work", "prepare", parent.root.clone(), "$dir/assignment.json", "$dir/job", "native", "$deadline"])?
     if prepared.is_empty() { send("Could not prepare revision. Inspect the saved folder.")?; return true }
+    if finding is .Some(f) { save_event("$dir/job", "guidance", guidance_pin(f, a, context))? }
     save_event("$dir/job", "revision", std.json.encode(context))?
     send("Saved $id. Select it under J for separate approval. Nothing sent.")?
     true
