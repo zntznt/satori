@@ -41,6 +41,18 @@ class Continuation(unittest.TestCase):
         self.assertEqual(sent, p.wire.read_bytes())
         self.assertEqual(c.budget()["held_microusd"], 320000)
 
+        schedules = p.tmp / "owner workspace.schedules"
+        schedules.mkdir(mode=0o700)
+        checks = p.tmp / "owner workspace.checks"
+        checks.mkdir(mode=0o700)
+        (schedules / "study.json").write_text(json.dumps(dict(version="work-schedule-v1", jobs=[
+            dict(id="label", gate="text", after=[]), dict(id="other", gate="keep", after=["label"])])))
+        (checks / "label.json").write_text(json.dumps(dict(version="text-rules-v1", id="wording",
+            checks=[dict(id="word", metric="occurrences", literal="pending", min=1, max=1)])))
+        rows = p.call("schedule", p.store, "study")["rows"]
+        self.assertEqual([r["status"] for r in rows], ["satisfied", "ready"])
+        self.assertEqual(rows[0]["recovered_by"], "label-next")
+
     def test_menu_defer_and_resume(self):
         p = self.p
         self.stop("interrupted")

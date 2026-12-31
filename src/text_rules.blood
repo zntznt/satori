@@ -110,7 +110,7 @@ fn review_text(store: str, entry: Registration, path: str) -> Option<TextReport>
     let .Some(info) = inspect_locked(store, job, 4096)? else { return .None }
     if info.revision != entry.revision || info.view.base_state != "current" { return .None }
     let r = info.view.review
-    let file = if info.view.launch == "contained_codex" { "target.txt" } else { r.file.clone() }
+    let file = if info.view.launch == "contained_codex" || info.view.launch == "deepseek_api" { "target.txt" } else { r.file.clone() }
     let original = std.sys.Fs.read_regular_bounded_nofollow("$job/delivery/source/$file", 131072)?
     let raw = std.sys.Fs.read_regular_bounded_nofollow("$job/inbox/proposal.json", 1048576)?
     if hash(raw.view_of()) != r.proposal { return .None }

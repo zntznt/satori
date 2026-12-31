@@ -26,6 +26,69 @@ class Schedule(unittest.TestCase):
         view = self.p.call("schedule", self.p.store, "study")
         return [row["status"] for row in view["rows"]]
 
+    def recover(self, twice=False):
+        p = self.p
+        p.fake_peer("interrupted")
+        p.drive(p.submit + "q\n")
+        child = p.call("continue", p.store, "label")["id"]
+        self.assertEqual(self.states(), ["blocked", "blocked"])
+        if twice:
+            p.drive("j\nlabel-next\nd\nsend label-next\nq\n")
+            child = p.call("continue", p.store, child)["id"]
+        p.fake_peer("ok", child)
+        out = p.drive(f"j\n{child}\nd\nsend {child}\nq\n")
+        self.assertIn(f"Registered {child}.", out)
+        return child
+
+    def test_recovered_text_gate_uses_original_rules_and_launches(self):
+        self.fixture.rules("pending")
+        original = self.path.read_bytes()
+        child = self.recover()
+        p = self.p
+        view = p.call("schedule", p.store, "study")
+        self.assertEqual(view["rows"][0]["recovered_by"], child)
+        self.assertEqual(self.states(), ["satisfied", "ready"])
+        self.assertFalse((self.fixture.other / "coding-consent.json").exists())
+        self.fixture.rules("absent")
+        self.assertEqual(self.states(), ["blocked", "blocked"])
+        self.fixture.rules("pending")
+        p.fake_peer("ok", "other")
+        out = p.drive("w\n@study\nstop\n10\nallow other\nstart 1\nq\n")
+        self.assertIn("label | satisfied via label-next", out)
+        self.assertIn("Registered other.", out)
+        self.assertEqual(original, self.path.read_bytes())
+
+    def test_keep_successor_decision_unlocks_link(self):
+        self.write(dict(self.first, gate="keep"), self.next)
+        self.recover()
+        p = self.p
+        self.assertEqual(self.states(), ["blocked", "blocked"])
+        out = p.drive("1\n1\nLooks good\nyes\nq\n")
+        self.assertIn("@study -> other | Keep draft: ready", out)
+        self.assertIn("@study -> other | ready", out)
+        self.assertEqual(self.states(), ["satisfied", "ready"])
+        self.assertFalse((self.fixture.other / "coding-consent.json").exists())
+        p.file.write_text("source changed")
+        self.assertEqual(self.states(), ["blocked", "blocked"])
+
+    def test_chain_rechecks_each_link(self):
+        self.fixture.rules("pending")
+        child = self.recover(twice=True)
+        self.assertEqual(self.states(), ["satisfied", "ready"])
+        for f in [self.p.job / "guard-end.json", self.p.saved / "label-next/continuation.json",
+                  self.p.saved / child / "checkpoint.json"]:
+            original = f.read_bytes()
+            f.write_text("{}")
+            self.assertEqual(self.states(), ["blocked", "blocked"])
+            f.write_bytes(original)
+        self.assertEqual(self.states(), ["satisfied", "ready"])
+
+    def test_successor_explicitly_scheduled_is_not_counted_twice(self):
+        self.fixture.rules("pending")
+        child = self.recover()
+        self.write(self.first, dict(self.first, id=child, gate="keep"), self.next)
+        self.assertEqual(self.states(), ["blocked", "blocked", "blocked"])
+
     def test_success_unlocks_child(self):
         self.fixture.rules("pending")
         self.assertEqual(self.states(), ["ready", "conditional"])

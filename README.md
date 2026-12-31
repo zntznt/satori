@@ -37,6 +37,8 @@ and inspect it with `./satori work schedule STORE NAME`. In **W**, enter
 dependents, not unrelated jobs. With the [adaptive policy](docs/live-codex.md#continuity-policy),
 a confirmed interruption without an answer saves a local successor while
 independent, preapproved jobs continue. Uncertain delivery stops the batch.
+A verified successor can [satisfy the original dependency](docs/live-codex.md#recovery-and-dependencies)
+without editing the schedule.
 
 **Check a route before sending:** `./satori work route STORE ID` explains
 the candidate or hold. [Workspace routing](docs/portable-work.md#choose-and-explain-a-workspace-route)

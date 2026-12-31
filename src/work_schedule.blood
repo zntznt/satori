@@ -25,6 +25,7 @@ struct ScheduleRow {
     status: str,
     reason: str,
     pin: str,
+    recovered_by: Option<str>,
 }
 
 @derive(std.Json)
@@ -36,18 +37,70 @@ struct ScheduleView {
 
 fn waiting_for_keep() -> str { "waiting for owner to keep draft" }
 
+struct RecoveredReview { id: str, lineage: str, }
+
+// Follow only published local continuations. Each hop adds "-next" to
+// a bounded identifier. A name, checkpoint or batch result alone is not
+// evidence that the original prerequisite was fulfilled.
+fn recovered_review(store: str, original: str, spec: WorkSchedule) -> Option<RecoveredReview>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let id = original.clone()
+    let lineage = ""
+    loop {
+        let next = "$id-next"
+        if !identifier(next) || !owner_dir("$store.jobs/$id")? || !linked_successor(store, id)? { return .None }
+        for named in spec.jobs { if named.id == next { return .None } }
+        let .Some(parent) = saved_job(store, id)? else { return .None }
+        let packet = fingerprint("${parent.job}/packet.json")?
+        let .Some(previous) = closed_task(parent, packet)? else { return .None }
+        let .Some(child) = saved_job(store, next)? else { return .None }
+        let expected = parent.assignment.clone()
+        expected.id = next.clone()
+        if child.deadline != parent.deadline || std.json.encode(expected) != std.json.encode(child.assignment) ||
+            (!bound_order(expected) && parent.root != child.root) { return .None }
+        let .Some(task) = adapter_task(child)? else { return .None }
+        if std.json.encode(task.context) != std.json.encode(previous.context) || task.source != previous.source { return .None }
+        let key = fingerprint("${child.job}/packet.json")?
+        let checkpoint = hash(std.bytes.of_str(checkpoint_body(child, task, key)))
+        let dir = "$store.jobs/$next"
+        if key != hash(std.bytes.of_str(std.json.encode(child))) ||
+            fingerprint("$dir/checkpoint.json")? != checkpoint { return .None }
+        let link = fingerprint("$dir/continuation.json")?
+        lineage = hash(std.bytes.of_str("$lineage:$link:$checkpoint"))
+        if std.sys.Fs.exists("$store/$next.json")? {
+            return .Some(RecoveredReview { id: next.clone(), lineage: move lineage })
+        }
+        id = next.clone()
+    }
+}
+
 // "keep" is only a sequencing signal explicitly chosen by the schedule
 // author. Neither gate is a grant to run a job or accept its result.
-fn schedule_state(store: str, job: ScheduleJob, earlier: Vec<ScheduleRow>) -> ScheduleRow
+fn schedule_state(store: str, job: ScheduleJob, earlier: Vec<ScheduleRow>, spec: WorkSchedule) -> ScheduleRow
     needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let id = job.id
     let row = ScheduleRow { id: id.clone(), after: job.after.clone(), gate: job.gate.clone(),
-        status: "blocked", reason: "missing, stale or reserved job", pin: "" }
-    if std.sys.Fs.exists("$store/$id.json")? {
-        let .Some(page) = menu_snapshot(store, id)? else { return row.clone() }
+        status: "blocked", reason: "missing, stale or reserved job", pin: "", recovered_by: .None }
+    let review = id.clone()
+    let chain = ""
+    if !std.sys.Fs.exists("$store/$id.json")? && std.sys.Fs.exists("$store.jobs/$id/job/coding-guard.json")? {
+        let .Some(recovered) = (recovered_review(store, id, spec) ?? .None) else {
+            row.reason = "reserved or no verified successor review"
+            return row.clone()
+        }
+        review = recovered.id.clone()
+        row.recovered_by = .Some(review.clone())
+        chain = recovered.lineage.clone()
+    }
+    if std.sys.Fs.exists("$store/$review.json")? {
+        let .Some(page) = menu_snapshot(store, review)? else { return row.clone() }
         let .Some(e) = page.entry else { return row.clone() }
         let .Some(item) = page.selected else { return row.clone() }
-        if e.job != "$store.jobs/$id/job" || item.row.health != "current" { return row.clone() }
+        if e.job != "$store.jobs/$review/job" || item.row.health != "current" { return row.clone() }
+        if !chain.is_empty() {
+            let .Some(info) = item.inspected else { return row.clone() }
+            if info.view.launch != "contained_codex" && info.view.launch != "deepseek_api" { return row.clone() }
+        }
         if item.state.deferred || item.state.retired || item.state.disposition == "request_changes" {
             row.reason = "deferred, retired or changes requested"
             return row.clone()
@@ -68,6 +121,7 @@ fn schedule_state(store: str, job: ScheduleJob, earlier: Vec<ScheduleRow>) -> Sc
         row.status = "satisfied"
         row.reason = if job.gate == "keep" { "owner kept draft" } else { "text checks passed" }
         row.pin = hash(std.bytes.of_str("${e.revision}:$rules:${history_json(item.state)}"))
+        if !chain.is_empty() { row.pin = hash(std.bytes.of_str("$chain:${row.pin}")) }
         return row.clone()
     }
     let .Some(d) = batch_ready(store, id)? else { return row.clone() }
@@ -88,7 +142,7 @@ fn schedule_state(store: str, job: ScheduleJob, earlier: Vec<ScheduleRow>) -> Sc
         for part in inputs {
             let linked = false
             for prior in earlier {
-                if prior.id == part.parent && prior.gate == "keep" && job.after.contains(part.parent) { linked = true }
+                if (prior.recovered_by ?? prior.id) == part.parent && prior.gate == "keep" && job.after.contains(prior.id) { linked = true }
             }
             if !linked {
                 row.status = "blocked"
@@ -150,11 +204,11 @@ fn read_schedule(store: str, name: str, preview: str) -> Option<ScheduleRead>
             prior.push(dep.clone())
         }
         seen.push(job.id.clone())
-        let row = schedule_state(store, job, rows) ?? ScheduleRow { id: job.id.clone(), gate: job.gate.clone(),
-            after: job.after.clone(), status: "blocked", reason: "cannot validate job or checks", pin: "" }
+        let row = schedule_state(store, job, rows, spec) ?? ScheduleRow { id: job.id.clone(), gate: job.gate.clone(),
+            after: job.after.clone(), status: "blocked", reason: "cannot validate job or checks", pin: "", recovered_by: .None }
         if !preview.is_empty() {
             let kept = row.clone()
-            if job.id == preview && job.gate == "keep" && row.reason == waiting_for_keep() {
+            if (row.recovered_by ?? job.id) == preview && job.gate == "keep" && row.reason == waiting_for_keep() {
                 kept.status = "satisfied"
                 kept.reason = "if kept"
             }
@@ -171,7 +225,9 @@ fn read_schedule(store: str, name: str, preview: str) -> Option<ScheduleRead>
 fn show_schedule(view: ScheduleView) needs { std.sys.Stdio } fails { std.sys.IoError } {
     send("Schedule ${view.name} | current eligibility only, no authority")?
     for row in view.rows {
-        send("${row.id} | ${row.status} | ${row.reason} | gate: ${row.gate} | after: ${std.json.encode(row.after)}")?
+        let via = ""
+        if row.recovered_by is .Some(recovered) { via = " via $recovered" }
+        send("${row.id} | ${row.status}$via | ${row.reason} | gate: ${row.gate} | after: ${std.json.encode(row.after)}")?
     }
 }
 
@@ -230,10 +286,10 @@ fn review_links(store: str, id: str, pending: bool) -> Vec<LinkedJob>
         }
         let view = read.live
         for parent in view.rows {
-            if parent.id != id { continue }
+            if (parent.recovered_by ?? parent.id) != id { continue }
             for i in 0..view.rows.len() {
                 let child = view.rows[i]
-                if !child.after.contains(id) { continue }
+                if !child.after.contains(parent.id) { continue }
                 let label = "@$name -> ${child.id}"
                 if pending {
                     let kept = read.if_kept[i]

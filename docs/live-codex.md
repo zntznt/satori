@@ -214,6 +214,27 @@ A stale draft, missing checks, deferral, retirement or change request
 cannot satisfy a gate. Check the saved schedule after a restart and
 authorize a new batch. No unattended process restarts itself.
 
+### Recovery and dependencies
+
+Leave the schedule unchanged after an interruption. For example, if
+`shader-plan` depends on `foil-study`, a saved `foil-study-next` checkpoint
+does not unlock anything. Once a current draft is registered, Satori
+checks the interruption receipt, assignment, source, deadline, references
+and checkpoint at every recovery step. A similar job name is not enough.
+
+- **text** evaluates the recovered draft against the original node's
+  current rules (`STORE.checks/foil-study.json`), not a successor's rules.
+- **keep** uses the explicit decision on the recovered draft. Its review
+  shows the original dependents and can preview newly ready work.
+- Keep the original ID in `after`. If the successor is independently listed
+  as a job in the same schedule, it cannot also stand in for the original.
+
+A resolved node reads `foil-study | satisfied via foil-study-next` and
+reports `recovered_by` in JSON. Stale inputs, damaged links, deferral or
+requested changes block it again. Refresh **W → @NAME** to authorize ready
+jobs. Recovery never edits the schedule, reopens a stopped batch, or
+forwards draft contents unless you separately bound a kept input.
+
 ## Work through a batch
 
 Use **W** on the main workspace screen to work through independent
@@ -262,8 +283,8 @@ your assertion of independence.
 A [successor](portable-work.md#continue-after-a-confirmed-unsuccessful-turn)
 is a local checkpoint, **not another turn**. Open it from the overview or
 **J** to choose a provider and grant fresh approval. No automatic fallback,
-new spending or inherited check rules. A successor does not replace its
-parent in an existing schedule.
+new spending or inherited permissions. A completed successor can satisfy
+[its original schedule gate](#recovery-and-dependencies).
 
 Only an eligible, verified closure from this batch's own consent can
 trigger this behavior. All modes stop on uncertain delivery, admission
