@@ -118,3 +118,14 @@ fn exact_edit(source: str, before: str, after: str) -> Option<str> {
     replacement.push(source[tail..source.len()])
     .Some(move replacement)
 }
+
+// An edit can be rejected even when the transport completed and billed.
+struct DecodedEdit { reason: str, proposal: Option<WorkProposal>, }
+
+fn decode_worker_edit(task: AdapterTask, answer: str, origin: str) -> DecodedEdit {
+    if answer.is_empty() { return DecodedEdit { reason: "missing_answer", proposal: .None } }
+    let .Ok(edit) = try std.json.decode<WorkerEdit>(answer) else {
+        return DecodedEdit { reason: "edit_schema", proposal: .None }
+    }
+    DecodedEdit { reason: "edit_rejected", proposal: apply_worker_edit(task, edit, origin) }
+}

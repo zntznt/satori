@@ -1,0 +1,115 @@
+namespace satori
+
+// Provider-independent, local, and deliberately incapable of granting a
+// turn. The payload is the same projection used by the live adapter.
+fn checkpoint_body(d: Delivery, task: AdapterTask, packet: str) -> str {
+    let instructions = std.json.encode(task_instructions(d.assignment))
+    let rules = std.json.encode(coding_rules())
+    let schema = edit_schema()
+    let payload = task_body(task)
+    "{\"version\":\"satori-checkpoint-v1\",\"stage\":\"prepared\",\"authorized\":false,\"packet\":\"$packet\",\"deadline\":${d.deadline},\"instructions\":$instructions,\"rules\":$rules,\"schema\":$schema,\"task\":$payload}"
+}
+
+struct PreparedCheckpoint {
+    delivery: Delivery,
+    task: AdapterTask,
+    key: str,
+}
+
+// Serialize with approval, not with operator input. The original packet,
+// not the checkpoint file, remains the source of truth on every reopen.
+fn open_checkpoint(store: str, id: str, expected: str) -> Option<PreparedCheckpoint>
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let dir = "$store.jobs/$id"
+    let job = "$dir/job"
+    if !identifier(id) || !owner_dir(store)? || !owner_dir("$store.jobs")? ||
+        !owner_dir(dir)? || !owner_dir(job)? { return .None }
+    let .Some(rows) = background_rows(store)? else { return .None }
+    for row in rows {
+        if row.jobs.is_empty() || (row.jobs.contains(id) && row.status != "finished" &&
+            !row.status.starts_with("stopped;")) { return .None }
+    }
+    let lock = std.sys.Fs.open(job, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    if !real_directory("$job/drop")? || !real_directory("$job/inbox")? ||
+        std.sys.Fs.list(job)?.len() != 4 { return .None }
+    let .Some(d) = batch_ready(store, id)? else { return .None }
+    if d.deadline <= now_s() + 80 { return .None }
+    let .Some(task) = adapter_task(d)? else { return .None }
+    let packet = fingerprint("$job/packet.json")?
+    if packet != hash(std.bytes.of_str(std.json.encode(d))) { return .None }
+    let body = checkpoint_body(d, task, packet)
+    let key = hash(std.bytes.of_str(body))
+    let path = "$dir/checkpoint.json"
+    if !expected.is_empty() && expected != key { return .None }
+    if !std.sys.Fs.exists(path)? {
+        if !expected.is_empty() { return .None }
+        save_event(dir, "checkpoint", body)?
+    }
+    if !plain_file(path)? || fingerprint(path)? != key { return .None }
+    .Some(PreparedCheckpoint { delivery: d.clone(), task: task.clone(), key: move key })
+}
+
+// Offline subset of a non-streaming chat completion. No tool calls,
+// provider code, settlement, or persistence of the candidate.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct FixtureMessage { role: str, content: str, }
+
+@derive(std.Json)
+struct FixtureChoice { index: i64, finish_reason: str, message: FixtureMessage, }
+
+@derive(std.Json)
+struct FixtureCompletion { object: str, choices: Vec<FixtureChoice>, }
+
+fn check_response(task: AdapterTask, path: str, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if !plain_file(path)? { return invalid("expected regular fixture file", json)? }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 65536)?
+    let v = std.json.Value.parse_bytes(raw.view_of()) ?? .Null
+    let .Ok(reply) = try std.json.decode_bytes<FixtureCompletion>(raw.view_of()) else {
+        return invalid("expected a non-streaming text completion fixture", json)?
+    }
+    if !field(v, "error").is_null() || reply.object != "chat.completion" || reply.choices.len() != 1 {
+        return invalid("expected one successful fixture choice", json)?
+    }
+    let choice = reply.choices[0]
+    if choice.index != 0 || choice.finish_reason != "stop" || choice.message.role != "assistant" ||
+        choice.message.content.len() > 4096 { return invalid("incomplete or unsupported response", json)? }
+    let result = decode_worker_edit(task, choice.message.content, "offline-fixture")
+    let .Some(p) = result.proposal else { return invalid(result.reason, json)? }
+    if json {
+        send("{\"status\":\"valid_edit\",\"draft_digest\":\"${p.digest}\",\"authorized\":false,\"registered\":false}")?
+    } else { send("Offline edit valid | ${p.digest} | not registered or applied")? }
+    0
+}
+
+fn checkpoint_command(args: Vec<str>, n: u64, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    let op = args[1]
+    let save = op == "checkpoint"
+    if (save && n != 4) || (op == "resume-checkpoint" && (n != 5 || json)) ||
+        (op == "check-response" && n != 6) || (!save && !digest(args[4])) {
+        return invalid("work checkpoint STORE ID | resume-checkpoint STORE ID KEY | check-response STORE ID KEY FILE", json)?
+    }
+    let store = args[2]
+    let id = args[3]
+    let expected = if save { "" } else { args[4].clone() }
+    let .Some(cp) = open_checkpoint(store, id, expected)? else {
+        return invalid("need a current unsent job and intact checkpoint; inspect J, never replay a reservation", json)?
+    }
+    if save {
+        if json {
+            send("{\"status\":\"prepared\",\"key\":\"${cp.key}\",\"authorized\":false,\"paid_enabled\":false}")?
+        } else {
+            send("Checkpoint $id | ${cp.key}\nLocal only. Not a pause or grant. No provider contacted.\nResume: work resume-checkpoint STORE $id ${cp.key}")?
+        }
+        return 0
+    }
+    if op == "check-response" { return check_response(cp.task, args[5], json)? }
+    let a = cp.delivery.assignment
+    send("Resume $id | fresh Codex approval only, no fallback.\nFile: ${a.file}\nObjective: ${review_quote(a.objective)}\nConstraints: ${review_quote(a.constraints)}\nAcceptance: ${review_quote(a.acceptance)}")?
+    let _ = menu_dispatch(store, cp.delivery, "")?
+    0
+}

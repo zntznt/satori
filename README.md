@@ -36,6 +36,9 @@ and inspect it with `./satori work schedule STORE NAME`. In **W**, enter
 `@NAME` to preview eligible work. A blocked prerequisite holds its
 dependents, not unrelated jobs.
 
+**Continue an unsent job later:** [save a local checkpoint](docs/portable-work.md)
+with `./satori work checkpoint STORE ID`. Reopening requires fresh approval.
+
 **Build on a draft:** in a kept Codex review, press **I** to
 [use the draft as input for new work](docs/live-codex.md#use-a-kept-draft-as-input).
 Combine up to six kept references, or [schedule several consumers](docs/live-codex.md#schedule-several-consumers-of-one-draft)

@@ -89,9 +89,9 @@ fn traced_reply(task: AdapterTask, thread: str, origin: str, allow_absent_meter:
     trace.reason = "veto"
     let proposal: Option<WorkProposal> = .None
     if response.veto.is_empty() {
-        trace.reason = if response.answer.is_empty() { "missing_answer" } else { "edit_schema" }
-        let decoded = try std.json.decode<WorkerEdit>(response.answer)
-        if decoded is .Ok(edit) { trace.reason = "edit_rejected"; proposal = apply_worker_edit(task, edit, origin) }
+        let decoded = decode_worker_edit(task, response.answer, origin)
+        trace.reason = decoded.reason.clone()
+        proposal = decoded.proposal.clone()
     }
     .Some(CodingReply { turn: response.turn.clone(), tokens: response.tokens, proposal: move proposal })
 }
