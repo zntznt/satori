@@ -187,6 +187,21 @@ fn resolve_edges(input: ScheduleRow, rows: Vec<ScheduleRow>) -> ScheduleRow {
     move row
 }
 
+fn valid_schedule(spec: WorkSchedule) -> bool {
+    if spec.version != "work-schedule-v1" || spec.jobs.is_empty() || spec.jobs.len() > backlog_limit() { return false }
+    let seen: Vec<str> = []
+    for job in spec.jobs {
+        if !identifier(job.id) || seen.contains(job.id) || (job.gate != "keep" && job.gate != "text") { return false }
+        let prior: Vec<str> = []
+        for dep in job.after {
+            if !seen.contains(dep) || prior.contains(dep) { return false }
+            prior.push(dep.clone())
+        }
+        seen.push(job.id.clone())
+    }
+    true
+}
+
 struct ScheduleRead {
     live: ScheduleView,
     if_kept: Vec<ScheduleRow>,
@@ -208,18 +223,10 @@ fn read_schedule(store: str, name: str, preview: str) -> Option<ScheduleRead>
     if !identifier(file) || !owner_dir(store)? || !owner_dir("$store.schedules")? || !plain_file(path)? { return .None }
     let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 262144)?
     let spec = std.json.decode_bytes<WorkSchedule>(raw.view_of()) ?? return .None
-    if spec.version != "work-schedule-v1" || spec.jobs.is_empty() || spec.jobs.len() > backlog_limit() { return .None }
-    let seen: Vec<str> = []
+    if !valid_schedule(spec) { return .None }
     let rows: Vec<ScheduleRow> = []
     let projected: Vec<ScheduleRow> = []
     for job in spec.jobs {
-        if !identifier(job.id) || seen.contains(job.id) || (job.gate != "keep" && job.gate != "text") { return .None }
-        let prior: Vec<str> = []
-        for dep in job.after {
-            if !seen.contains(dep) || prior.contains(dep) { return .None }
-            prior.push(dep.clone())
-        }
-        seen.push(job.id.clone())
         let row = schedule_state(store, job, rows, spec, include_prepared) ?? ScheduleRow { id: job.id.clone(), gate: job.gate.clone(),
             after: job.after.clone(), status: "blocked", reason: "cannot validate job or checks", pin: "", recovered_by: .None }
         if !preview.is_empty() {

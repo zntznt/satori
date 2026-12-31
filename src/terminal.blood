@@ -150,7 +150,7 @@ fn menu_list(store: str, rows: Vec<Situation>, filter: str, notices: Vec<JobNoti
     if rows.is_empty() && !notices.is_empty() { send("No registered reviews yet.")? }
     else if rows.is_empty() { send("No situations yet. Register a collected manual job or completed live draft with +.")? }
     else if shown.is_empty() { send("No matches. Choose A for all situations.")? }
-    send("[N] Needs review  [B] Blocked  [D] Deferred  [A] All  [S] Answered\n[C] Create assignment  [J] Saved jobs  [W] Work batch  [+] Register job  [L] Live status  [P] Preferences  [R] Refresh  [Q] Quit")?
+    send("[N] Needs review  [B] Blocked  [D] Deferred  [A] All  [S] Answered\n[C] Create assignment  [J] Saved jobs  [M] Manage backlogs  [W] Work batch  [+] Register job  [L] Live status  [P] Preferences  [R] Refresh  [Q] Quit")?
     shown
 }
 
@@ -490,6 +490,10 @@ fn terminal_workspace(store: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.s
                 if key == "q" || key == "Q" { return 0 }
                 if key != "r" && key != "R" { break }
             }
+        }
+        else if choice == "m" || choice == "M" {
+            let keep = menu_backlogs(store) ?? { send("Cannot edit backlog. Check storage and refresh before retrying.")?; true }
+            if !keep { break }
         }
         else if choice == "c" || choice == "C" {
             if !create_assignment(store)? { break }

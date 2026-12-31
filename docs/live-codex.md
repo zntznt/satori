@@ -265,6 +265,23 @@ apply. This mode does not split jobs into separate controllers.
 
 ### Live backlog
 
+Choose **M → study** in the workspace to open or create a backlog.
+Use the name without `@` or `.json`. Nothing is created until you save.
+
+- **A** adds a saved job by ID. If you need a new assignment, use **C**
+  in the workspace first. Enter `keep` for an owner decision or `text`
+  for local text checks. This gate controls when *other jobs* may follow
+  this job. Then enter the earlier IDs this job waits for, separated by
+  spaces, or leave blank for none.
+- **M** moves a job to a numbered position (1 is first). **E** replaces
+  both its gate and its list of prerequisites. Keep prerequisites ahead
+  of their dependents.
+- **X** removes only the backlog entry, not the saved job. Remove references
+  to it first. A saved backlog must have 1–64 jobs.
+- Review the proposed order and type `yes` to save. If another workspace
+  changed the backlog, refresh with **R** and redo the edit. **B** returns
+  to the workspace. Saving never grants permission to run a job.
+
 Enter **W → @study 3** to spend at most three attempts on an approved
 pool from `study.json`. Use **@study+ 3** to include prepared successors.
 Without the space and number, order stays fixed and schedule edits stop
@@ -278,7 +295,7 @@ the batch.
 2. Type `start 3` or `detach 3`. The number is the **attempt limit**, not
    the pool size. A failed attempt counts; a blocked dependency does not.
 3. Between attempts, Satori reads the schedule again. To reprioritize,
-   replace the schedule file atomically, keeping dependencies before their
+   use **M** in another workspace on the same store, keeping dependencies before their
    consumers. You may reorder existing rows and add new IDs. New jobs wait
    for a later approval even if moved to the front. Removing an original
    row, changing its gate or edges, or losing required evidence stops work.

@@ -42,7 +42,9 @@ without editing the schedule. Use **W → @NAME+** to [preapprove a prepared
 successor and its dependent work](docs/live-codex.md#preapprove-a-successor-and-dependent-work)
 in one bounded run.
 
-**Manage a backlog:** In **W**, enter `@study 3` to [run at most three
+**Manage a backlog:** Choose **M** in the workspace, enter a name like
+`study`, then add saved jobs, move them or edit dependencies. Preview and
+save without starting work. In **W**, enter `@study 3` to [run at most three
 attempts from an approved pool](docs/live-codex.md#live-backlog). Reorder
 priorities between turns. Newly added jobs wait for separate approval.
 

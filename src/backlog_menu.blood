@@ -1,0 +1,132 @@
+namespace satori
+
+// Lock only for publication. Never hold a lock across an owner prompt.
+fn save_backlog(store: str, name: str, expected: str, spec: WorkSchedule) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let base = "$store.schedules"
+    let path = "$base/$name.json"
+    if !identifier(name) || !valid_schedule(spec) || !owner_dir(store)? { return false }
+    if expected.is_empty() && !std.sys.Fs.exists(base)? { std.sys.Fs.create_dir_mode(base, 448)? }
+    if !owner_dir(base)? { return false }
+    let lock = std.sys.Fs.open(base, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    let body = std.json.encode(spec)
+    if expected.is_empty() {
+        if std.sys.Fs.exists(path)? { return false }
+        publish(base, path, ".backlog-create.tmp", body)?
+    } else {
+        if !plain_file(path)? || fingerprint(path)? != expected { return false }
+        let stage = "$base/.backlog-$name.tmp"
+        let fd = std.sys.Fs.open(stage, .CreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, body)?
+        std.sys.Fs.sync(fd, .Stable)?
+        if !plain_file(path)? || fingerprint(path)? != expected {
+            std.sys.Fs.remove(stage)?
+            return false
+        }
+        std.sys.Fs.rename(stage, path)?
+    }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(base))?
+    true
+}
+
+fn menu_backlogs(store: str) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let base = "$store.schedules"
+    let names: Vec<str> = []
+    if std.sys.Fs.exists(base)? {
+        if !owner_dir(base)? { send("Schedules directory is not private.")?; return true }
+        for e in std.sys.Fs.list(base)? {
+            if e.kind is .File && e.name.ends_with(".json") {
+                let key = e.name[0..e.name.len()-5].clone()
+                if identifier(key) { names.push(key.clone()) }
+            }
+        }
+    }
+    names.sort()
+    send("Backlogs: ${std.json.encode(names)}")?
+    let .Some(name) = menu_input("Open or create by name (without @, blank returns)")? else { return false }
+    if name.is_empty() { return true }
+    if !identifier(name) { send("Invalid backlog name.")?; return true }
+    let path = "$base/$name.json"
+    loop {
+        let expected = ""
+        let jobs: Vec<ScheduleJob> = []
+        if std.sys.Fs.exists(path)? {
+            let .Some(view) = schedule_view(store, name)? else { send("Invalid schedule. Nothing saved.")?; return true }
+            expected = view.digest.clone()
+            show_schedule(view)?
+            for row in view.rows {
+                jobs.push(ScheduleJob { id: row.id.clone(), gate: row.gate.clone(), after: row.after.clone() })
+            }
+        } else { send("New backlog @$name | add a saved job to begin")? }
+        let .Some(key) = menu_input("[A] Add saved job  [M] Move  [E] Replace gate and dependencies  [X] Remove from backlog  [R] Refresh  [B] Back  [Q] Quit")? else { return false }
+        if key == "b" || key == "B" { return true }
+        if key == "q" || key == "Q" { return false }
+        let add = key == "a" || key == "A"
+        let reorder = key == "m" || key == "M"
+        let edit = key == "e" || key == "E"
+        if add {
+            let parent = "$store.jobs"
+            if !(owner_dir(parent) ?? false) { send("Choose C in the workspace to create a saved job first.")?; continue }
+            let ids: Vec<str> = []
+            for e in std.sys.Fs.list(parent)? {
+                if identifier(e.name) && e.kind is .Dir { ids.push(e.name.clone()) }
+            }
+            ids.sort()
+            send("Saved job IDs: ${std.json.encode(ids)}")?
+        } else if !reorder && !edit && key != "x" && key != "X" { continue }
+        let .Some(id) = menu_input("Job ID (blank cancels)")? else { return false }
+        if id.is_empty() { continue }
+        let pos = jobs.len()
+        let rest: Vec<ScheduleJob> = []
+        for job in jobs {
+            if job.id == id { pos = rest.len() }
+            else { rest.push(job.clone()) }
+        }
+        if add {
+            if pos != jobs.len() { send("Already in backlog.")?; continue }
+            if (saved_job(store, id) ?? .None) is .None { send("Job missing, incomplete or changed.")?; continue }
+        } else if pos == jobs.len() { send("Choose a job in this backlog.")?; continue }
+        let next: Vec<ScheduleJob> = []
+        if add || edit || reorder {
+            let item = ScheduleJob { id: id.clone(), gate: "", after: [] }
+            if reorder {
+                let .Some(number) = menu_input("New position (1 to ${jobs.len()})")? else { return false }
+                let .Some(index) = menu_index(number, jobs.len()) else { send("Invalid position.")?; continue }
+                item = jobs[pos].clone()
+                pos = index
+            } else {
+                let .Some(gate) = menu_input("Unlock dependents after keep (owner decision) or text (local checks)")? else { return false }
+                if gate != "keep" && gate != "text" { send("Enter keep or text.")?; continue }
+                item.gate = gate.clone()
+                let .Some(deps) = menu_input("Wait for earlier job IDs (space separated, blank for none)")? else { return false }
+                for dep in deps.split(" ") {
+                    if !dep.is_empty() { item.after.push(dep.clone()) }
+                }
+            }
+            for i in 0..rest.len() {
+                if i == pos { next.push(item.clone()) }
+                next.push(rest[i].clone())
+            }
+            if pos == rest.len() { next.push(item.clone()) }
+        } else { next = rest.clone() }
+        let spec = WorkSchedule { version: "work-schedule-v1", jobs: move next }
+        if !valid_schedule(spec) {
+            send("Not saved. Keep 1 to ${backlog_limit()} jobs; dependencies must be distinct and earlier in the list.")?
+            continue
+        }
+        send("Preview @$name | priority order | no jobs deleted or authorized")?
+        for i in 0..spec.jobs.len() {
+            let job = spec.jobs[i].clone()
+            send("${i+1}. ${job.id} | gate: ${job.gate} | after: ${std.json.encode(job.after)}")?
+        }
+        send("Changes stop fixed batches. Live batches follow priority, ignore additions and stop on removals or changed gates or dependencies.")?
+        let .Some(answer) = menu_input("Type yes to save, otherwise cancel")? else { return false }
+        if answer != "yes" { send("Cancelled.")?; continue }
+        if save_backlog(store, name, expected, spec)? { send("Saved @$name. Use W to plan a run.")? }
+        else { send("Not saved. Backlog changed or unavailable. Review again.")? }
+    }
+}
