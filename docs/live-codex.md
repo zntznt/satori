@@ -146,7 +146,7 @@ authorize a new batch. No unattended process restarts itself.
 ## Work through a batch
 
 Use **W** on the main workspace screen to work through independent
-assignments sequentially in one foreground session. Use **L** inside a
+assignments sequentially in the foreground or background. Use **L** inside a
 review instead when one job depends on the verdict of another.
 
 1. Save two or more original assignments with **C**. Each must target a
@@ -167,19 +167,34 @@ review instead when one job depends on the verdict of another.
    each individual job deadline. Allow more than 80 seconds per turn
    plus time to review. All disclosures happen before the first send.
    Inspect each task, full source, provider terms and local rules, then
-   type `allow ID` for that exact turn. Type `start N` with the displayed
-   count to start. Cancelling before this point sends nothing.
-5. Leave the process running. Each job gets its own fresh subscription
-   and capacity checks. Only one runs at a time. The batch never retries,
-   approves a proposal or applies a change.
+   type `allow ID` for that exact turn.
+5. Enter the displayed count with `start N` to stay in the foreground or
+   `detach N` to hand this batch to a one-use Linux systemd user service.
+   Cancelling before this point sends nothing. Each turn still gets fresh
+   subscription and capacity checks. The batch never retries, approves a
+   proposal or applies a change.
 
-Use `./satori work briefing STORE` to see the returned drafts. For an
-individual batch use the key printed at launch:
+For **detach**, use a session with a running systemd user manager,
+`XDG_RUNTIME_DIR` and one saved Codex route (`STORE.jobs/.codex.json`).
+Keep the release, supervisor and workspace in place. After a confirmed
+handoff you can close the terminal. Surviving the last logout depends on
+the host keeping the user manager alive. The service does not restart
+after interruption or reboot, extend the approval window or pick up new
+work. If handoff is uncertain, inspect the saved jobs before doing anything
+else.
 
 ```sh
-./satori work batch-status STORE KEY
-./satori work batch-status STORE KEY --json
+./satori work batches STORE                 # background keys, jobs and controller states
+./satori work batch-status STORE KEY        # controller and per-job outcomes
+./satori work batch-stop STORE KEY          # prevent the next attempt
+./satori work briefing STORE                # read returned drafts
 ```
+
+Stop is cooperative: a reserved attempt can still finish. A claim alone
+does not prove the service is still running. Check the active unit with
+`systemctl --user status satori-batch-KEY.service`; completed units are
+collected. Use `work batches STORE --json` for controller states and
+`work batch-status STORE KEY --json` for per-job results.
 
 The local records in `STORE.batches/KEY` report historical text-rule
 results (**passed**, **failed**, **unchecked**), not code correctness.

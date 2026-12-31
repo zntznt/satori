@@ -381,6 +381,9 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let args = std.os.args()
         let n = args.len()
         let json = n > 0 && args[n - 1] == "--json"
+        if n == 4 && args[0] == "batch-worker" {
+            return batch_worker(args[1], args[2], args[3]) ?? 3
+        }
         if n > 0 && args[0] == "workspace" {
             if n != 2 || json { return invalid("usage: satori workspace STORE", json)? }
             return terminal_workspace(args[1]) ?? invalid("workspace I/O failed; inspect history before retrying", false)?

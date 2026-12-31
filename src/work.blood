@@ -233,6 +233,14 @@ fn work(args: Vec<str>, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std
         if n != 4 { return invalid("work schedule STORE NAME [--json]", json)? }
         return schedule_command(args[2], args[3], json) ?? invalid("cannot read schedule", json)?
     }
+    if n >= 2 && args[1] == "batches" {
+        if n != 3 { return invalid("work batches STORE [--json]", json)? }
+        return show_background(args[2], json) ?? invalid("cannot list background batches", json)?
+    }
+    if n >= 2 && args[1] == "batch-stop" {
+        if n != 4 || !digest(args[3]) { return invalid("work batch-stop STORE KEY [--json]", json)? }
+        return stop_batch(args[2], args[3], json) ?? invalid("cannot stop batch", json)?
+    }
     if n >= 2 && args[1] == "batch-status" {
         if n != 4 || !digest(args[3]) { return invalid("work batch-status STORE KEY [--json]", json)? }
         return batch_status(args[2], args[3], json) ?? invalid("cannot inspect batch", json)?

@@ -1,0 +1,76 @@
+"""Opt-in Codeboy test: transient user service, private fake peer, no provider."""
+import json
+import os
+import subprocess as sp
+import time
+import unittest
+
+import work_batch
+
+
+class Background(unittest.TestCase):
+    def setUp(self):
+        f = self.batch = work_batch.Batch()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        self.p = p = f.p
+        p.env["XDG_RUNTIME_DIR"] = os.environ["XDG_RUNTIME_DIR"]
+        # Keep the first fake worker behind a gate until the workspace exits.
+        f.box.write_text(f.box.read_text().replace('exec "$HOME/first"', '''
+touch "$HOME/entered"
+for i in $(seq 1 150); do
+    if test -f "$HOME/go"; then exec "$HOME/first" "$@"; fi
+    sleep 0.1
+done
+exit 1'''))
+        self.lines = f.args.replace("start 2", "detach 2")
+
+    def wait(self, path):
+        for _ in range(240):
+            if path.exists():
+                return
+            time.sleep(0.1)
+        self.fail(f"timed out waiting for {path.name}")
+
+    def start(self):
+        out = self.p.drive(self.lines)
+        self.dir, = self.batch.batch.iterdir()
+        self.assertIn("Handed to the user service manager", out[-1200:])
+        self.wait(self.p.tmp / "entered")
+        self.assertFalse((self.dir / "finished.json").exists())
+        self.assertFalse(self.p.wire.exists())
+        row, = self.p.call("batches", self.p.store)
+        self.assertEqual(row["key"], self.dir.name)
+        self.assertEqual(row["jobs"], ["label", "other"])
+        self.assertIn("claimed", row["status"])
+
+    def release(self):
+        (self.p.tmp / "go").touch()
+        self.wait(self.dir / "finished.json")
+        return self.p.call("batch-status", self.p.store, self.dir.name)
+
+    def test_after_exit_and_no_replay(self):
+        self.start()
+        status = self.release()
+        self.assertEqual([x["status"] for x in status], ["unchecked", "unchecked"])
+        self.assertTrue(json.loads((self.dir / "finished.json").read_bytes()))
+        p = self.p
+        self.assertEqual(p.call("batches", p.store)[0]["status"], "finished")
+        pin = json.loads((self.dir / "background.json").read_bytes())
+        r = sp.run([p.release, "batch-worker", p.store, self.dir.name, pin], env=p.env, timeout=5)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(len(p.call("briefing", p.store)), 2)
+
+    def test_cooperative_stop(self):
+        self.start()
+        p = self.p
+        for _ in range(2):
+            self.assertEqual(p.call("batch-stop", p.store, self.dir.name)["status"], "stop_requested")
+        status = self.release()
+        self.assertEqual([x["status"] for x in status], ["unchecked", "not_started"])
+        self.assertFalse((self.batch.other / "coding-consent.json").exists())
+        self.assertFalse(json.loads((self.dir / "finished.json").read_bytes()))
+
+
+if __name__ == "__main__":
+    unittest.main()

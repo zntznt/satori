@@ -1,0 +1,197 @@
+namespace satori
+
+// The service receives no prompt or approval text in its arguments. Bind
+// the launch to the exact local release, supervisor and owner route. Each
+// approve-coding still recomputes the complete previously displayed plan.
+@derive(std.Json)
+struct BatchLaunch {
+    store: str,
+    key: str,
+    home: str,
+    bin: str,
+    route: str,
+    script: str,
+    release: str,
+}
+
+fn batch_route(store: str) -> Option<WorkspaceCodex> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$store.jobs/.codex.json"
+    if !owner_dir("$store.jobs")? || !plain_file(path)? { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 12288)?
+    let .Ok(route) = try std.json.decode_bytes<WorkspaceCodex>(raw.view_of()) else { return .None }
+    .Some(move route)
+}
+
+fn launch_key(store: str, key: str, home: str, bin: str, route: WorkspaceCodex, script: str, release: str) -> str {
+    let data = BatchLaunch { store: store.clone(), key: key.clone(), home: home.clone(), bin: bin.clone(),
+        route: hash(std.bytes.of_str(std.json.encode(route))), script: script.clone(), release: release.clone() }
+    hash(std.bytes.of_str(std.json.encode(data)))
+}
+
+fn detach_batch(store: str, key: str, plans: Vec<TurnPreview>) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(route) = (batch_route(store) ?? .None) else {
+        send("Background mode requires saved .codex.json settings. Nothing sent.")?
+        return true
+    }
+    let runtime = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+    if !clean_location(runtime) { send("No user service manager environment. Nothing sent.")?; return true }
+    let first = plans[0]
+    for p in plans {
+        if p.release != first.release || p.script != first.script || p.bin != first.bin ||
+            p.home != first.home || std.json.encode(route) != std.json.encode(p.route) {
+            send("Background launch requires one unchanged release and saved route. Nothing sent.")?
+            return true
+        }
+    }
+    let dir = "$store.batches/$key"
+    let pin = launch_key(store, key, first.home, first.bin, route, first.script, first.release)
+    save_event(dir, "background", std.json.encode(pin))?
+    send("Background batch $key\nStatus: work batch-status STORE $key\nStop before the next attempt: work batch-stop STORE $key")?
+    let cmd = std.sys.Command { program: "/usr/bin/systemd-run", cwd: "/",
+        args: ["--user", "--quiet", "--collect", "--service-type=exec", "--expand-environment=no",
+            "--unit=satori-batch-$key", "--property=Restart=no", "--property=RuntimeMaxSec=750",
+            "--property=UMask=0077", "--property=StandardOutput=null", "--property=StandardError=null",
+            "--", "/usr/bin/env", "-i", "HOME=${first.home}", "PATH=/usr/bin:/bin",
+            "${first.bin}/satori", "batch-worker", store.clone(), key.clone(), pin.clone()],
+        env: .Some(["HOME=${first.home}", "PATH=/usr/bin:/bin", "XDG_RUNTIME_DIR=$runtime"]),
+        stdout: .Null, stderr: .Capture, timeout_ns: 15000000000 }
+    let out = try std.sys.Process.run_status(cmd)
+    if out is .Ok(result) {
+        if work_ok(result) {
+            send("Handed to the user service manager. You may close the terminal. Inspect status for delivery.")?
+            return true
+        }
+    }
+    send("Handoff unconfirmed. Check batch-status and J. No fallback or retry.")?
+    true
+}
+
+fn batch_attempt(dir: str, i: u64, item: BatchItem) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lock = std.sys.Fs.open(dir, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    if std.sys.Fs.exists("$dir/stop")? { return false }
+    save_event(dir, "attempt-$i", std.json.encode(item))?
+    true
+}
+
+fn stop_batch(store: str, key: str, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let dir = "$store.batches/$key"
+    if !owner_dir(store)? || !owner_dir(dir)? || !plain_file("$dir/background.json")? ||
+        fingerprint("$dir/plan.json")? != key { return invalid("expected background batch", json)? }
+    let lock = std.sys.Fs.open(dir, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    if !std.sys.Fs.exists("$dir/stop")? {
+        std.sys.Fs.create_dir_mode("$dir/stop", 448)?
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
+    }
+    if json { send("{\"status\":\"stop_requested\",\"interrupts_attempt\":false}")? }
+    else { send("Stop recorded. An already reserved attempt may finish. No later attempt will start.")? }
+    0
+}
+
+fn controller_status(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists("$dir/background.json")? { return "" }
+    if std.sys.Fs.exists("$dir/finished.json")? {
+        let data = std.sys.Fs.read_regular_bounded_nofollow("$dir/finished.json", 64)?
+        if (data.to_str() ?? "") == "true" { return "finished" }
+        return "stopped; inspect results and saved jobs"
+    }
+    if std.sys.Fs.exists("$dir/stop")? { return "stop requested; an existing attempt may finish" }
+    if std.sys.Fs.exists("$dir/claimed")? { return "claimed; running or interrupted" }
+    "handoff pending or unconfirmed"
+}
+
+fn controller_run(store: str, key: str, pin: str, dir: str) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/plan.json", 16384)?
+    let .Ok(batch) = try std.json.decode_bytes<BatchPlan>(raw.view_of()) else { return false }
+    if hash(raw.view_of()) != key || batch.version != "workspace-batch-v1" || batch.items.is_empty() ||
+        batch.items.len() > 7 || (batch.mode != "stop" && batch.mode != "continue") { return false }
+    let exe = std.sys.Fs.read_link("/proc/self/exe")?
+    if !exe.ends_with("/satori") { return false }
+    let bin = exe[0..exe.len()-7].clone()
+    let home = std.sys.Env.var("HOME") ?? ""
+    let .Some(route) = batch_route(store)? else { return false }
+    let script = fingerprint("$bin/scripts/check-codex")?
+    let release = work_binary(exe)?
+    if launch_key(store, key, home, bin, route, script, release) != pin { return false }
+    let jobs: Vec<Delivery> = []
+    let plans: Vec<TurnPreview> = []
+    for item in batch.items {
+        if !digest(item.plan) || now_s() + 80 >= item.expires { return false }
+        let .Some(d) = batch_ready(store, item.id)? else { return false }
+        let .Some(source) = coding_source("${d.job}/delivery/source", "target.txt")? else { return false }
+        let plan = TurnPreview { route: route.clone(), home: home.clone(), bin: bin.clone(),
+            script: script.clone(), release: release.clone(), source: move source,
+            reviewed: item.plan.clone(), expiry: item.expires }
+        if !batch_current(store, d, item, plan)? { return false }
+        jobs.push(d.clone())
+        plans.push(move plan)
+    }
+    advance_batch(store, batch, jobs, plans, dir)?
+}
+
+fn batch_worker(store: str, key: str, pin: str) -> u8
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let dir = "$store.batches/$key"
+    if !digest(key) || !digest(pin) || !owner_dir(store)? || !owner_dir(dir)? ||
+        !plain_file("$dir/background.json")? || !plain_file("$dir/plan.json")? ||
+        fingerprint("$dir/background.json")? != hash(std.bytes.of_str(std.json.encode(pin))) { return 2 }
+    // Exclusive, durable claim before any action. Stale or interrupted
+    // controllers can never pick up the remaining jobs on a later launch.
+    std.sys.Fs.create_dir_mode("$dir/claimed", 448)?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
+    let ok = controller_run(store, key, pin, dir) ?? false
+    save_event(dir, "finished", std.json.encode(ok))?
+    if ok { 0 } else { 3 }
+}
+
+@derive(std.Json)
+struct BackgroundRow {
+    key: str,
+    jobs: Vec<str>,
+    status: str,
+}
+
+// Recover the control key after closing the workspace. Report durable
+// markers only; an incomplete claim does not establish process liveness.
+fn show_background(store: str, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let base = "$store.batches"
+    if !owner_dir(store)? { return invalid("expected private workspace", json)? }
+    let rows: Vec<BackgroundRow> = []
+    if std.sys.Fs.exists(base)? {
+        if !owner_dir(base)? { return invalid("expected private batch storage", json)? }
+        for e in std.sys.Fs.list(base)? {
+            if !digest(e.name) || !(e.kind is .Dir) { continue }
+            let dir = "$base/${e.name}"
+            if !owner_dir(dir)? || !std.sys.Fs.exists("$dir/background.json")? { continue }
+            let jobs: Vec<str> = []
+            let status = "inspect damaged batch"
+            let raw = try std.sys.Fs.read_regular_bounded_nofollow("$dir/plan.json", 16384)
+            if raw is .Ok(bytes) {
+                if hash(bytes.view_of()) == e.name {
+                    let decoded = try std.json.decode_bytes<BatchPlan>(bytes.view_of())
+                    if decoded is .Ok(plan) {
+                        for item in plan.items {
+                            if identifier(item.id) { jobs.push(item.id.clone()) }
+                        }
+                        status = controller_status(dir) ?? "inspect controller"
+                    }
+                }
+            }
+            rows.push(BackgroundRow { key: e.name.clone(), jobs: move jobs, status: move status })
+        }
+    }
+    if json { send(std.json.encode(rows))? }
+    else {
+        if rows.is_empty() { send("No background batches.")? }
+        for r in rows { send("${r.key} | ${r.status} | ${std.json.encode(r.jobs)}")? }
+    }
+    0
+}

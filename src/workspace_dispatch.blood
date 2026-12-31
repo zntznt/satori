@@ -66,8 +66,8 @@ fn dispatch_turn(store: str, d: Delivery, policy: str, reviewer: Option<Registra
     keep
 }
 
-// A preview lives only in the foreground process. The normal approval
-// command reconstructs and compares every term before recording consent.
+// A detached batch reconstructs previews from pinned local inputs. The
+// approval command compares every term before recording consent.
 struct TurnPreview {
     route: WorkspaceCodex,
     home: str,

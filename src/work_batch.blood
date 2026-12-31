@@ -1,7 +1,7 @@
 namespace satori
 
 // An ordered list of independently disclosed, one-turn plans. The receipt
-// records what was selected; only the foreground call holds TurnPreviews.
+// records what was selected. A background handoff separately binds the release and route.
 @derive(std.Json)
 @std.Json(deny_unknown_fields: true)
 struct BatchItem {
@@ -73,8 +73,8 @@ fn batch_result(store: str, item: BatchItem, d: Delivery, consent: str) -> str
     report.status.clone()
 }
 
-fn run_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<TurnPreview>) -> bool
-    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+fn run_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<TurnPreview>, background: bool) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
     let body = std.json.encode(batch)
     let key = hash(std.bytes.of_str(body))
     let base = "$store.batches"
@@ -83,7 +83,14 @@ fn run_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<TurnP
     if !owner_dir(base)? || std.sys.Fs.exists(dir)? { send("Batch unavailable or already recorded.")?; return true }
     std.sys.Fs.create_dir_mode(dir, 448)?
     save_event(dir, "plan", body)?
+    if background { return detach_batch(store, key, plans)? }
     send("Batch $key | ${batch.mode} | keep this session open. No retries.\nStatus: work batch-status STORE $key")?
+    let _ = advance_batch(store, batch, jobs, plans, dir)?
+    true
+}
+
+fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<TurnPreview>, dir: str) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     let completed: Vec<str> = []
     for i in 0..batch.items.len() {
         let item = batch.items[i]
@@ -95,17 +102,17 @@ fn run_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<TurnP
                 send("Skipped ${item.id}: dependency not satisfied. No turn spent.")?
                 continue
             }
-            if gate != "ready" { send("Schedule or evidence changed. Stopped before ${item.id}.")?; return true }
+            if gate != "ready" { send("Schedule or evidence changed. Stopped before ${item.id}.")?; return false }
         }
         if !batch_current(store, d, item, plans[i])? {
             send("Stopped before ${item.id}: job, rules, workspace or deadline changed. Remaining jobs not submitted.")?
-            return true
+            return false
         }
         send("Batch ${i+1}/${batch.items.len()} | ${item.id} | submitting one turn")?
-        save_event(dir, "attempt-$i", std.json.encode(item))?
+        if !batch_attempt(dir, i, item)? { return false }
         let .Some(consent) = submit_turn(plans[i], d)? else {
             send("Batch stopped at ${item.id}. Inspect J before further action. No retry.")?
-            return true
+            return false
         }
         if !job_result(store, d, true)? { return false }
         let outcome = batch_result(store, item, d, consent) ?? "inspect"
@@ -113,15 +120,15 @@ fn run_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<TurnP
         send("Batch ${item.id} | $outcome")?
         if batch.schedule is .Some(_) {
             if outcome == "passed" {
-                let .Some(page) = menu_snapshot(store, item.id)? else { return true }
-                let .Some(e) = page.entry else { return true }
-                if e.job != d.job { return true }
+                let .Some(page) = menu_snapshot(store, item.id)? else { return false }
+                let .Some(e) = page.entry else { return false }
+                if e.job != d.job { return false }
                 completed.push(hash(std.bytes.of_str("${e.revision}:${item.rules}:[]")))
             }
         }
         if outcome == "inspect" || (outcome == "failed" && batch.mode == "stop") {
             send("Batch stopped. Review ${item.id}. Remaining jobs not submitted.")?
-            return true
+            return false
         }
     }
     send("Batch finished. Review the drafts in All. No owner decisions recorded.")?
@@ -218,8 +225,9 @@ fn menu_batch(store: str) -> bool
         plans.push(plan.clone())
     }
     send("Order: ${std.json.encode(ids)} | $mode on text mismatch. Delivery or admission problems always stop. No results forwarded.")?
-    let .Some(start) = menu_input("Type start ${ids.len()} to begin this batch")? else { return false }
-    if start != "start ${ids.len()}" { send("Batch cancelled. Nothing sent.")?; return true }
+    let .Some(start) = menu_input("Type start ${ids.len()} for foreground or detach ${ids.len()} for a background user service (no restart)")? else { return false }
+    let background = start == "detach ${ids.len()}"
+    if !background && start != "start ${ids.len()}" { send("Batch cancelled. Nothing sent.")?; return true }
     let .Some(current) = menu_snapshot(store, "")? else { return true }
     if current.rows.len() + items.len() > 64 { send("No room for these reviews. Nothing sent.")?; return true }
     latest = now_s()
@@ -238,7 +246,7 @@ fn menu_batch(store: str) -> bool
         }
     }
     run_batch(store, BatchPlan { version: "workspace-batch-v1", mode: mode.clone(), items: move items,
-        schedule: move schedule }, jobs, plans)?
+        schedule: move schedule }, jobs, plans, background)?
 }
 
 // Historical progress only. Neither a missing attempt nor an incomplete
@@ -288,6 +296,8 @@ fn batch_status(store: str, key: str, json: bool) -> u8
     }
     if json { send(std.json.encode(rows))? }
     else {
+        let controller = controller_status(dir)?
+        if !controller.is_empty() { send("Background controller | $controller")? }
         send("Batch | historical text checks only. Inspect J for uncertain delivery. No retry or approval.")?
         for row in rows { send("${row.id} | ${row.status}")? }
     }

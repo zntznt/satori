@@ -39,7 +39,9 @@ dependents, not unrelated jobs.
 **Work through independent assignments while away:** press **W** on the
 workspace list to [preview an ordered batch](docs/live-codex.md#work-through-a-batch).
 Choose whether a failed local text check stops the batch or leaves the
-next independent assignment free to run.
+next independent assignment free to run. After reviewing each turn,
+use `start N` to watch or `detach N` to close the terminal and let a Linux
+user service finish the batch. Find it later with `satori work batches STORE`.
 
 **Step away for one review cycle:** in a pending saved Codex review, press
 **L** to [preview a reviewer and a conditional revision](docs/live-codex.md#one-unattended-review-cycle).
