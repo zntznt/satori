@@ -31,6 +31,11 @@ Read its reasoning in the review or briefing. On an eligible **revise** or
 **uncertain** finding, press **G** to [prepare a linked revision](docs/live-codex.md#turn-a-finding-into-a-revision).
 Saving it does not send it or decide the original review.
 
+**Step away for one review cycle:** in a pending saved Codex review, press
+**L** to [preview a reviewer and a conditional revision](docs/live-codex.md#one-unattended-review-cycle).
+Only a validated **revise** opinion can trigger the exact follow-up you
+authorized. Leave the foreground session running.
+
 **Respond to a situation:** [preview and record a local intervention](docs/worker-dispatch.md#record-an-owner-intervention). Keep a draft, request changes, add context, defer or resume.
 
 **Request a revision:** [Queue one assignment or inspect its blocker](docs/worker-dispatch.md#queue-a-revision). Queueing alone starts nothing. [Arm a headless controller](docs/worker-dispatch.md#run-the-headless-controller) separately to process one fresh request locally while the owner workspace is closed. [Opt into evaluated return](docs/worker-dispatch.md#return-a-checked-draft) to receive the result under **Needs review** or see a blocker. Alternatively, [permit one conditional correction](docs/worker-dispatch.md#allow-one-conditional-correction) before leaving. [Stop revision](docs/worker-dispatch.md#stop-a-revision) revokes further work without deleting evidence.

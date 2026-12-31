@@ -94,6 +94,47 @@ slot per frozen review. If the source is stale, the response changes other
 bytes, or evidence cannot be validated, do not rely on a verdict. Inspect
 the private job rather than retrying a spent turn.
 
+## One unattended review cycle
+
+Use **L** inside a current, unanswered saved Codex review **before** a
+reviewer has been dispatched. This is separate from **L** on the main
+screen (live status). Use it when you know how to fix a failed criterion
+in advance. When the next step depends on the reviewer's reasoning, use
+**A** and decide what to do after reading the answer.
+
+1. If there is no saved revision, prepare one with **F**. Describe the
+   correction precisely, e.g. “Shorten the notice to 100 characters;
+   keep the key and destination.” Confirm the local save. An existing
+   eligible, unsent ordinary revision is reused instead. The parent
+   objective, constraints, acceptance criteria and original source stay
+   fixed. This consumes the normal child slot, not a second revision slot.
+2. Save the review question, e.g. “Is the notice at most 100 characters
+   and does it tell the user which key opens the change?” A saved question
+   is reused. Both saved inputs remain local if you cancel the loop.
+3. Choose a shared 3–10 minute authorization window, capped by both jobs'
+   deadlines. Review the **conditional** plan first. Type
+   `on revise ID-rev` with the displayed child ID to allow that one turn
+   only on a validated **revise**. Then review the scorecard disclosure
+   and type `send opinion` to start. Without both confirmations neither
+   turn is submitted. Keep the terminal open; no more input is needed.
+4. The reviewer runs first. **Meets**, **uncertain**, an invalid result,
+   cancellation, a changed parent history or insufficient time stops
+   automatic follow-up. Only **revise** can start the already reviewed
+   child. No reviewer prose is added to the worker prompt. Each turn
+   still gets its own admission and subscription checks. The window
+   must leave more than 80 seconds to start the second turn.
+5. Inspect the parent opinion and any registered child with
+   `./satori work briefing STORE`. **J** shows saved jobs, including a
+   fallback that was never sent. A saved fallback is not evidence that
+   the worker ran. Neither review is answered by the loop.
+
+This is a foreground process, not a daemon. It starts at most two turns
+and never executes a proposal, merges, retries or starts a further cycle.
+The local `STORE.opinions/REVISION/loop.json` records the two plan hashes,
+review, decision history digest and deadline. It grants no permission
+to resume. If interrupted, inspect the reservations; never repeat a
+spent turn. A later manual dispatch requires its own confirmation.
+
 ## Turn a finding into a revision
 
 On an unanswered Codex review, **G** is available for a **revise** or

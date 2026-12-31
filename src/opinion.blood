@@ -116,7 +116,7 @@ fn read_opinion(store: str, entry: Registration) -> ReviewerFinding needs { std.
 
 // One private slot per frozen review. A cancelled preview is reusable;
 // a consent or reservation is never permission to launch another turn.
-fn ask_opinion(store: str, entry: Registration) -> bool
+fn ask_opinion(store: str, entry: Registration, conditional: bool) -> bool
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
     let parent = "$store.opinions"
     let dir = "$parent/${entry.revision}"
@@ -126,7 +126,7 @@ fn ask_opinion(store: str, entry: Registration) -> bool
             send("Need a current draft, no SATORI_PENDING marker and a scorecard up to 65536 bytes.")?
             return true
         }
-        send("Ask a fresh Codex session | one advisory opinion per review. Only the draft and your question go into the scorecard task. No author chat, project access or action on the answer.")?
+        send("Ask a fresh Codex session | one advisory opinion per review. Only the draft and your question go into the scorecard task. No author chat or project access.")?
         let .Some(question) = menu_input("Assessment question (single line, blank cancels)")? else { return false }
         if question.is_empty() { return true }
         if !order_text(question) { send("Expected a single line up to 1536 bytes.")?; return true }
@@ -155,5 +155,6 @@ fn ask_opinion(store: str, entry: Registration) -> bool
     }
     let a = d.assignment
     send("Advisory reviewer | ${review_quote(a.objective)}\n${a.constraints}\n${a.acceptance}")?
+    if conditional { return review_loop(store, entry, d)? }
     dispatch_turn(store, d, "", .Some(entry.clone()))?
 }

@@ -1,0 +1,104 @@
+namespace satori
+
+// A receipt explains the two separately confirmed plans. It is never read
+// as authority to resume, schedule or retry either turn.
+@derive(std.Json)
+struct LoopReceipt {
+    review: str,
+    history: str,
+    reviewer: str,
+    child: str,
+    expires: i64,
+}
+
+fn loop_child(store: str, entry: Registration) -> Option<Delivery>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let id = "${entry.id}-rev"
+    if std.sys.Fs.exists("$store/$id.json")? { return .None }
+    let .Some(child) = saved_job(store, id)? else { return .None }
+    if child.assignment.version != "satori-revision-v1" || !coding_unused(child)? ||
+        std.sys.Fs.exists("${child.job}/coding-consent.json")? ||
+        std.sys.Fs.exists("${child.job}/cancelled.json")? { return .None }
+    let .Some(r) = frozen_revision(child.job)? else { return .None }
+    if r.parent != entry.id || r.review != entry.revision || !r.request.is_empty() ||
+        !revision_current(child, r)? { return .None }
+    .Some(child.clone())
+}
+
+fn start_loop(store: str, entry: Registration) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    send("Review loop | one reviewer, then at most one saved revision on revise only. No reviewer text is forwarded. No retry, approval of drafts or merge. Keep this session open.")?
+    if !std.sys.Fs.exists("$store.jobs/${entry.id}-rev")? {
+        let .Some(parent) = saved_job(store, entry.id)? else { return true }
+        send("First prepare the fallback edit. Its feedback should say exactly how to address a failed criterion. Saving it sends nothing.")?
+        if !offer_revision(store, parent)? { return false }
+        if !std.sys.Fs.exists("$store.jobs/${entry.id}-rev")? { return true }
+    }
+    if (loop_child(store, entry) ?? .None) is .None {
+        send("Need an unused, current linked revision with no recorded owner decision.")?
+        return true
+    }
+    ask_opinion(store, entry, true)?
+}
+
+fn loop_current(store: str, entry: Registration, child: Delivery, history: str) -> bool
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(page) = menu_snapshot(store, entry.id)? else { return false }
+    let .Some(e) = page.entry else { return false }
+    let .Some(item) = page.selected else { return false }
+    if entry.job != e.job || entry.revision != e.revision || item.row.health != "current" ||
+        item.row.attention != "needs_review" || item.row.integration is .Some(_) ||
+        hash(std.bytes.of_str(history_json(item.state))) != history { return false }
+    let .Some(current) = loop_child(store, entry)? else { return false }
+    std.json.encode(current) == std.json.encode(child)
+}
+
+fn review_loop(store: str, entry: Registration, reviewer: Delivery) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    let .Some(child) = loop_child(store, entry)? else { send("Revision unavailable.")?; return true }
+    let .Some(state) = replay_owner(store, review_target(entry))? else { return true }
+    let history = hash(std.bytes.of_str(history_json(state)))
+    let dir = "$store.opinions/${entry.revision}"
+    let id = child.assignment.id
+    let .Some(input) = menu_input("Shared authorization lifetime in minutes (3-10, blank cancels)")? else { return false }
+    let minutes = scope_expiry(input)
+    if minutes < 3 || minutes > 10 { send("Cancelled. No turns authorized.")?; return true }
+    let end = now_s() + minutes * 60
+    if child.deadline < end { end = child.deadline }
+    if reviewer.deadline < end { end = reviewer.deadline }
+    if now_s() + 160 >= end { send("Too little time for two turns. Nothing sent.")?; return true }
+    let a = child.assignment
+    send("Conditional revision $id | only on revise | expires $end\nObjective: ${review_quote(a.objective)}\nConstraints: ${review_quote(a.constraints)}\nAcceptance: ${review_quote(a.acceptance)}")?
+    let .Some(second) = preview_turn(store, child, end)? else { return true }
+    let .Some(allow) = menu_input("Type on revise $id to attest and allow exactly this conditional turn")? else { return false }
+    if allow != "on revise $id" { send("Cancelled. Neither turn submitted.")?; return true }
+    send("First turn: independent reviewer | ${review_quote(reviewer.assignment.objective)}")?
+    let .Some(first) = preview_turn(store, reviewer, end)? else { return true }
+    send("Maximum two subscription turns. Only revise triggers $id. Meets, uncertain or unusable results stop. No other follow-up.")?
+    let .Some(answer) = menu_input("Type send opinion to attest and start this loop")? else { return false }
+    if answer != "send opinion" { send("Cancelled. Neither turn submitted.")?; return true }
+    if now_s() + 160 >= end || !opinion_ready(store, entry, reviewer)? ||
+        !loop_current(store, entry, child, history)? || std.sys.Fs.exists("$dir/loop.json")? {
+        send("Loop inputs changed or insufficient time. Nothing sent.")?
+        return true
+    }
+    let receipt = std.json.encode(LoopReceipt { review: entry.revision.clone(), history: history.clone(),
+        reviewer: first.reviewed.clone(), child: second.reviewed.clone(), expires: end })
+    save_event(dir, "loop", receipt)?
+    let .Some(consent) = submit_turn(first, reviewer)? else { send("Loop stopped before revision.")?; return true }
+    let finding = read_opinion(store, entry)?
+    if finding.verdict != "revise" || !actionable(finding) {
+        send("Loop stopped: no validated revise verdict. Revision not sent.")?
+        return true
+    }
+    if !loop_current(store, entry, child, history)? ||
+        fingerprint("${reviewer.job}/coding-consent.json")? != consent ||
+        fingerprint("$dir/loop.json")? != hash(std.bytes.of_str(receipt)) ||
+        now_s() + 80 >= end {
+        send("Loop stopped: inputs changed or deadline too close. Revision not sent.")?
+        return true
+    }
+    send("Reviewer recommended revise. Submitting the preauthorized $id once.")?
+    let .Some(_) = submit_turn(second, child)? else { send("Loop stopped. Inspect $id before acting.")?; return true }
+    job_result(store, child, true)?
+}

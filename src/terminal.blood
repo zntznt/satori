@@ -281,6 +281,8 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     if !advisory.is_empty() { send(advisory)? }
     let ask = row.health == "current" && row.attention == "needs_review" &&
         (can_ask_opinion(store, entry) ?? false)
+    let can_loop = ask && view.launch == "contained_codex" && entry.job == "$store.jobs/${entry.id}/job" &&
+        identifier("${entry.id}-rev") && !std.sys.Fs.exists("$store.opinions/${entry.revision}/loop.json")?
     let verify_now = false
     if view.launch == "contained_codex" {
         send(view.usage)?
@@ -311,6 +313,7 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     for i in 0..row.eligible.len() { send("[${i + 1}] ${menu_label(row.eligible[i])}")? }
     if guide { send("[G] Prepare revision from reviewer finding (local only)")? }
     if ask { send("[A] Ask reviewer (one Codex turn, separate confirmation)")? }
+    if can_loop { send("[L] Review and conditionally revise (preview both turns)")? }
     if verify_now { send("[T] Preview isolated terminal check (separate confirmation)")? }
     send("[V] Full change  [E] Evidence  [F] References  [H] History  [R] Refresh  [B] Back  [Q] Quit")?
     let .Some(choice) = menu_input("Choose action")? else { return "quit" }
@@ -319,8 +322,12 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     if guide && (choice == "g" || choice == "G") {
         let keep = prepare_guided(store, entry, finding) ?? { send("Could not prepare revision. Inspect saved jobs. Nothing sent.")?; true }
         if !keep { return "quit" }
+    } else if can_loop && (choice == "l" || choice == "L") {
+        let result = try start_loop(store, entry)
+        if result is .Err(_) { send("Loop stopped. Inspect jobs and briefing. Do not retry a reservation.")? }
+        else if result is .Ok(keep) { if !keep { return "quit" } }
     } else if ask && (choice == "a" || choice == "A") {
-        let result = try ask_opinion(store, entry)
+        let result = try ask_opinion(store, entry, false)
         if result is .Err(_) { send("Reviewer unavailable. Inspect the reservation before acting.")? }
         else if result is .Ok(keep) { if !keep { return "quit" } }
     } else if verify_now && (choice == "t" || choice == "T") {
