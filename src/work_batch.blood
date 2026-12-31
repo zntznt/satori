@@ -301,37 +301,45 @@ fn menu_batch(store: str) -> bool
     let .Some(line) = menu_input("Saved IDs, @schedule (+ for prepared successors), or @schedule N for a live backlog capped at N attempts (blank cancels)")? else { return false }
     if line.is_empty() { return true }
     let ids: Vec<str> = []
-    let schedule: Option<ScheduleView> = .None
-    let budget: Option<u64> = .None
-    if line.starts_with("@") {
-        let parts = line[1..line.len()].clone().split(" ")
-        if parts.is_empty() || parts.len() > 2 { send("Expected @schedule or @schedule N.")?; return true }
-        if parts.len() == 2 {
-            let count = scope_expiry(parts[1])
-            if count < 1 || count.to_u64() > backlog_limit() { send("Invalid attempt limit.")?; return true }
-            budget = .Some(count.to_u64())
-        }
-        let .Some(view) = (schedule_view(store, parts[0]) ?? .None) else {
-            send("Invalid schedule. Nothing sent.")?
-            return true
-        }
-        show_schedule(view)?
-        if view.name.ends_with("+") {
-            send("Include verified, already prepared successors only. No future jobs, automatic retries or paid fallback. Keep gates still require your decision.")?
-        }
-        for row in view.rows {
-            if row.status == "ready" || row.status == "conditional" { ids.push((row.recovered_by ?? row.id).clone()) }
-        }
-        if ids.is_empty() { send("No eligible scheduled jobs.")?; return true }
-        schedule = .Some(move view)
-    } else {
-        for id in line.split(" ") {
-            if id.is_empty() { continue }
-            if !identifier(id) || ids.contains(id) { send("Use distinct saved IDs.")?; return true }
-            ids.push(id.clone())
-        }
+    if line.starts_with("@") { return preview_schedule(store, line, "")? }
+    for id in line.split(" ") {
+        if id.is_empty() { continue }
+        if !identifier(id) || ids.contains(id) { send("Use distinct saved IDs.")?; return true }
+        ids.push(id.clone())
     }
-    preview_pool(store, ids, schedule, budget)?
+    preview_batch(store, ids, .None)?
+}
+
+// Both entry points use the same candidate selection and grants. The editor
+// also pins the schedule the owner was looking at before choosing W.
+fn preview_schedule(store: str, line: str, expected: str) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    let ids: Vec<str> = []
+    let budget: Option<u64> = .None
+    let parts = line[1..line.len()].clone().split(" ")
+    if parts.is_empty() || parts.len() > 2 { send("Expected @schedule or @schedule N.")?; return true }
+    if parts.len() == 2 {
+        let count = scope_expiry(parts[1])
+        if count < 1 || count.to_u64() > backlog_limit() { send("Invalid attempt limit.")?; return true }
+        budget = .Some(count.to_u64())
+    }
+    let .Some(view) = (schedule_view(store, parts[0]) ?? .None) else {
+        send("Invalid schedule. Nothing sent.")?
+        return true
+    }
+    if !expected.is_empty() && expected != view.digest {
+        send("Backlog changed. Review the refreshed order before launching. Nothing sent.")?
+        return true
+    }
+    show_schedule(view)?
+    if view.name.ends_with("+") {
+        send("Include verified, already prepared successors only. No future jobs, automatic retries or paid fallback. Keep gates still require your decision.")?
+    }
+    for row in view.rows {
+        if row.status == "ready" || row.status == "conditional" { ids.push((row.recovered_by ?? row.id).clone()) }
+    }
+    if ids.is_empty() { send("No eligible scheduled jobs.")?; return true }
+    preview_pool(store, ids, .Some(move view), budget)?
 }
 
 // Both manual and review-linked launches require the same explicit grants.

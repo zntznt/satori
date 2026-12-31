@@ -282,7 +282,16 @@ Use the name without `@` or `.json`. Nothing is created until you save.
   changed the backlog, refresh with **R** and redo the edit. **B** returns
   to the workspace. Saving never grants permission to run a job.
 
-Enter **W → @study 3** to spend at most three attempts on an approved
+From the open backlog, press **W** to preview a run. Use **W+** instead
+to include already prepared successors. Enter `fixed` to follow the saved
+order, or a number such as `3` for live priority with an attempt limit.
+Blank cancels. If the schedule changed while you were choosing, review
+the refreshed backlog before trying again. The usual policy, time window,
+individual grants and final start confirmation still apply. After a
+foreground run or a background launch you return to the same backlog.
+Press **R** to refresh or **B → G** to inspect background results.
+
+From the main workspace, enter **W → @study 3** to spend at most three attempts on an approved
 pool from `study.json`. Use **@study+ 3** to include prepared successors.
 Without the space and number, order stays fixed and schedule edits stop
 the batch.

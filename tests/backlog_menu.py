@@ -31,8 +31,9 @@ class Editor(unittest.TestCase):
         self.assertEqual([r["id"] for r in rows], ["other", "label"])
         # The batch fixture normally expects label first; the editor moved other ahead.
         self.p.fake_peer("ok", "other", "second result")
-        out = self.p.drive("w\n@study 1\ncontinue\n30\nallow other\nallow label\nstart 1\nq\n")
+        out = self.p.drive("m\nstudy\nw\n1\ncontinue\n30\nallow other\nallow label\nstart 1\nq\n")
         self.assertIn("Attempt limit reached", out)
+        self.assertIn("Schedule study |", out.split("Attempt limit reached")[-1])
         self.assertTrue(self.p.wire.exists())
         self.assertFalse((self.p.saved / "label/job/coding-consent.json").exists())
 
@@ -60,23 +61,38 @@ class Editor(unittest.TestCase):
         self.assertTrue(self.path.is_symlink())
         self.assertEqual(target.read_bytes(), before)
 
+    def test_preview_is_not_authority(self):
+        out = self.edit("w\n" + self.first + "w\n0\nw+\nfixed\nstop\n10\nallow label\ncancel\n")
+        self.assertIn("Save a job", out)
+        self.assertIn("Invalid attempt limit", out)
+        self.assertIn("Schedule study+ |", out)
+        self.assertIn("Batch cancelled. Nothing sent.", out)
+        self.assertFalse(self.f.batch.exists())
+        self.assertFalse((self.p.saved / "label/job/coding-consent.json").exists())
+
     def test_stale_preview(self):
+        self.check_stale(b"a\nother\nkeep\n\n", b"Type yes to save", b"yes")
+
+    def test_stale_launch(self):
+        self.check_stale(b"w\n", b"Enter fixed", b"fixed")
+
+    def check_stale(self, action, prompt, reply):
         self.edit(self.first)
         p = self.p
         with subprocess.Popen([p.release, "workspace", p.store], cwd=p.tmp, env=p.env,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
             try:
-                child.stdin.write(b"m\nstudy\na\nother\nkeep\n\n")
+                child.stdin.write(b"m\nstudy\n" + action)
                 child.stdin.flush()
                 seen = b""
-                while b"Type yes to save" not in seen:
+                while prompt not in seen:
                     self.assertTrue(select.select([child.stdout], [], [], 5)[0])
                     chunk = os.read(child.stdout.fileno(), 4096)
                     self.assertTrue(chunk, seen[-500:])
                     seen += chunk
                 self.edit("e\nlabel\ntext\n\nyes\n")
                 current = self.path.read_bytes()
-                out, _ = child.communicate(b"yes\nq\n", timeout=5)
+                out, _ = child.communicate(reply + b"\nq\n", timeout=5)
                 self.assertIn(b"Backlog changed", out)
                 self.assertEqual(self.path.read_bytes(), current)
             finally:

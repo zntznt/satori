@@ -33,7 +33,7 @@ fn save_backlog(store: str, name: str, expected: str, spec: WorkSchedule) -> boo
 }
 
 fn menu_backlogs(store: str) -> bool
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
     let base = "$store.schedules"
     let names: Vec<str> = []
     if std.sys.Fs.exists(base)? {
@@ -58,6 +58,7 @@ fn menu_backlogs(store: str) -> bool
             let .Some(view) = schedule_view(store, name)? else { send("Invalid schedule. Nothing saved.")?; return true }
             expected = view.digest.clone()
             show_schedule(view)?
+            send("[W] Preview run  [W+] Include prepared successors")?
             for row in view.rows {
                 jobs.push(ScheduleJob { id: row.id.clone(), gate: row.gate.clone(), after: row.after.clone() })
             }
@@ -65,6 +66,20 @@ fn menu_backlogs(store: str) -> bool
         let .Some(key) = menu_input("[A] Add saved job  [M] Move  [E] Replace gate and dependencies  [X] Remove from backlog  [R] Refresh  [B] Back  [Q] Quit")? else { return false }
         if key == "b" || key == "B" { return true }
         if key == "q" || key == "Q" { return false }
+        if key == "w" || key == "W" || key == "w+" || key == "W+" {
+            if expected.is_empty() { send("Save a job in this backlog first.")?; continue }
+            let .Some(mode) = menu_input("Enter fixed for current order or an attempt limit for live priority (blank cancels)")? else { return false }
+            if mode.is_empty() { continue }
+            let line = "@$name"
+            if key.ends_with("+") { line.push("+") }
+            if mode != "fixed" { line.push(" $mode") }
+            let keep = preview_schedule(store, line, expected) ?? {
+                send("Batch stopped. Inspect J and briefing; never retry a reservation.")?
+                true
+            }
+            if !keep { return false }
+            continue
+        }
         let add = key == "a" || key == "A"
         let reorder = key == "m" || key == "M"
         let edit = key == "e" || key == "E"
@@ -126,7 +141,7 @@ fn menu_backlogs(store: str) -> bool
         send("Changes stop fixed batches. Live batches follow priority, ignore additions and stop on removals or changed gates or dependencies.")?
         let .Some(answer) = menu_input("Type yes to save, otherwise cancel")? else { return false }
         if answer != "yes" { send("Cancelled.")?; continue }
-        if save_backlog(store, name, expected, spec)? { send("Saved @$name. Use W to plan a run.")? }
+        if save_backlog(store, name, expected, spec)? { send("Saved @$name. Use W here to preview a run.")? }
         else { send("Not saved. Backlog changed or unavailable. Review again.")? }
     }
 }
