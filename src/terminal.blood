@@ -103,7 +103,8 @@ fn menu_activity(store: str, detail: bool)
         if probes < 3 && (state.starts_with("claimed") || state.starts_with("stop requested") || state.starts_with("handoff")) {
             probes += 1
             if service_active(row.key) {
-                state = if state.starts_with("stop requested") { "service active; stop requested" } else { "service active" }
+                if state == "claimed; queued or interrupted" { state = "service active; queued for Codex" }
+                else { state = if state.starts_with("stop requested") { "service active; stop requested" } else { "service active" } }
             }
         }
         send("Background | $state | ${std.json.encode(row.jobs)}")?

@@ -122,11 +122,11 @@ fn menu_jobs(store: str) -> bool
         return true
     }
     if bound_order(a) {
-        let .Some(input) = (frozen_input(d, true) ?? .None) else {
+        let .Some(input) = (frozen_inputs(d, true) ?? .None) else {
             send("Kept input changed or unavailable. No dispatch.")?
             return true
         }
-        send("Using kept ${input.parent} | ${input.digest}")?
+        for part in input { send("Using kept ${part.parent} | ${part.digest}")? }
     }
     if hosted_revision(a) {
         let .Some(r) = (frozen_revision(d.job) ?? .None) else { send("Missing revision context.")?; return true }

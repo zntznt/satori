@@ -38,7 +38,7 @@ fn waiting_for_keep() -> str { "waiting for owner to keep draft" }
 
 // "keep" is only a sequencing signal explicitly chosen by the schedule
 // author. Neither gate is a grant to run a job or accept its result.
-fn schedule_state(store: str, job: ScheduleJob) -> ScheduleRow
+fn schedule_state(store: str, job: ScheduleJob, earlier: Vec<ScheduleRow>) -> ScheduleRow
     needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let id = job.id
     let row = ScheduleRow { id: id.clone(), after: job.after.clone(), gate: job.gate.clone(),
@@ -77,6 +77,28 @@ fn schedule_state(store: str, job: ScheduleJob) -> ScheduleRow
     if job.gate == "text" && rules.is_empty() { row.reason = "text gate requires rules"; return row.clone() }
     row.status = "ready"
     row.reason = "eligible for preview"
+    if bound_order(d.assignment) {
+        let .Some(inputs) = frozen_inputs(d, true)? else {
+            row.status = "blocked"
+            row.reason = "kept inputs changed"
+            return row.clone()
+        }
+        let references: Vec<str> = []
+        // Data edges require direct keep prerequisites. Other edges only order work.
+        for part in inputs {
+            let linked = false
+            for prior in earlier {
+                if prior.id == part.parent && prior.gate == "keep" && job.after.contains(part.parent) { linked = true }
+            }
+            if !linked {
+                row.status = "blocked"
+                row.reason = "missing direct keep dependency: ${part.parent}"
+                return row.clone()
+            }
+            references.push(part.parent.clone())
+        }
+        row.reason = "kept inputs: ${std.json.encode(references)}"
+    }
     row.pin = hash(std.bytes.of_str("${std.json.encode(d)}:$rules"))
     move row
 }
@@ -128,7 +150,7 @@ fn read_schedule(store: str, name: str, preview: str) -> Option<ScheduleRead>
             prior.push(dep.clone())
         }
         seen.push(job.id.clone())
-        let row = schedule_state(store, job) ?? ScheduleRow { id: job.id.clone(), gate: job.gate.clone(),
+        let row = schedule_state(store, job, rows) ?? ScheduleRow { id: job.id.clone(), gate: job.gate.clone(),
             after: job.after.clone(), status: "blocked", reason: "cannot validate job or checks", pin: "" }
         if !preview.is_empty() {
             let kept = row.clone()

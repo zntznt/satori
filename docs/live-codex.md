@@ -98,7 +98,8 @@ the private job rather than retrying a spent turn.
 
 Open a current saved Codex review and choose **Keep draft**. Press **I**
 to use its full proposed text as a read-only reference for a new assignment.
-Enter a new ID, objective, constraints, acceptance criteria and lifetime.
+Enter a new ID, optionally followed by more kept review IDs separated by
+spaces. Enter the objective, constraints, acceptance criteria and lifetime.
 Saving is local. For example, use a kept art brief to write a print checklist.
 No project file or copied prompt is needed.
 
@@ -117,16 +118,50 @@ text. Keep this folder with the jobs. Dispatch checks the parent again;
 a stale source or changed binding stops a send. The completed child's
 review identifies the frozen input, not the parent's latest state.
 
-This first version supports one current, kept text draft up to 16 KiB,
-one direct Codex turn via **J**, and a Markdown output. You can keep
-that result and use it again. No automatic forwarding, scheduled launches
-of these assignments, recursive invalidation or multi-input synthesis.
+To combine drafts, start in the first kept review. For example, in
+`bell` enter `consistency key moth` at the ID prompt. Satori creates
+`consistency` with three ordered references: bell, key, moth. The worker
+gets an ordered `references` array of text/digest pairs instead of a single
+`context`. Use reference numbers (starting at 1) in the objective. Private
+review IDs are not added to the references. One to six distinct kept
+drafts can contribute up to 16 KiB of text **combined**. Each is checked
+again before dispatch. Changes do not recursively invalidate past results.
+
+### Schedule several consumers of one draft
+
+From a kept `card-brief`, use **I** twice to save `bell` and `key`. Save
+the following in the private `STORE.schedules/cards.json`:
+
+```json
+{"version":"work-schedule-v1","jobs":[
+  {"id":"card-brief","gate":"keep","after":[]},
+  {"id":"bell","gate":"keep","after":["card-brief"]},
+  {"id":"key","gate":"keep","after":["card-brief"]}
+]}
+```
+
+Each bound input must appear directly in the consumer's `after` list with
+a **keep** gate on the parent. Other dependencies do not transmit text.
+Use **W → @cards**, not a bare list of IDs. For a later synthesis, keep
+the outputs, create a new assignment with **I**, then add it after all
+its input IDs. A schedule never selects an unreviewed future draft.
+
+For two or more ready input consumers with **keep** gates, choose
+**continue**, authorize each disclosed job and type `fanout 2` (or the
+displayed count). This gives each job its own service, key and stop
+control. Handoffs are independent, not atomic. Inspect **G** for each.
+The services can run concurrently, but Codex turns queue within this
+workspace, in no guaranteed order, before reservation. The existing
+per-user supervisor lock still applies. Do not start a separate direct
+turn or another workspace's dispatch during the run. A stopped or expired
+queued job needs fresh authorization. The **detach** prerequisites below
+also apply to **fanout**.
 
 ## Schedule work by dependency
 
 A schedule is a saved order of work, not a timer or a standing grant.
 It applies to **W → @NAME** and linked launches from a review. Ordinary manual dispatches and batches
-do not consult it. Use the saved job IDs from **C**. Set `store` to the
+do not consult it. Use the saved job IDs from **C** or **I**. Set `store` to the
 absolute workspace path and install the [example](../examples/verification/study-schedule.json):
 
 ```sh

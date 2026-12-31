@@ -22,7 +22,7 @@ fn live_terms(d: Delivery, packet: str) -> Option<LiveTerms>
         file_revision(a.file, t.source) != a.base { return .None }
     let lineage: Option<RevisionContext> = .None
     if bound_order(a) {
-        let .Some(c) = frozen_input(d, false)? else { return .None }
+        let .Some(c) = frozen_inputs(d, false)? else { return .None }
         let task = AdapterTask { context: .Some(c.clone()), assignment: a.clone(), source: "SATORI_OUTPUT", revision: .None }
         if hash(std.bytes.of_str(task_body(task))) != t.payload { return .None }
     }
@@ -72,8 +72,8 @@ fn inspect_live(store: str, d: Delivery, packet: str, limit: u64) -> Option<Insp
     view.launch = "contained_codex"
     view.usage = "Codex | ${t.terms.model} | 1 turn spent | $tokens | billing unresolved | no retry"
     if bound_order(a) {
-        let .Some(c) = frozen_input(d, false)? else { return .None }
-        view.usage.push("\nInput: kept ${c.parent} | review ${c.review} | SHA-256 ${c.digest}")
+        let .Some(c) = frozen_inputs(d, false)? else { return .None }
+        for part in c { view.usage.push("\nInput: kept ${part.parent} | review ${part.review} | SHA-256 ${part.digest}") }
     }
     if t.lineage is .Some(context) {
         if context.previous_candidate == view.review.candidate { return .None }

@@ -13,7 +13,8 @@ struct KeptInput {
     text: str,
 }
 
-fn bound_order(a: WorkAssignment) -> bool { a.version == "satori-kept-input-v1" }
+fn multi_input(a: WorkAssignment) -> bool { a.version == "satori-kept-input-v2" }
+fn bound_order(a: WorkAssignment) -> bool { a.version == "satori-kept-input-v1" || multi_input(a) }
 
 fn kept_input(store: str, id: str) -> Option<KeptInput> needs { std.sys.Fs } fails { std.sys.IoError } {
     if !identifier(id) || !owner_dir(store)? || !plain_file("$store/$id.json")? { return .None }
@@ -35,7 +36,7 @@ fn kept_input(store: str, id: str) -> Option<KeptInput> needs { std.sys.Fs } fai
         decision: move token, digest: p.digest.clone(), text: p.replacement.clone() })
 }
 
-fn frozen_input(d: Delivery, current: bool) -> Option<KeptInput> needs { std.sys.Fs } fails { std.sys.IoError } {
+fn frozen_inputs(d: Delivery, current: bool) -> Option<Vec<KeptInput>> needs { std.sys.Fs } fails { std.sys.IoError } {
     let id = d.assignment.id
     let tail = ".jobs/$id/job"
     if !bound_order(d.assignment) || !identifier(id) || !d.job.ends_with(tail) || d.job.len() <= tail.len() { return .None }
@@ -45,14 +46,40 @@ fn frozen_input(d: Delivery, current: bool) -> Option<KeptInput> needs { std.sys
     if !owner_dir(base)? || !owner_dir("$base/$id")? || !owner_dir(root)? || !plain_file("$root/input.json")? { return .None }
     let raw = std.sys.Fs.read_regular_bounded_nofollow("$root/input.json", 131072)?
     if root != "$base/$id/${hash(raw.view_of())}" { return .None }
-    let input = std.json.decode_bytes<KeptInput>(raw.view_of()) ?? return .None
-    if !identifier(input.parent) || input.parent == id || input.text.len() > 16384 ||
-        hash(std.bytes.of_str(input.text)) != input.digest { return .None }
-    if current {
-        let .Some(live) = kept_input(store, input.parent)? else { return .None }
-        if std.json.encode(live) != std.json.encode(input) { return .None }
+    let inputs: Vec<KeptInput> = []
+    if multi_input(d.assignment) {
+        inputs = std.json.decode_bytes<Vec<KeptInput>>(raw.view_of()) ?? return .None
+        if inputs.len() < 2 { return .None }
+    } else {
+        let first = std.json.decode_bytes<KeptInput>(raw.view_of()) ?? return .None
+        inputs.push(move first)
     }
-    .Some(move input)
+    if !valid_inputs(inputs, id) { return .None }
+    if current && !inputs_current(store, inputs)? { return .None }
+    .Some(move inputs)
+}
+
+// Six parents plus the consuming job fit in the existing seven-job schedule.
+// The text budget applies to the whole bundle, not to each reference.
+fn valid_inputs(inputs: Vec<KeptInput>, id: str) -> bool {
+    let seen: Vec<str> = []
+    let total: u64 = 0
+    if inputs.is_empty() || inputs.len() > 6 { return false }
+    for input in inputs {
+        total += input.text.len()
+        if !identifier(input.parent) || input.parent == id || seen.contains(input.parent) ||
+            total > 16384 || hash(std.bytes.of_str(input.text)) != input.digest { return false }
+        seen.push(input.parent.clone())
+    }
+    true
+}
+
+fn inputs_current(store: str, inputs: Vec<KeptInput>) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    for input in inputs {
+        let .Some(live) = kept_input(store, input.parent)? else { return false }
+        if std.json.encode(live) != std.json.encode(input) { return false }
+    }
+    true
 }
 
 fn create_from_input(store: str, entry: Registration) -> bool
@@ -62,19 +89,45 @@ fn create_from_input(store: str, entry: Registration) -> bool
         return true
     }
     if input.review != entry.revision { send("Review changed. Refresh.")?; return true }
-    send("Read-only input: ${entry.id} | ${input.text.len()} bytes | ${input.digest}\nNew output: output.md. No owner notes, history or permissions inherited.")?
-    let fields: Vec<str> = []
-    for prompt in ["New assignment ID", "Objective", "Constraints", "Acceptance criteria", "Job lifetime in minutes (10 or more)"] {
-        let .Some(line) = menu_input(prompt)? else { return false }
-        if !order_text(line) { send("Cancelled.")?; return true }
-        fields.push(line.clone())
+    send("First input: ${entry.id}. To add other kept drafts, enter NEW-ID INPUT-ID ... in reference order.")?
+    let .Some(line) = menu_input("New assignment ID and optional extra kept IDs")? else { return false }
+    let ids: Vec<str> = []
+    for name in line.split(" ") {
+        if name.is_empty() { continue }
+        if !identifier(name) || ids.contains(name) || ids.len() >= 6 || name == entry.id {
+            send("Use distinct IDs and at most six inputs.")?
+            return true
+        }
+        ids.push(name.clone())
     }
-    let id = fields[0]
+    if ids.is_empty() { send("Cancelled.")?; return true }
+    let id = ids[0]
+    let inputs: Vec<KeptInput> = [input.clone()]
+    for i in 1..ids.len() {
+        let .Some(extra) = (kept_input(store, ids[i]) ?? .None) else {
+            send("Need a current kept draft: ${ids[i]}")?
+            return true
+        }
+        inputs.push(extra.clone())
+    }
+    if !valid_inputs(inputs, id) { send("Combined reference text must fit in 16384 bytes.")?; return true }
+    for i in 0..inputs.len() {
+        let part = inputs[i]
+        send("Input ${i+1}: ${part.parent} | ${part.text.len()} bytes | ${part.digest}")?
+    }
+    send("New output: output.md. No owner notes, history or permissions inherited.")?
+    let fields: Vec<str> = [id.clone()]
+    for prompt in ["Objective", "Constraints", "Acceptance criteria", "Job lifetime in minutes (10 or more)"] {
+        let .Some(value) = menu_input(prompt)? else { return false }
+        if !order_text(value) { send("Cancelled.")?; return true }
+        fields.push(value.clone())
+    }
     let minutes = std.json.decode<i64>(fields[4]) ?? 0
     let dir = "$store.jobs/$id"
     let base = "$store.artifacts"
     let seed = "SATORI_OUTPUT"
-    let a = WorkAssignment { version: "satori-kept-input-v1", id: id.clone(), file: "output.md",
+    let version = if inputs.len() == 1 { "satori-kept-input-v1" } else { "satori-kept-input-v2" }
+    let a = WorkAssignment { version: move version, id: id.clone(), file: "output.md",
         objective: fields[1].clone(), constraints: fields[2].clone(), acceptance: fields[3].clone(),
         base: file_revision("output.md", hash(std.bytes.of_str(seed))), check: "manual-review-only-v1" }
     if !valid_assignment(a) || minutes < 10 || minutes > 525600 || std.sys.Fs.exists(dir)? ||
@@ -82,12 +135,11 @@ fn create_from_input(store: str, entry: Registration) -> bool
         send("Check new ID, fields and lifetime. Nothing saved.")?
         return true
     }
-    send("Save $id from kept ${entry.id} | ${review_quote(a.objective)} | local only.")?
+    send("Save $id from ${inputs.len()} kept draft(s) | ${review_quote(a.objective)} | local only.")?
     let .Some(answer) = menu_input("Type yes to save, otherwise cancel")? else { return false }
     if answer != "yes" { send("Cancelled.")?; return true }
-    let .Some(live) = kept_input(store, entry.id)? else { send("Input unavailable.")?; return true }
-    let body = std.json.encode(input)
-    if body != std.json.encode(live) { send("Input changed. Refresh.")?; return true }
+    if !inputs_current(store, inputs)? { send("Input changed. Refresh.")?; return true }
+    let body = if multi_input(a) { std.json.encode(inputs) } else { std.json.encode(input) }
     if !std.sys.Fs.exists(base)? { std.sys.Fs.create_dir_mode(base, 448)? }
     if !owner_dir(base)? || !owner_dir("$store.jobs")? { send("Private storage required.")?; return true }
     let root = "$base/$id/${hash(std.bytes.of_str(body))}"

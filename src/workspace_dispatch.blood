@@ -129,8 +129,11 @@ fn preview_turn(store: str, d: Delivery, until: i64) -> Option<TurnPreview>
             if !more.is_empty() { send("Cancelled. No approval.")?; return .None }
         }
     }
-    if task.context is .Some(c) {
-        send("Read-only context from ${c.parent} | SHA-256 ${c.digest} | full text sent (quoted):\n${review_quote(c.text)}")?
+    if task.context is .Some(inputs) {
+        for i in 0..inputs.len() {
+            let c = inputs[i]
+            send("Reference ${i+1} | Read-only context from ${c.parent} | SHA-256 ${c.digest} | full text sent (quoted):\n${review_quote(c.text)}")?
+        }
     }
     if task.revision is .Some(r) {
         send("Revision context also sent (quoted): ${review_quote(std.json.encode(r))}")?

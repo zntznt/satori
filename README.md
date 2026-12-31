@@ -38,7 +38,8 @@ dependents, not unrelated jobs.
 
 **Build on a draft:** in a kept Codex review, press **I** to
 [use the draft as input for new work](docs/live-codex.md#use-a-kept-draft-as-input).
-The worker gets a read-only reference and a fresh output, not your review history.
+Combine up to six kept references, or [schedule several consumers](docs/live-codex.md#schedule-several-consumers-of-one-draft)
+with independent stop controls. Workers receive the selected text, not your review history.
 
 **Work through independent assignments while away:** press **W** on the
 workspace list to [preview an ordered batch](docs/live-codex.md#work-through-a-batch).

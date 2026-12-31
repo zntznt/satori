@@ -3,7 +3,7 @@ namespace satori
 // One task, one file. The provider never chooses paths, identity, permissions
 // or digests. This projection deliberately omits the private job and ledger.
 struct AdapterTask {
-    context: Option<KeptInput>,
+    context: Option<Vec<KeptInput>>,
     assignment: WorkAssignment,
     source: str,
     revision: Option<RevisionContext>,
@@ -16,11 +16,20 @@ struct ReferenceText { digest: str, text: str, }
 struct ContextTask { assignment: WorkAssignment, source: str, context: ReferenceText, }
 
 @derive(std.Json)
+struct MultiTask { assignment: WorkAssignment, source: str, references: Vec<ReferenceText>, }
+
+@derive(std.Json)
 struct RevisionTask { assignment: WorkAssignment, source: str, revision: Option<RevisionContext>, }
 
 // Preserve the exact legacy payload (including absence of a revision key).
 fn task_body(task: AdapterTask) -> str {
-    if task.context is .Some(c) {
+    if task.context is .Some(inputs) {
+        if multi_input(task.assignment) {
+            let refs: Vec<ReferenceText> = []
+            for item in inputs { refs.push(ReferenceText { digest: item.digest.clone(), text: item.text.clone() }) }
+            return std.json.encode(MultiTask { assignment: task.assignment.clone(), source: task.source.clone(), references: move refs })
+        }
+        let c = inputs[0]
         return std.json.encode(ContextTask { assignment: task.assignment.clone(), source: task.source.clone(),
             context: ReferenceText { digest: c.digest.clone(), text: c.text.clone() } })
     }
@@ -54,7 +63,7 @@ fn adapter_task(d: Delivery) -> Option<AdapterTask> needs { std.sys.Fs } fails {
         let .Some(source) = coding_source(root, "target.txt")? else { return .None }
         if file_revision(a.file, hash(std.bytes.of_str(source))) != a.base { return .None }
         if bound_order(a) {
-            let .Some(c) = frozen_input(d, true)? else { return .None }
+            let .Some(c) = frozen_inputs(d, true)? else { return .None }
             if source != "SATORI_OUTPUT" || a.file != "output.md" { return .None }
             return .Some(AdapterTask { context: .Some(c.clone()), assignment: a.clone(), source: move source, revision: .None })
         }
