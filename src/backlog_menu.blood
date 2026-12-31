@@ -62,7 +62,7 @@ fn menu_backlogs(store: str) -> bool
             }
             expected = view.digest.clone()
             show_schedule(view)?
-            send("[W] Preview run  [W+] Include prepared successors  [O] Launch with objective")?
+            send("[W] Preview run  [W+] Include prepared successors  [T] Set shared checks  [O] Launch with objective")?
             for row in view.rows {
                 jobs.push(ScheduleJob { id: row.id.clone(), gate: row.gate.clone(), after: row.after.clone() })
             }
@@ -73,6 +73,15 @@ fn menu_backlogs(store: str) -> bool
         if key == "q" || key == "Q" { return false }
         if key == "h" || key == "H" {
             let keep = objective_history(store, name) ?? { send("Cannot verify handoff. Inspect saved jobs; no automatic retry.")?; true }
+            if !keep { return false }
+            continue
+        }
+        if key == "t" || key == "T" {
+            if expected.is_empty() { send("Save a backlog first.")?; continue }
+            let keep = menu_contract(store, name, expected, jobs) ?? {
+                send("Cannot finish setup. Check saved rules before retrying. No work launched.")?
+                true
+            }
             if !keep { return false }
             continue
         }

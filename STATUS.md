@@ -10,6 +10,10 @@ savings and generality remain unproven. See [development rules](AGENTS.md),
 
 ## Delivered
 
+- M → T creates or reuses shared checks for multiple saved jobs without
+  manual JSON editing. Objective launch checks for identical rules before
+  disclosure; dispatch still revalidates every individual job.
+
 - M → O binds the owner question, criterion and required jobs to an exact
   approved batch. M → H on the named backlog reopens it by run. Required
   drafts share one text contract. An optional result cannot replace one.
@@ -38,6 +42,6 @@ savings and generality remain unproven. See [development rules](AGENTS.md),
 
 Review the two stop-guidance drafts before adopting any wording. Do not
 resubmit that run. On the next useful case, compare total setup, correction
-and return effort with a short checklist. The repeated manual text-rule
-setup is a candidate for simplification, not a reason to add a dashboard.
+and return effort with a short checklist. Compare first-time rule entry with
+reuse from an existing job; do not assume fewer files means less effort.
 No grant or remaining attempt count can be inferred from this file.

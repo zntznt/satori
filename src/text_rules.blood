@@ -77,7 +77,12 @@ fn compare_text(path: str, review: str, original: str, draft: str) -> Option<Tex
     needs { std.sys.Fs } fails { std.sys.IoError } {
     if !plain_file(path)? { return .None }
     let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 16384)?
-    let spec = std.json.decode_bytes<TextRules>(raw.view_of()) ?? return .None
+    evaluate_rules(raw.to_str() ?? return .None, review, original, draft)
+}
+
+fn evaluate_rules(body: str, review: str, original: str, draft: str) -> Option<TextReport> {
+    if body.len() > 16384 { return .None }
+    let spec = std.json.decode<TextRules>(body) ?? return .None
     if spec.version != "text-rules-v1" || !identifier(spec.id) ||
         spec.checks.is_empty() || spec.checks.len() > 16 { return .None }
     let checks: Vec<TextMeasurement> = []
@@ -93,7 +98,7 @@ fn compare_text(path: str, review: str, original: str, draft: str) -> Option<Tex
         checks.push(TextMeasurement { id: c.id.clone(), metric: c.metric.clone(), min: c.min, max: c.max,
             before: before, after: after, status: result.clone() })
     }
-    .Some(TextReport { id: spec.id.clone(), review: review.clone(), rules: hash(raw.view_of()),
+    .Some(TextReport { id: spec.id.clone(), review: review.clone(), rules: hash(std.bytes.of_str(body)),
         original: hash(std.bytes.of_str(original)), draft: hash(std.bytes.of_str(draft)),
         status: move status, checks: move checks })
 }

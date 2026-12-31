@@ -356,10 +356,29 @@ fn preview_schedule(store: str, line: str, expected: str, bind: bool) -> bool
     for row in view.rows {
         if row.status == "ready" || row.status == "conditional" { ids.push((row.recovered_by ?? row.id).clone()) }
     }
-    if ids.is_empty() { send("No eligible scheduled jobs.")?; return true }
+    if ids.is_empty() {
+        send("No eligible scheduled jobs.")?
+        if bind {
+            for row in view.rows {
+                if row.reason == "text gate requires rules" {
+                    send("Use T to set up missing checks before launching this objective.")?
+                    break
+                }
+            }
+        }
+        return true
+    }
     let objective: Option<RunObjective> = .None
     if bind {
         let .Some(brief) = prompt_objective(ids)? else { send("Objective cancelled. Nothing sent.")?; return true }
+        if brief.required.len() > (budget ?? ids.len()) {
+            send("Not enough attempts for required roles. Nothing sent.")?
+            return true
+        }
+        if !(shared_contract(store, brief.required) ?? false) {
+            send("Required jobs need identical nonempty text rules. Use T to set up missing checks. Nothing sent.")?
+            return true
+        }
         objective = .Some(move brief)
     }
     preview_pool(store, ids, .Some(move view), budget, objective)?

@@ -273,16 +273,36 @@ assignment still needs a complete, independently understandable brief.
 The plan is bound to this run. Starting another run requires new grants.
 
 Example: are the operator guide and help message accurate about stopping
-work? Require `guide help`. Give both jobs byte-identical
-[local text rules](verification-recipes.md#owner-defined-text-checks)
-in `STORE.checks/guide.json` and `STORE.checks/help.json`, for example:
+work? In **M**, add both saved jobs to a backlog. Before launching, choose
+**T**. Enter `guide help` as the job IDs, then `stop` as the check name.
+Enter one rule per line:
 
-```json
-{"version":"text-rules-v1","id":"stop","checks":[
-  {"id":"command","metric":"occurrences","literal":"work batch-stop STORE KEY","min":1,"max":1},
-  {"id":"boundary","metric":"occurrences","literal":"reserved attempt may finish","min":1,"max":1}
-]}
+```text
+once work batch-stop STORE KEY
+once reserved attempt may finish
+exclude kills the worker
 ```
+
+Finish with a blank line. Review the jobs and conditions, then type
+`yes` to create the missing rule files. This does not launch work.
+Choose **O** and require `guide help`. Satori checks for matching rules
+before asking for launch policy or showing provider disclosures.
+
+- `once` requires exactly one occurrence, `require` at least one, and
+  `exclude` none. Text is case-sensitive and literal, not a pattern.
+  Terminal input trims trailing whitespace. For size limits, use e.g.
+  `bytes 1 2048`, `lines 1 12` or `max-line-bytes 0 80` (inclusive).
+  Use up to 16 rules. For custom occurrence ranges or multiline literals
+  the [file format](verification-recipes.md#owner-defined-text-checks)
+  remains available.
+- To reuse checks, enter `@guide` instead of a name to copy that job's
+  validated rules from this workspace. The copies preserve the original
+  bytes, not a live link. A name alone does not refer to an existing file.
+- Checks belong to the job across schedules. Adding checks may invalidate
+  an earlier launch preview. Only unused, eligible saved jobs can receive
+  missing files. An identical file is left alone; an existing conflicting
+  file blocks setup. Files publish individually; after interruption inspect
+  the saved files and repeat with the same rules to fill any gaps.
 
 Put guide first with a text gate, help after guide, and an optional
 independent troubleshooting job last. With limit 2 and `continue`, a guide
