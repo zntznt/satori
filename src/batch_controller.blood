@@ -160,13 +160,13 @@ struct BackgroundRow {
 
 // Recover the control key after closing the workspace. Report durable
 // markers only; an incomplete claim does not establish process liveness.
-fn show_background(store: str, json: bool) -> u8
-    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+fn background_rows(store: str) -> Option<Vec<BackgroundRow>>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
     let base = "$store.batches"
-    if !owner_dir(store)? { return invalid("expected private workspace", json)? }
+    if !owner_dir(store)? { return .None }
     let rows: Vec<BackgroundRow> = []
     if std.sys.Fs.exists(base)? {
-        if !owner_dir(base)? { return invalid("expected private batch storage", json)? }
+        if !owner_dir(base)? { return .None }
         for e in std.sys.Fs.list(base)? {
             if !digest(e.name) || !(e.kind is .Dir) { continue }
             let dir = "$base/${e.name}"
@@ -188,6 +188,12 @@ fn show_background(store: str, json: bool) -> u8
             rows.push(BackgroundRow { key: e.name.clone(), jobs: move jobs, status: move status })
         }
     }
+    .Some(move rows)
+}
+
+fn show_background(store: str, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(rows) = background_rows(store)? else { return invalid("expected private batch storage", json)? }
     if json { send(std.json.encode(rows))? }
     else {
         if rows.is_empty() { send("No background batches.")? }

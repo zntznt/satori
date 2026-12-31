@@ -68,10 +68,67 @@ fn menu_matches(row: Situation, filter: str) -> bool {
     true
 }
 
-fn menu_list(rows: Vec<Situation>, filter: str) -> Vec<Situation>
-    needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+// Bound the time spent probing incomplete claims. A service being active
+// says nothing about provider progress or the correctness of a draft.
+fn service_active(key: str) -> bool needs { std.sys.Process, std.sys.Env } {
+    let runtime = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+    if !clean_location(runtime) || !digest(key) { return false }
+    let cmd = std.sys.Command { program: "/usr/bin/systemctl", cwd: "/",
+        args: ["--user", "is-active", "--quiet", "satori-batch-$key.service"],
+        env: .Some(["PATH=/usr/bin:/bin", "XDG_RUNTIME_DIR=$runtime"]),
+        stdout: .Null, stderr: .Null, timeout_ns: 500000000 }
+    let .Ok(result) = try std.sys.Process.run_status(cmd) else { return false }
+    work_ok(result)
+}
+
+fn menu_activity(store: str, detail: bool)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let .Some(rows) = background_rows(store)? else { send("Background activity unavailable. Check batch storage.")?; return }
+    if rows.is_empty() {
+        if detail { send("No background batches.")? }
+        return
+    }
+    let finished: u64 = 0
+    let open: u64 = 0
+    let probes: u64 = 0
+    for row in rows {
+        if row.status == "finished" {
+            finished += 1
+            if !detail { continue }
+        } else {
+            open += 1
+            if !detail && open > 3 { continue }
+        }
+        let state = row.status.clone()
+        if probes < 3 && (state.starts_with("claimed") || state.starts_with("stop requested") || state.starts_with("handoff")) {
+            probes += 1
+            if service_active(row.key) {
+                state = if state.starts_with("stop requested") { "service active; stop requested" } else { "service active" }
+            }
+        }
+        send("Background | $state | ${std.json.encode(row.jobs)}")?
+        if detail {
+            send("Key: ${row.key}")?
+            let code = batch_status(store, row.key, false) ?? 2
+            if code != 0 { send("Cannot verify batch results. Inspect saved jobs with J.")? }
+        }
+    }
+    if detail { return }
+    send("Background: $finished finished, $open unfinished or stopped. [G] Job results  [R] Refresh")?
+}
+
+fn menu_list(store: str, rows: Vec<Situation>, filter: str) -> Vec<Situation>
+    needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
     let shown: Vec<Situation> = []
     send("\nSATORI  /  Owner workspace  /  $filter")?
+    let pending: u64 = 0
+    let blocked: u64 = 0
+    for row in rows {
+        if menu_matches(row, "Needs review") { pending += 1 }
+        if menu_matches(row, "Blocked") { blocked += 1 }
+    }
+    send("Registered reviews: $pending need review [N] | $blocked blocked [B]")?
+    menu_activity(store, false) ?? send("Background activity unavailable. Check batch storage.")?
     for row in rows {
         if !menu_matches(row, filter) { continue }
         shown.push(row.clone())
@@ -387,7 +444,7 @@ fn terminal_workspace(store: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.s
             continue
         }
         if filter.is_empty() { filter = opening_filter(page.preferences) }
-        let rows = menu_list(page.rows, filter)?
+        let rows = menu_list(store, page.rows, filter)?
         let .Some(choice) = menu_input("Select number or key")? else { break }
         if choice == "q" || choice == "Q" { break }
         if choice == "a" || choice == "A" { filter = "All" }
@@ -395,6 +452,15 @@ fn terminal_workspace(store: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.s
         else if choice == "d" || choice == "D" { filter = "Deferred" }
         else if choice == "b" || choice == "B" { filter = "Blocked" }
         else if choice == "s" || choice == "S" { filter = "Answered" }
+        else if choice == "g" || choice == "G" {
+            loop {
+                send("\nSATORI  /  Background job results")?
+                menu_activity(store, true) ?? send("Background activity unavailable. Check batch storage.")?
+                let .Some(key) = menu_input("[R] Refresh  [B] Back  [Q] Quit")? else { return 0 }
+                if key == "q" || key == "Q" { return 0 }
+                if key != "r" && key != "R" { break }
+            }
+        }
         else if choice == "c" || choice == "C" {
             if !create_assignment(store)? { break }
         } else if choice == "w" || choice == "W" {

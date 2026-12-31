@@ -190,6 +190,15 @@ else.
 ./satori work briefing STORE                # read returned drafts
 ```
 
+On reopening the workspace, **N** and **B** counts cover all registered
+reviews, regardless of the current filter. These are not schedule gates.
+**G** shows background job results and batch keys; **R** refreshes the
+snapshot and **B** returns to the list. The overview previews up to three
+unfinished or stopped batches. Satori probes at most three potentially
+active services per view. A confirmed active service does not establish
+that the model is generating. Finished means the controller ended normally,
+not that the owner accepted the drafts.
+
 Stop is cooperative: a reserved attempt can still finish. A claim alone
 does not prove the service is still running. Check the active unit with
 `systemctl --user status satori-batch-KEY.service`; completed units are
