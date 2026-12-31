@@ -1,0 +1,304 @@
+namespace satori
+
+// Local owner intent is included in the batch digest, never the worker packet.
+// Required roles share one disclosed measurement contract. Other jobs can
+// contribute work but cannot substitute for a missing role.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct RunObjective {
+    version: str,
+    question: str,
+    criterion: str,
+    required: Vec<str>,
+}
+
+fn show_brief(brief: RunObjective) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    send("Owner decision: ${review_quote(brief.question)}\nJudge: ${review_quote(brief.criterion)}")?
+    send("Required: ${std.json.encode(brief.required)} | other jobs are optional, never replacements.")?
+}
+
+fn prompt_objective(ids: Vec<str>) -> Option<RunObjective>
+    needs { std.sys.Stdio } fails { std.sys.IoError } {
+    send("Local only. Shared text checks measure each required draft. Judgment stays with you.")?
+    let .Some(question) = menu_input("Decision to make on return")? else { return .None }
+    if !order_text(question) { return .None }
+    let .Some(criterion) = menu_input("What must the required drafts establish?")? else { return .None }
+    if !order_text(criterion) { return .None }
+    let .Some(line) = menu_input("Required job IDs from ${std.json.encode(ids)} (spaces between IDs)")? else { return .None }
+    let roles: Vec<str> = []
+    for id in line.split(" ") {
+        if id.is_empty() { continue }
+        if !ids.contains(id) || roles.contains(id) { return .None }
+        roles.push(id.clone())
+    }
+    if roles.is_empty() { return .None }
+    .Some(RunObjective { version: "objective-v1", question: question.clone(), criterion: criterion.clone(), required: move roles })
+}
+
+fn objective_rules(brief: RunObjective, items: Vec<BatchItem>) -> bool {
+    if brief.version != "objective-v1" || !order_text(brief.question) || !order_text(brief.criterion) ||
+        brief.required.is_empty() || brief.required.len() > items.len() { return false }
+    let contract = ""
+    let seen: Vec<str> = []
+    for item in items {
+        if !identifier(item.id) || seen.contains(item.id) { return false }
+        seen.push(item.id.clone())
+        if !brief.required.contains(item.id) { continue }
+        if !digest(item.rules) || (!contract.is_empty() && item.rules != contract) { return false }
+        contract = item.rules.clone()
+    }
+    let roles: Vec<str> = []
+    for id in brief.required {
+        if !seen.contains(id) || roles.contains(id) { return false }
+        roles.push(id.clone())
+    }
+    true
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct RunEnd { key: str, code: str, job: str, }
+
+fn end_reason(dir: str, batch: BatchPlan, code: str, job: str, ok: bool) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if batch.objective is .Some(_) {
+        let record = RunEnd { key: hash(std.bytes.of_str(std.json.encode(batch))), code: code.clone(), job: job.clone() }
+        save_event(dir, "conclusion", std.json.encode(record))?
+    }
+    ok
+}
+
+// A recorded explanation is descriptive. It cannot revoke the stop control.
+fn run_reason(dir: str, key: str, run: BatchSnapshot, spent: u64, limit: u64) -> Option<str>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$dir/conclusion.json"
+    if !plain_file(path)? { return .None }
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path, 1024)?
+    let record = std.json.decode_bytes<RunEnd>(data.view_of()) ?? return .None
+    if record.key != key { return .None }
+    let code = record.code
+    let allowed: Vec<str> = ["attempt limit reached", "approved order exhausted", "schedule or evidence changed",
+        "job, checks, capacity or deadline changed", "outside approved window", "insufficient time remaining",
+        "stop before reservation", "handoff prepared; new grant required", "submission unresolved; inspect saved job",
+        "return needs inspection", "text mismatch; policy stopped", "registration incomplete", "window not opened",
+        "launch configuration changed", "preflight refused", "background launch unavailable"]
+    if !allowed.contains(code) { return .None }
+    if code == "attempt limit reached" && spent != limit { return .None }
+    if code == "approved order exhausted" {
+        for row in run.rows { if row.status == "not_started" { return .None } }
+    }
+    if code == "stop before reservation" && !std.sys.Fs.exists("$dir/stop")? { return .None }
+    if record.job.is_empty() { return .Some(code.clone()) }
+    for row in run.rows {
+        if row.id != record.job { continue }
+        if code == "text mismatch; policy stopped" && row.status != "failed" { return .None }
+        if code == "handoff prepared; new grant required" && row.status != "handoff_prepared" { return .None }
+        return .Some("${row.id}: $code")
+    }
+    .None
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct ReturnProof {
+    batch: str,
+    plan: str,
+    consent: str,
+    revision: str,
+    report: Option<TextReport>,
+}
+
+// Written from the same verified registration and measurements as the result.
+// A missing proof after a crash never authorizes a replacement attempt.
+fn retain_return(dir: str, index: u64, item: BatchItem, consent: str, entry: Registration, report: Option<TextReport>)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if dir.is_empty() { return }
+    let proof = ReturnProof { batch: fingerprint("$dir/plan.json")?, plan: item.plan.clone(),
+        consent: consent.clone(), revision: entry.revision.clone(), report: report.clone() }
+    save_event(dir, "proof-$index", std.json.encode(proof))?
+}
+
+fn current_return(store: str, key: str, index: u64, snapshot: BatchSnapshot) -> Option<ReturnProof>
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let item = snapshot.plan.items[index]
+    let status = snapshot.rows[index].status
+    let path = "$store.batches/$key/proof-$index.json"
+    if !plain_file(path)? { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 32768)?
+    let proof = std.json.decode_bytes<ReturnProof>(raw.view_of()) ?? return .None
+    if proof.batch != key || proof.plan != item.plan { return .None }
+    let .Some(page) = menu_snapshot(store, item.id)? else { return .None }
+    let .Some(entry) = page.entry else { return .None }
+    let .Some(review) = page.selected else { return .None }
+    if entry.job != "$store.jobs/${item.id}/job" || entry.revision != proof.revision ||
+        review.row.health != "current" || fingerprint("${entry.job}/coding-consent.json")? != proof.consent { return .None }
+    if item.rules.is_empty() {
+        if status != "unchecked" || proof.report is .Some(_) { return .None }
+    } else {
+        let .Some(saved) = proof.report else { return .None }
+        let rules = batch_rule_id(snapshot.plan.schedule, item.id)
+        if !owner_dir("$store.checks")? { return .None }
+        let .Some(current) = review_text(store, entry, "$store.checks/$rules.json")? else { return .None }
+        if current.rules != item.rules || current.status != status || std.json.encode(current) != std.json.encode(saved) { return .None }
+    }
+    .Some(move proof)
+}
+
+fn objective_note(dir: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$dir/$name.json"
+    if !std.sys.Fs.exists(path)? { return "" }
+    if !plain_file(path)? { return "unverified record" }
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path, 16384)?
+    let note = std.json.decode_bytes<str>(data.view_of()) ?? "unverified record"
+    review_quote(note)
+}
+
+fn objective_history(store: str, name: str) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let base = "$store.batches"
+    if !(owner_dir(base) ?? false) { send("No readable objective runs.")?; return true }
+    let keys: Vec<str> = []
+    for e in std.sys.Fs.list(base)? {
+        if !digest(e.name) || !(e.kind is .Dir) { continue }
+        let .Some(run) = (batch_snapshot(store, e.name) ?? .None) else {
+            send("Unverified batch ${e.name}; excluded from handoffs.")?
+            continue
+        }
+        let .Some(schedule) = run.plan.schedule else { continue }
+        let .Some(brief) = run.plan.objective else { continue }
+        if schedule.name != name { continue }
+        keys.push(e.name.clone())
+        send("[${keys.len()}] ${review_quote(brief.question)} | run ${e.name} | expires by ${run.plan.items[0].expires} (first job, Unix)")?
+    }
+    if keys.is_empty() { send("No objective runs here. Use O for a new delegation.")?; return true }
+    let .Some(input) = menu_input("Run number (blank returns)")? else { return false }
+    let .Some(index) = menu_index(input, keys.len()) else { return true }
+    objective_panel(store, keys[index])?
+}
+
+fn open_bound_review(store: str, key: str, index: u64, revision: str) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    loop {
+        let .Some(run) = batch_snapshot(store, key)? else { return true }
+        let .Some(proof) = current_return(store, key, index, run)? else { return true }
+        let .Some(page) = menu_snapshot(store, run.rows[index].id)? else { return true }
+        let .Some(entry) = page.entry else { return true }
+        let .Some(item) = page.selected else { return true }
+        if proof.revision != revision || entry.revision != revision { send("Review changed.")?; return true }
+        let action = menu_detail(store, item, entry)?
+        if action == "quit" { return false }
+        if action == "back" { return true }
+    }
+}
+
+fn objective_panel(store: str, key: str) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let dir = "$store.batches/$key"
+    loop {
+        let .Some(run) = batch_snapshot(store, key)? else { send("Cannot verify run.")?; return true }
+        let .Some(brief) = run.plan.objective else { return true }
+        let .Some(schedule) = run.plan.schedule else { return true }
+        show_brief(brief)?
+        send("Run $key | policy ${run.plan.mode} | frozen schedule ${schedule.digest}")?
+        let required: u64 = 0
+        let failures: u64 = 0
+        let spent: u64 = 0
+        let uncertain = false
+        let shown = false
+        let revisions: Vec<str> = []
+        let limit = run.plan.attempt_limit ?? run.rows.len()
+        let possible = false
+        for i in 0..run.rows.len() {
+            let row = run.rows[i]
+            let needed = brief.required.contains(row.id)
+            let role = if needed { "required" } else { "optional" }
+            let status = row.status
+            let expires = run.plan.items[i].expires
+            if status != "not_started" && status != "blocked" { spent += 1 }
+            if status == "not_started" && now_s() + 80 < expires { possible = true }
+            let revision = ""
+            send("[${i+1}] ${row.id} | $role | $status | deadline $expires UTC Unix")?
+            if status == "passed" || status == "failed" || status == "unchecked" {
+                if (current_return(store, key, i, run) ?? .None) is .Some(proof) {
+                    revision = proof.revision.clone()
+                    if needed {
+                        required += 1
+                        if status == "failed" { failures += 1 }
+                    }
+                    if proof.report is .Some(report) {
+                        if needed && !shown {
+                            let rules_id = batch_rule_id(run.plan.schedule, row.id)
+                            let raw = std.sys.Fs.read_regular_bounded_nofollow("$store.checks/$rules_id.json", 16384)?
+                            if hash(raw.view_of()) != report.rules { send("Contract changed; refresh.")?; return true }
+                            send("Shared checks: ${review_quote(raw.to_str() ?? "")}")?
+                            shown = true
+                        }
+                        send("${text_summary(report)}\n  Draft ${report.draft} | revision $revision")?
+                    }
+                    if (menu_snapshot(store, row.id) ?? .None) is .Some(page) {
+                        if page.selected is .Some(item) { send("  Owner: ${item.row.attention} | ${item.state.disposition}")? }
+                    }
+                } else { send("  Historical only: evidence changed or missing. Excluded.")? }
+            } else if status == "inspect" {
+                uncertain = true
+                send("  Reserved; no confirmed result. Inspect J. Do not retry.")?
+            } else if status == "blocked" { send("  Dependency not satisfied. No attempt spent.")? }
+            revisions.push(revision.clone())
+        }
+        if spent > limit { send("Invalid reservation count. Inspect records.")?; return true }
+        let reason = (run_reason(dir, key, run, spent, limit) ?? .None) ?? ""
+        if reason.is_empty() && std.sys.Fs.exists("$dir/conclusion.json")? { send("Unverified conclusion. Inspect records.")? }
+        let background = std.sys.Fs.exists("$dir/background.json")?
+        let stopped = std.sys.Fs.exists("$dir/stop")?
+        let finished = false
+        if background && (plain_file("$dir/finished.json") ?? false) {
+            let marker = fingerprint("$dir/finished.json") ?? ""
+            finished = marker == hash(std.bytes.of_str("true")) || marker == hash(std.bytes.of_str("false"))
+        }
+        if background {
+            let controller = controller_status(dir) ?? "unknown"
+            if !finished && std.sys.Fs.exists("$dir/finished.json")? { send("Unverified controller marker.")? }
+            else { send("Controller: $controller")? }
+        }
+        if !reason.is_empty() { send("Recorded reason: $reason")? }
+        send("Reserved $spent/$limit | ${limit-spent} unused. A reservation is not confirmed inference.")?
+        if stopped || finished || (!background && !reason.is_empty()) || !possible || spent == limit {
+            send("No further reservations available here. New work needs a fresh grant.")?
+        } else {
+            send("Controller completion unknown. Eligible work may still advance; refresh before acting.")?
+        }
+        if failures > 0 { send("Mismatch in $failures required draft(s). Inspect failed measurements.")? }
+        if required < brief.required.len() { send("Incomplete: $required/${brief.required.len()} required drafts have current evidence.")? }
+        else if failures == 0 { send("All required drafts meet the shared text checks. Meaning and adoption remain your decision.")? }
+        if required > 0 { send("Choose a current draft number to inspect, keep or request changes. Keeping is not a merge or a new grant.")? }
+        if uncertain { send("Resolve uncertain delivery before considering more work.")? }
+        let lead = objective_note(dir, "lead") ?? "unreadable lead"
+        if !lead.is_empty() { send("Separate lead (not a verdict or grant): $lead")? }
+        let .Some(choice) = menu_input("Review number | [L] Record lead  [S] Stop background  [R] Refresh  [B] Back  [Q] Quit")? else { return false }
+        if choice == "b" || choice == "B" { return true }
+        if choice == "q" || choice == "Q" { return false }
+        if choice == "s" || choice == "S" {
+            if !background || stopped || finished { send("No stoppable background run.")?; continue }
+            let .Some(ok) = menu_input("Type stop to prevent further reservations. Already reserved work may finish")? else { return false }
+            if ok == "stop" {
+                let _ = stop_batch(store, key, false)?
+            }
+        } else if choice == "l" || choice == "L" {
+            if !lead.is_empty() { send("Lead already retained for this run.")?; continue }
+            let .Some(note) = menu_input("One local observation for this run; include source (blank cancels)")? else { return false }
+            if !order_text(note) { continue }
+            let .Some(ok) = menu_input("Record ${review_quote(note)} locally? Type yes")? else { return false }
+            if ok == "yes" && batch_snapshot(store, key)? is .Some(_) {
+                let lock = std.sys.Fs.open(dir, .Read)?
+                defer std.sys.Fs.close_quiet(move lock)
+                std.sys.Fs.lock(lock, .Exclusive)?
+                if std.sys.Fs.exists("$dir/lead.json")? { continue }
+                publish(dir, "$dir/lead.json", ".objective-lead.tmp", std.json.encode(note))?
+                std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
+            }
+        } else if menu_index(choice, revisions.len()) is .Some(i) {
+            if revisions[i].is_empty() { send("No current review for this result. Inspect J.")?; continue }
+            if !open_bound_review(store, key, i, revisions[i])? { return false }
+        }
+    }
+}

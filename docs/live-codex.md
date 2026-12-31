@@ -263,6 +263,58 @@ automatic restart is covered. If another interruption creates a new
 checkpoint, review it separately. The usual workspace and time limits
 apply. This mode does not split jobs into separate controllers.
 
+### Return to an objective
+
+In **M**, open a saved backlog and choose **O** instead of W. Enter
+`fixed` or a live attempt limit, then the decision question, the criterion
+that needs your judgment and the required job IDs separated by spaces.
+These fields stay in the private batch plan, not in worker prompts. Each
+assignment still needs a complete, independently understandable brief.
+The plan is bound to this run. Starting another run requires new grants.
+
+Example: are the operator guide and help message accurate about stopping
+work? Require `guide help`. Give both jobs byte-identical
+[local text rules](verification-recipes.md#owner-defined-text-checks)
+in `STORE.checks/guide.json` and `STORE.checks/help.json`, for example:
+
+```json
+{"version":"text-rules-v1","id":"stop","checks":[
+  {"id":"command","metric":"occurrences","literal":"work batch-stop STORE KEY","min":1,"max":1},
+  {"id":"boundary","metric":"occurrences","literal":"reserved attempt may finish","min":1,"max":1}
+]}
+```
+
+Put guide first with a text gate, help after guide, and an optional
+independent troubleshooting job last. With limit 2 and `continue`, a guide
+pass allows help; a text mismatch skips help without spending an attempt
+and allows troubleshooting. This depends on the disclosed jobs remaining
+eligible and in that order. Optional work is not reserved exclusively for
+failure: live reprioritization can spend a slot on it. A dependency does
+not transmit the guide. To send actual text, review and keep the draft,
+then use **I** with a separate disclosure and approval.
+
+Confirm each job and the final start or detach exactly as for W. Objective
+runs use one controller; no fanout or implicit prepared successors. A
+successful check establishes only the stated measurements, not the truth
+of the language, approval, or permission to run code.
+
+After reopening, choose **M → backlog name → H → run number**. H shows
+objective runs only, including historical versions of that named backlog.
+Use the full run key to distinguish repeated decisions. If the schedule
+was removed, enter its old name. The original plan, reservation records
+and proofs remain under `STORE.batches/KEY`.
+
+- A job number opens its current review. **V** shows the change and **E**
+  its evidence. **B** returns to the same run. A changed rule or missing
+  proof excludes that draft from the comparison. Inspect **J** from the
+  workspace for uncertain delivery; do not resubmit a reservation.
+- **L** retains one local observation per run. Include the source. The
+  observation does not change the decision or launch work.
+- **S** on a detached run requests a stop before the next reservation.
+  A reserved attempt may finish. **R** refreshes; this is not a live feed.
+  An unused slot is not a reusable grant. A missing end record is not
+  evidence that the controller is still running.
+
 ### Live backlog
 
 Choose **M → study** in the workspace to open or create a backlog.

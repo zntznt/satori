@@ -5,11 +5,11 @@ for the current implementation and next action. Earlier work orders and pilot
 checkpoints below preserve history, not standing instructions to repeat them.
 Their evidence and permission boundaries still apply.
 
-## Proposed release: unattended objective completion
+## Current release: unattended objective completion
 
 [Delivery plan and release criteria](backlog-workspace-plan.md). Start with
 one engineering decision. Measure useful work while away and the effort to
-recover the decision, not the number of workspace controls. This proposal
+recover the decision, not the number of workspace controls. This release
 does not expand provider or execution permissions.
 
 ## Earlier build: verify a Satori change

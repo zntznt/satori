@@ -4,32 +4,40 @@
 to useful progress, evidence and the smallest decision still needing a person.
 
 **Release:** [Unattended objective completion](docs/backlog-workspace-plan.md)
-is proposed, not implemented or authorized by this handoff. It supersedes
-the workspace-first proposal. See [development rules](AGENTS.md) and
-[product charter](docs/charter.md).
+has a working first slice. One live detached case succeeded. Human attention
+savings and generality remain unproven. See [development rules](AGENTS.md),
+[charter](docs/charter.md) and [operator guide](docs/live-codex.md#return-to-an-objective).
 
-## Delivered baseline
+## Delivered
 
-At 229e0db the Blood workspace can edit a backlog, launch it with W/W+,
-and refresh eligibility. Bounded batches, independent fallback after a
-known text mismatch, background results and kept-input assignments exist.
-The direct-launch change passed 43 offline checks; that is not a field
-trial of the proposed release. See [operator guide](docs/live-codex.md).
+- M → O binds the owner question, criterion and required jobs to an exact
+  approved batch. M → H on the named backlog reopens it by run. Required
+  drafts share one text contract. An optional result cannot replace one.
+- The handoff checks the saved consent, registration, revision and measured
+  return against current evidence. Review by number, record a separate lead
+  or stop later reservations in a detached batch. Existing W launches remain.
+- On Codeboy, the stop-guidance guide passed, the conditional help draft ran
+  without intervention, and the two-attempt cap left troubleshooting untouched.
+  Both drafts were available after restart. The owner has not adopted either.
+  Separate offline service tests covered stopping before start and during a turn.
 
 ## Gaps and deviations
 
-- Schedule order controls eligibility; it does not transmit draft contents.
-  Sending kept text to another worker requires a disclosed input and grant.
-- Batch history and current eligibility do not yet answer one versioned
-  objective with evidence across outputs and a durable explanation of stops.
-- No demonstrated reduction in owner effort versus a durable checklist.
-  Watch mode and additional filters are deferred, not release criteria.
+- The same run took batches, batch-status and briefing plus separate checks
+  to reconstruct manually. H combines the decision, remaining allowance and
+  draft measurements. Setup still requires explicit rules and per-job grants.
+  This comparison does not measure human time or prove a net savings.
+- The live example tested ordering, not forwarding. For actual draft text
+  use a kept input and new disclosure. A mismatch and independent fallback
+  were exercised offline, not forced in the live trial.
+- H covers objective runs only. It does not automatically recover missing
+  receipts or resume a controller. Unverified work stays unresolved. It
+  stores one lead per run. Domain judgment is not a text measurement.
 
-## Next executable action
+## Next action
 
-When implementation is authorized, start [the baseline](docs/backlog-workspace-plan.md#1-establish-the-baseline-before-building-more-ui).
-Compare the guide's stop instructions with the reservation lock and stop
-handling in src/batch_controller.blood. Identify a real discrepancy before
-commissioning work; reuse retained evidence where possible. Then carry the
-release through the remaining internal checkpoints without repeated approvals.
+Review the two stop-guidance drafts before adopting any wording. Do not
+resubmit that run. On the next useful case, compare total setup, correction
+and return effort with a short checklist. The repeated manual text-rule
+setup is a candidate for simplification, not a reason to add a dashboard.
 No grant or remaining attempt count can be inferred from this file.

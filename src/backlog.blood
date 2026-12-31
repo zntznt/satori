@@ -6,6 +6,10 @@ fn backlog_limit() -> u64 { 64 }
 
 fn valid_pool(batch: BatchPlan) -> bool {
     if batch.items.is_empty() || batch.items.len() > backlog_limit() { return false }
+    if batch.objective is .Some(brief) {
+        if batch.schedule is .None || !objective_rules(brief, batch.items) ||
+            brief.required.len() > (batch.attempt_limit ?? batch.items.len()) { return false }
+    }
     if batch.attempt_limit is .Some(n) {
         if n == 0 || n > batch.items.len() || batch.schedule is .None { return false }
     }

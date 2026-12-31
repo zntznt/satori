@@ -51,6 +51,11 @@ from the main workspace choose **W** and enter `@study 3` to [run at most three
 attempts from an approved pool](docs/live-codex.md#live-backlog). Reorder
 priorities between turns. Newly added jobs wait for separate approval.
 
+**Return to a decision:** In **M**, choose **O** to bind required drafts
+and a question to a run. Reopen the backlog with **H** to [inspect the
+evidence](docs/live-codex.md#return-to-an-objective), see missing results
+and act on the exact draft.
+
 **Run later:** In **W**, enter `480 3600` for an [eight-hour batch window
 with a one-hour delay](docs/live-codex.md#batch-window-and-delayed-start).
 Review the named jobs and choose `detach N` to close the terminal.

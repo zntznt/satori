@@ -1,6 +1,6 @@
 # Unattended objective completion: one decision after time away
 
-Proposed release. Supersedes the workspace-first plan at 549a884. Baseline:
+First bounded implementation delivered; see [STATUS](../STATUS.md) for evidence and remaining gaps. Supersedes the workspace-first plan at 549a884. Baseline:
 229e0db. This is a delivery plan, not a new authorization or a claim that
 these capabilities have shipped. One implementation cycle, one release.
 Track progress in [STATUS](../STATUS.md), not by rewriting the release

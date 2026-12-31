@@ -32,6 +32,7 @@ struct BatchItem {
 @derive(std.Json)
 @std.Json(deny_unknown_fields: true)
 struct BatchPlan {
+    objective: Option<RunObjective>,
     version: str,
     mode: str,
     items: Vec<BatchItem>,
@@ -133,7 +134,7 @@ fn batch_current(store: str, d: Delivery, item: BatchItem, plan: TurnPreview, ru
     page.rows.len() < 64
 }
 
-fn batch_result(store: str, item: BatchItem, d: Delivery, consent: str, rules_id: str) -> str
+fn batch_result(dir: str, index: u64, store: str, item: BatchItem, d: Delivery, consent: str, rules_id: str) -> str
     needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let .Some(page) = menu_snapshot(store, item.id)? else { return "inspect" }
     let .Some(entry) = page.entry else { return "inspect" }
@@ -143,9 +144,13 @@ fn batch_result(store: str, item: BatchItem, d: Delivery, consent: str, rules_id
     let .Some(source) = coding_source(d.root, d.assignment.file)? else { return "inspect" }
     let .Some(rules) = selected_rules(store, item.id, rules_id, source)? else { return "inspect" }
     if rules != item.rules { return "inspect" }
-    if rules.is_empty() { return "unchecked" }
+    if rules.is_empty() {
+        retain_return(dir, index, item, consent, entry, .None)?
+        return "unchecked"
+    }
     let .Some(report) = review_text(store, entry, "$store.checks/$rules_id.json")? else { return "inspect" }
     if report.rules != item.rules { return "inspect" }
+    retain_return(dir, index, item, consent, entry, .Some(report.clone()))?
     send(text_summary(report))?
     report.status.clone()
 }
@@ -161,8 +166,18 @@ fn run_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<TurnP
     if !owner_dir(base)? || std.sys.Fs.exists(dir)? { send("Batch unavailable or already recorded.")?; return true }
     std.sys.Fs.create_dir_mode(dir, 448)?
     save_event(dir, "plan", body)?
-    if background { return detach_batch(store, key, plans, batch.window)? }
-    if !await_window(batch, dir)? { send("Batch stopped before its start window.")?; return true }
+    if background {
+        let keep = detach_batch(store, key, plans, batch.window)?
+        if !std.sys.Fs.exists("$dir/background.json")? {
+            let _ = end_reason(dir, batch, "background launch unavailable", "", false)?
+        }
+        return keep
+    }
+    if !await_window(batch, dir)? {
+        let _ = end_reason(dir, batch, "window not opened", "", false)?
+        send("Batch stopped before its start window.")?
+        return true
+    }
     send("Batch $key | ${batch.mode} | keep this session open. No retries.\nStatus: work batch-status STORE $key")?
     let _ = advance_batch(store, batch, jobs, plans, dir)?
     true
@@ -176,7 +191,8 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
     defer std.sys.Fs.close_quiet(move lane)
     let waiting = false
     loop {
-        if std.sys.Fs.exists("$dir/stop")? || now_s() + 80 >= batch.items[0].expires { return false }
+        if std.sys.Fs.exists("$dir/stop")? { return end_reason(dir, batch, "stop before reservation", "", false)? }
+        if now_s() + 80 >= batch.items[0].expires { return end_reason(dir, batch, "insufficient time remaining", "", false)? }
         let probe = try std.sys.Fs.lock(lane, .ExclusiveNonBlocking)
         if probe is .Ok(_) { break }
         let .Err(e) = probe else { return false }
@@ -209,13 +225,13 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
         if batch.attempt_limit is .Some(_) {
             let .Some(pick) = backlog_pick(store, batch, visited, completed)? else {
                 send("Backlog dependency, job or evidence changed. No further attempts.")?
-                return false
+                return end_reason(dir, batch, "schedule or evidence changed", "", false)?
             }
             i = pick.index
             gate = pick.gate.clone()
         }
         if batch.window is .Some(w) {
-            if now_s() < w.not_before || now_s() >= w.closes { return false }
+            if now_s() < w.not_before || now_s() >= w.closes { return end_reason(dir, batch, "outside approved window", "", false)? }
         }
         let item = batch.items[i]
         let d = jobs[i]
@@ -228,15 +244,15 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
                 send("Skipped ${item.id}: dependency not satisfied. No turn spent.")?
                 continue
             }
-            if gate != "ready" { send("Schedule or evidence changed. Stopped before ${item.id}.")?; return false }
+            if gate != "ready" { send("Schedule or evidence changed. Stopped before ${item.id}.")?; return end_reason(dir, batch, "schedule or evidence changed", item.id, false)? }
         }
         if !batch_current(store, d, item, plans[i], rules_id)? {
             send("Stopped before ${item.id}: job, rules, workspace or deadline changed. Remaining jobs not submitted.")?
-            return false
+            return end_reason(dir, batch, "job, checks, capacity or deadline changed", item.id, false)?
         }
         attempts += 1
         send("Batch $attempts/$limit | ${item.id} | submitting one turn")?
-        if !batch_attempt(dir, i, item)? { return false }
+        if !batch_attempt(dir, i, item)? { return end_reason(dir, batch, "stop before reservation", item.id, false)? }
         let grants: Vec<str> = []
         let .Some(consent) = submit_recorded(plans[i], d, mut grants)? else {
             if (policy.advance_closed || policy.prepare) && grants.len() == 1 &&
@@ -251,19 +267,21 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
                     send("Checking remaining independent work. This job satisfies no dependencies.")?
                     continue
                 }
+                return end_reason(dir, batch, "handoff prepared; new grant required", item.id, false)?
             }
             send("Batch stopped at ${item.id}. Inspect J before further action. No retry.")?
-            return false
+            return end_reason(dir, batch, "submission unresolved; inspect saved job", item.id, false)?
         }
-        if !job_result(store, d, true)? { return false }
-        let outcome = batch_result(store, item, d, consent, rules_id) ?? "inspect"
+        if !job_result(store, d, true)? { return end_reason(dir, batch, "registration incomplete", item.id, false)? }
+        let evidence = if batch.objective is .Some(_) { dir.clone() } else { "" }
+        let outcome = batch_result(evidence, i, store, item, d, consent, rules_id) ?? "inspect"
         save_event(dir, "result-$i", std.json.encode(outcome))?
         send("Batch ${item.id} | $outcome")?
         if batch.schedule is .Some(snapshot) {
             if outcome == "passed" {
-                let .Some(page) = menu_snapshot(store, item.id)? else { return false }
-                let .Some(e) = page.entry else { return false }
-                if e.job != d.job { return false }
+                let .Some(page) = menu_snapshot(store, item.id)? else { return end_reason(dir, batch, "registration incomplete", item.id, false)? }
+                let .Some(e) = page.entry else { return end_reason(dir, batch, "registration incomplete", item.id, false)? }
+                if e.job != d.job { return end_reason(dir, batch, "registration incomplete", item.id, false)? }
                 let proof = hash(std.bytes.of_str("${e.revision}:${item.rules}:[]"))
                 for prior in snapshot.rows {
                     if (prior.recovered_by ?? "") == item.id {
@@ -275,11 +293,11 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
         }
         if outcome == "inspect" || (outcome == "failed" && !policy.advance_checks) {
             send("Batch stopped. Review ${item.id}. Remaining jobs not submitted.")?
-            return false
+            return end_reason(dir, batch, if outcome == "inspect" { "return needs inspection" } else { "text mismatch; policy stopped" }, item.id, false)?
         }
     }
     send("Batch finished. Review the drafts in All. No owner decisions recorded.")?
-    true
+    end_reason(dir, batch, if attempts >= limit { "attempt limit reached" } else { "approved order exhausted" }, "", true)?
 }
 
 fn menu_batch(store: str) -> bool
@@ -301,7 +319,7 @@ fn menu_batch(store: str) -> bool
     let .Some(line) = menu_input("Saved IDs, @schedule (+ for prepared successors), or @schedule N for a live backlog capped at N attempts (blank cancels)")? else { return false }
     if line.is_empty() { return true }
     let ids: Vec<str> = []
-    if line.starts_with("@") { return preview_schedule(store, line, "")? }
+    if line.starts_with("@") { return preview_schedule(store, line, "", false)? }
     for id in line.split(" ") {
         if id.is_empty() { continue }
         if !identifier(id) || ids.contains(id) { send("Use distinct saved IDs.")?; return true }
@@ -312,7 +330,7 @@ fn menu_batch(store: str) -> bool
 
 // Both entry points use the same candidate selection and grants. The editor
 // also pins the schedule the owner was looking at before choosing W.
-fn preview_schedule(store: str, line: str, expected: str) -> bool
+fn preview_schedule(store: str, line: str, expected: str, bind: bool) -> bool
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
     let ids: Vec<str> = []
     let budget: Option<u64> = .None
@@ -339,16 +357,21 @@ fn preview_schedule(store: str, line: str, expected: str) -> bool
         if row.status == "ready" || row.status == "conditional" { ids.push((row.recovered_by ?? row.id).clone()) }
     }
     if ids.is_empty() { send("No eligible scheduled jobs.")?; return true }
-    preview_pool(store, ids, .Some(move view), budget)?
+    let objective: Option<RunObjective> = .None
+    if bind {
+        let .Some(brief) = prompt_objective(ids)? else { send("Objective cancelled. Nothing sent.")?; return true }
+        objective = .Some(move brief)
+    }
+    preview_pool(store, ids, .Some(move view), budget, objective)?
 }
 
 // Both manual and review-linked launches require the same explicit grants.
 fn preview_batch(store: str, ids: Vec<str>, schedule: Option<ScheduleView>) -> bool
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
-    preview_pool(store, ids, schedule, .None)?
+    preview_pool(store, ids, schedule, .None, .None)?
 }
 
-fn preview_pool(store: str, ids: Vec<str>, schedule: Option<ScheduleView>, budget: Option<u64>) -> bool
+fn preview_pool(store: str, ids: Vec<str>, schedule: Option<ScheduleView>, budget: Option<u64>, objective: Option<RunObjective>) -> bool
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
     let .Some(page) = menu_snapshot(store, "")? else { return true }
     let limit = budget ?? ids.len()
@@ -442,6 +465,18 @@ fn preview_pool(store: str, ids: Vec<str>, schedule: Option<ScheduleView>, budge
         }
         for job in jobs { if !bound_order(job.assignment) { split = false } }
     }
+    if objective is .Some(brief) {
+        split = false
+        if !objective_rules(brief, items) {
+            send("Required jobs need identical nonempty text rules. Nothing sent.")?
+            return true
+        }
+        if brief.required.len() > limit {
+            send("Not enough attempts for required roles. Nothing sent.")?
+            return true
+        }
+        show_brief(brief)?
+    }
     let order = if budget is .Some(_) { "Live priorities, approved pool" } else { "Order" }
     send("$order: ${std.json.encode(ids)} | policy: $mode | $mismatch on text mismatch. Only disclosed inputs will be sent.")?
     if split {
@@ -477,14 +512,14 @@ fn preview_pool(store: str, ids: Vec<str>, schedule: Option<ScheduleView>, budge
     if fanout {
         send("Independent handoffs. Check G for each job; never retry an uncertain handoff.")?
         for i in 0..items.len() {
-            let unit = BatchPlan { attempt_limit: .None, version: version.clone(), window: window.clone(), mode: mode.clone(),
+            let unit = BatchPlan { objective: .None, attempt_limit: .None, version: version.clone(), window: window.clone(), mode: mode.clone(),
                 items: [items[i].clone()], schedule: schedule.clone() }
             send("Starting service for ${items[i].id}")?
             let _ = run_batch(store, unit, [jobs[i].clone()], [plans[i].clone()], true)?
         }
         return true
     }
-    run_batch(store, BatchPlan { attempt_limit: budget.clone(), version: version.clone(), window: window.clone(), mode: mode.clone(), items: move items,
+    run_batch(store, BatchPlan { objective: objective.clone(), attempt_limit: budget.clone(), version: version.clone(), window: window.clone(), mode: mode.clone(), items: move items,
         schedule: schedule.clone() }, jobs, plans, background)?
 }
 
@@ -496,33 +531,36 @@ struct BatchProgress {
     status: str,
 }
 
-fn batch_status(store: str, key: str, json: bool) -> u8
-    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+struct BatchSnapshot { plan: BatchPlan, rows: Vec<BatchProgress>, }
+
+fn batch_snapshot(store: str, key: str) -> Option<BatchSnapshot>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !digest(key) { return .None }
     let dir = "$store.batches/$key"
     if !owner_dir(store)? || !owner_dir(dir)? || !plain_file("$dir/plan.json")? {
-        return invalid("expected private batch", json)?
+        return .None
     }
     let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/plan.json", 1048576)?
-    let .Ok(batch) = try std.json.decode_bytes<BatchPlan>(raw.view_of()) else { return invalid("invalid batch", json)? }
+    let .Ok(batch) = try std.json.decode_bytes<BatchPlan>(raw.view_of()) else { return .None }
     if batch_policy(batch.mode) is .None || hash(raw.view_of()) != key || !valid_window(batch) ||
-        batch.items.is_empty() || !valid_pool(batch) { return invalid("invalid batch", json)? }
+        batch.items.is_empty() || !valid_pool(batch) { return .None }
     let rows: Vec<BatchProgress> = []
     for i in 0..batch.items.len() {
         let item = batch.items[i]
         let attempt = "$dir/attempt-$i.json"
         let result = "$dir/result-$i.json"
-        if !identifier(item.id) || !digest(item.plan) { return invalid("invalid batch job", json)? }
+        if !identifier(item.id) || !digest(item.plan) { return .None }
         let status = "not_started"
         let blocked = "$dir/blocked-$i.json"
         if std.sys.Fs.exists(blocked)? {
             if std.sys.Fs.exists(attempt)? || std.sys.Fs.exists(result)? || !plain_file(blocked)? ||
                 fingerprint(blocked)? != hash(std.bytes.of_str(std.json.encode(item))) {
-                return invalid("invalid skip record", json)?
+                return .None
             }
             status = "blocked"
         } else if std.sys.Fs.exists(attempt)? {
             if !plain_file(attempt)? || fingerprint(attempt)? != hash(std.bytes.of_str(std.json.encode(item))) {
-                return invalid("batch attempt changed", json)?
+                return .None
             }
             status = "inspect"
             if std.sys.Fs.exists(result)? && plain_file(result)? {
@@ -534,9 +572,18 @@ fn batch_status(store: str, key: str, json: bool) -> u8
                         (value == "closed_without_answer" && p.advance_closed && !p.prepare) { status = value.clone() }
                 }
             }
-        } else if std.sys.Fs.exists(result)? { return invalid("missing batch attempt", json)? }
+        } else if std.sys.Fs.exists(result)? { return .None }
         rows.push(BatchProgress { id: item.id.clone(), status: status.clone() })
     }
+    .Some(BatchSnapshot { plan: move batch, rows: move rows })
+}
+
+fn batch_status(store: str, key: str, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let dir = "$store.batches/$key"
+    let .Some(snapshot) = batch_snapshot(store, key)? else { return invalid("invalid batch or progress records", json)? }
+    let batch = snapshot.plan
+    let rows = snapshot.rows
     if json { send(std.json.encode(rows))? }
     else {
         if batch.window is .Some(w) { send("Window (Unix): ${w.not_before} to ${w.closes} | individual deadlines apply")? }

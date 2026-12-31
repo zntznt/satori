@@ -55,25 +55,36 @@ fn menu_backlogs(store: str) -> bool
         let expected = ""
         let jobs: Vec<ScheduleJob> = []
         if std.sys.Fs.exists(path)? {
-            let .Some(view) = schedule_view(store, name)? else { send("Invalid schedule. Nothing saved.")?; return true }
+            let .Some(view) = (schedule_view(store, name) ?? .None) else {
+                let .Some(action) = menu_input("Invalid schedule. Nothing saved. [H] Objective handoffs  [B] Back  [Q] Quit")? else { return false }
+                if action == "h" || action == "H" { return objective_history(store, name)? }
+                return action != "q" && action != "Q"
+            }
             expected = view.digest.clone()
             show_schedule(view)?
-            send("[W] Preview run  [W+] Include prepared successors")?
+            send("[W] Preview run  [W+] Include prepared successors  [O] Launch with objective")?
             for row in view.rows {
                 jobs.push(ScheduleJob { id: row.id.clone(), gate: row.gate.clone(), after: row.after.clone() })
             }
         } else { send("New backlog @$name | add a saved job to begin")? }
+        send("[H] Objective handoffs")?
         let .Some(key) = menu_input("[A] Add saved job  [M] Move  [E] Replace gate and dependencies  [X] Remove from backlog  [R] Refresh  [B] Back  [Q] Quit")? else { return false }
         if key == "b" || key == "B" { return true }
         if key == "q" || key == "Q" { return false }
-        if key == "w" || key == "W" || key == "w+" || key == "W+" {
+        if key == "h" || key == "H" {
+            let keep = objective_history(store, name) ?? { send("Cannot verify handoff. Inspect saved jobs; no automatic retry.")?; true }
+            if !keep { return false }
+            continue
+        }
+        let bind = key == "o" || key == "O"
+        if bind || key == "w" || key == "W" || key == "w+" || key == "W+" {
             if expected.is_empty() { send("Save a job in this backlog first.")?; continue }
             let .Some(mode) = menu_input("Enter fixed for current order or an attempt limit for live priority (blank cancels)")? else { return false }
             if mode.is_empty() { continue }
             let line = "@$name"
             if key.ends_with("+") { line.push("+") }
             if mode != "fixed" { line.push(" $mode") }
-            let keep = preview_schedule(store, line, expected) ?? {
+            let keep = preview_schedule(store, line, expected, bind) ?? {
                 send("Batch stopped. Inspect J and briefing; never retry a reservation.")?
                 true
             }
