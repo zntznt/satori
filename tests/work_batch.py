@@ -1,0 +1,106 @@
+"""Sequential owner batches with a fake subscription peer per turn."""
+import json
+import unittest
+
+import live_turn
+
+
+class Batch(unittest.TestCase):
+    def setUp(self):
+        p = self.p = live_turn.Live()
+        self.addCleanup(p.doCleanups)
+        p.setUp()
+        p.wizard()
+        (p.base / "other.js").write_text("export const other = 'draft';\n")
+        self.other = p.saved / "other/job"
+        self.assertIn("Saved other.", p.drive(p.create + p.create.replace("label", "other") + "q\n"))
+        self.box = p.tmp / "scripts/codex-box"
+        self.box.rename(p.tmp / "first")
+        p.fake_peer("ok", "other", "second result")
+        self.box.rename(p.tmp / "second")
+        self.box.write_text("""#!/bin/sh
+if test -f "$HOME/wire"; then
+    mv "$HOME/wire" "$HOME/previous"
+    exec "$HOME/second" "$@"
+fi
+exec "$HOME/first" "$@"
+""")
+        self.box.chmod(0o700)
+        self.args = "w\nlabel other\nstop\n10\nallow label\nallow other\nstart 2\nq\n"
+        self.folder = p.tmp / "owner workspace.checks"
+        self.folder.mkdir(mode=0o700)
+        self.batch = p.tmp / "owner workspace.batches"
+
+    def rules(self, text):
+        rule = dict(id="marker", metric="occurrences", literal=text, min=1, max=1)
+        (self.folder / "label.json").write_text(json.dumps(dict(
+            version="text-rules-v1", id="wording", checks=[rule])))
+
+    def test_both_returns_and_no_forwarding(self):
+        self.rules("pending")
+        p = self.p
+        out = p.drive(self.args)
+        self.assertIn("Batch finished", out)
+        self.assertIn("Batch label | passed", out)
+        self.assertIn("Batch other | unchecked", out)
+        self.assertEqual(len(p.call("briefing", p.store)), 2)
+        self.assertNotIn("pending", json.loads(json.loads(p.wire.read_bytes().splitlines()[-1])
+                         ["params"]["input"][0]["text"])["source"])
+        self.assertEqual(p.call("history", p.store, "other"), [])
+        folder, = self.batch.iterdir()
+        plan = json.loads((folder / "plan.json").read_bytes())
+        for i, item in enumerate(plan["items"]):
+            consent = p.saved / item["id"] / "job/coding-consent.json"
+            self.assertEqual(item["plan"], json.loads(consent.read_bytes())["reviewed"])
+            self.assertTrue((folder / f"result-{i}.json").exists())
+        self.assertIn("Need at least two", p.drive(self.args))
+        status = p.call("batch-status", p.store, folder.name)
+        self.assertEqual([r["status"] for r in status], ["passed", "unchecked"])
+        (folder / "result-1.json").unlink()
+        self.assertEqual(p.call("batch-status", p.store, folder.name)[1]["status"], "inspect")
+        (folder / "plan.json").write_text("{}")
+        p.call("batch-status", p.store, folder.name, code=2)
+
+    def test_mismatch_stops(self):
+        self.rules("absent")
+        out = self.p.drive(self.args)
+        self.assertIn("Batch label | failed", out)
+        self.assertNotIn("Registered other.", out)
+        self.assertFalse((self.other / "coding-consent.json").exists())
+
+        folder, = self.batch.iterdir()
+        status = self.p.call("batch-status", self.p.store, folder.name)
+        self.assertEqual([r["status"] for r in status], ["failed", "not_started"])
+
+    def test_mismatch_continue(self):
+        self.rules("absent")
+        out = self.p.drive(self.args.replace("stop", "continue"))
+        self.assertIn("Batch label | failed", out)
+        self.assertIn("Registered other.", out)
+
+    def test_drift_overrides_continue(self):
+        self.box.write_text(self.box.read_text().replace('exec "$HOME/first"',
+            'echo stale > "' + str(self.p.base / "other.js") + '"\nexec "$HOME/first"'))
+        out = self.p.drive(self.args.replace("stop", "continue"))
+        self.assertIn("Stopped before other", out)
+        self.assertFalse((self.other / "coding-consent.json").exists())
+
+    def test_malformed_rules_no_send(self):
+        (self.folder / "other.json").write_text("{}")
+        self.assertIn("Invalid text checks", self.p.drive(self.args))
+        self.assertFalse(self.p.wire.exists())
+
+    def test_cancel_before_run(self):
+        for value in ("allow label", "allow other", "start 2"):
+            self.p.drive(self.args.replace(value, "no"))
+            self.assertFalse(self.p.wire.exists())
+            self.assertFalse(self.batch.exists())
+
+    def test_distinct_targets(self):
+        self.p.drive(self.p.create.replace("label\n", "duplicate\n") + "q\n")
+        self.assertIn("Repeated target", self.p.drive("w\nlabel duplicate\nstop\n10\nq\n"))
+        self.assertFalse(self.p.wire.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

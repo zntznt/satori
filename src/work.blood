@@ -229,6 +229,10 @@ fn work_status(dir: str, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } f
 
 fn work(args: Vec<str>, json: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } fails { std.sys.IoError } {
     let n = if json { args.len() - 1 } else { args.len() }
+    if n >= 2 && args[1] == "batch-status" {
+        if n != 4 || !digest(args[3]) { return invalid("work batch-status STORE KEY [--json]", json)? }
+        return batch_status(args[2], args[3], json) ?? invalid("cannot inspect batch", json)?
+    }
     if n >= 2 && (args[1] == "check-text" || args[1] == "check-review") {
         if n != 5 || (args[1] == "check-review" && !identifier(args[3])) {
             return invalid("work check-text RULES ORIGINAL DRAFT | check-review STORE ID RULES [--json]", json)?

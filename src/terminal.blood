@@ -83,7 +83,7 @@ fn menu_list(rows: Vec<Situation>, filter: str) -> Vec<Situation>
     send("Showing ${shown.len()} of ${rows.len()}")?
     if rows.is_empty() { send("No situations yet. Register a collected manual job or completed live draft with +.")? }
     else if shown.is_empty() { send("No matches. Choose A for all situations.")? }
-    send("[N] Needs review  [B] Blocked  [D] Deferred  [A] All  [S] Answered\n[C] Create assignment  [J] Saved jobs  [+] Register job  [L] Live status  [P] Preferences  [R] Refresh  [Q] Quit")?
+    send("[N] Needs review  [B] Blocked  [D] Deferred  [A] All  [S] Answered\n[C] Create assignment  [J] Saved jobs  [W] Work batch  [+] Register job  [L] Live status  [P] Preferences  [R] Refresh  [Q] Quit")?
     shown
 }
 
@@ -397,6 +397,10 @@ fn terminal_workspace(store: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.s
         else if choice == "s" || choice == "S" { filter = "Answered" }
         else if choice == "c" || choice == "C" {
             if !create_assignment(store)? { break }
+        } else if choice == "w" || choice == "W" {
+            let keep = menu_batch(store) ?? { send("Batch stopped. Inspect J and briefing; never retry a reservation.")?; true }
+            if !keep { break }
+            filter = "All"
         } else if choice == "j" || choice == "J" {
             if !menu_jobs(store)? { break }
             filter = "All"

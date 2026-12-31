@@ -1,0 +1,247 @@
+namespace satori
+
+// An ordered list of independently disclosed, one-turn plans. The receipt
+// records what was selected; only the foreground call holds TurnPreviews.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct BatchItem {
+    id: str,
+    plan: str,
+    rules: str,
+    expires: i64,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct BatchPlan {
+    version: str,
+    mode: str,
+    items: Vec<BatchItem>,
+}
+
+fn batch_ready(store: str, id: str) -> Option<Delivery>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !identifier(id) || std.sys.Fs.exists("$store/$id.json")? { return .None }
+    let .Some(d) = saved_job(store, id)? else { return .None }
+    if d.assignment.version != "satori-assignment-v3" || !coding_unused(d)? ||
+        std.sys.Fs.exists("${d.job}/coding-consent.json")? || std.sys.Fs.exists("${d.job}/cancelled.json")? ||
+        live_health(d) != "current" { return .None }
+    .Some(d.clone())
+}
+
+// Missing rules are explicitly disclosed. Invalid rules never count as
+// missing, and edits during a run cannot silently change continuation.
+fn batch_rules(store: str, id: str, source: str) -> Option<str>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$store.checks"
+    if !std.sys.Fs.exists(dir)? { return .Some("") }
+    if !owner_dir(dir)? { return .None }
+    for file in std.sys.Fs.list(dir)? {
+        if file.name == "$id.json" {
+            let .Some(r) = compare_text("$dir/$id.json", "", source, source)? else { return .None }
+            return .Some(r.rules.clone())
+        }
+    }
+    .Some("")
+}
+
+fn batch_current(store: str, d: Delivery, item: BatchItem, plan: TurnPreview) -> bool
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(current) = batch_ready(store, item.id)? else { return false }
+    let .Some(rules) = batch_rules(store, item.id, plan.source)? else { return false }
+    if rules != item.rules || now_s() + 80 >= item.expires ||
+        std.json.encode(current) != std.json.encode(d) { return false }
+    let .Some(page) = menu_snapshot(store, "")? else { return false }
+    page.rows.len() < 64
+}
+
+fn batch_result(store: str, item: BatchItem, d: Delivery, consent: str) -> str
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(page) = menu_snapshot(store, item.id)? else { return "inspect" }
+    let .Some(entry) = page.entry else { return "inspect" }
+    let .Some(review) = page.selected else { return "inspect" }
+    if entry.job != d.job || review.row.health != "current" ||
+        fingerprint("${d.job}/coding-consent.json")? != consent { return "inspect" }
+    let .Some(source) = coding_source(d.root, d.assignment.file)? else { return "inspect" }
+    let .Some(rules) = batch_rules(store, item.id, source)? else { return "inspect" }
+    if rules != item.rules { return "inspect" }
+    if rules.is_empty() { return "unchecked" }
+    let .Some(report) = review_text(store, entry, "$store.checks/${item.id}.json")? else { return "inspect" }
+    if report.rules != item.rules { return "inspect" }
+    send(text_summary(report))?
+    report.status.clone()
+}
+
+fn run_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<TurnPreview>) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let body = std.json.encode(batch)
+    let key = hash(std.bytes.of_str(body))
+    let base = "$store.batches"
+    let dir = "$base/$key"
+    if !std.sys.Fs.exists(base)? { std.sys.Fs.create_dir_mode(base, 448)? }
+    if !owner_dir(base)? || std.sys.Fs.exists(dir)? { send("Batch unavailable or already recorded.")?; return true }
+    std.sys.Fs.create_dir_mode(dir, 448)?
+    save_event(dir, "plan", body)?
+    send("Batch $key | ${batch.mode} | keep this session open. No retries.\nStatus: work batch-status STORE $key")?
+    for i in 0..batch.items.len() {
+        let item = batch.items[i]
+        let d = jobs[i]
+        if !batch_current(store, d, item, plans[i])? {
+            send("Stopped before ${item.id}: job, rules, workspace or deadline changed. Remaining jobs not submitted.")?
+            return true
+        }
+        send("Batch ${i+1}/${batch.items.len()} | ${item.id} | submitting one turn")?
+        save_event(dir, "attempt-$i", std.json.encode(item))?
+        let .Some(consent) = submit_turn(plans[i], d)? else {
+            send("Batch stopped at ${item.id}. Inspect J before further action. No retry.")?
+            return true
+        }
+        if !job_result(store, d, true)? { return false }
+        let outcome = batch_result(store, item, d, consent) ?? "inspect"
+        save_event(dir, "result-$i", std.json.encode(outcome))?
+        send("Batch ${item.id} | $outcome")?
+        if outcome == "inspect" || (outcome == "failed" && batch.mode == "stop") {
+            send("Batch stopped. Review ${item.id}. Remaining jobs not submitted.")?
+            return true
+        }
+    }
+    send("Batch finished. Review the drafts in All. No owner decisions recorded.")?
+    true
+}
+
+fn menu_batch(store: str) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    send("Work batch | independent saved assignments only, different files. One turn each in your order. No execution, automatic review, retry or merge.")?
+    let parent = "$store.jobs"
+    if !(owner_dir(parent) ?? false) { send("Choose C to save assignments first.")?; return true }
+    let available: Vec<str> = []
+    for e in std.sys.Fs.list(parent)? {
+        if !identifier(e.name) || !(e.kind is .Dir) { continue }
+        if (saved_status("$parent/${e.name}/job") ?? "") != "saved" { continue }
+        if (batch_ready(store, e.name) ?? .None) is .Some(d) {
+            available.push("${e.name} | ${d.assignment.file} | ${review_quote(d.assignment.objective)}")
+        }
+    }
+    available.sort()
+    for name in available { send(name)? }
+    if available.len() < 2 { send("Need at least two current original assignments. Choose C to save more.")?; return true }
+    let .Some(line) = menu_input("Saved IDs separated by spaces (blank cancels)")? else { return false }
+    if line.is_empty() { return true }
+    let ids: Vec<str> = []
+    for id in line.split(" ") {
+        if id.is_empty() { continue }
+        if !identifier(id) || ids.contains(id) { send("Use distinct saved IDs.")?; return true }
+        ids.push(id.clone())
+    }
+    let .Some(page) = menu_snapshot(store, "")? else { return true }
+    if ids.len() < 2 || ids.len() > 7 || ids.len() + page.rows.len() > 64 {
+        send("Choose 2 to 7 jobs with room in this workspace.")?
+        return true
+    }
+    let .Some(mode) = menu_input("On failed text checks: stop or continue (independent work only)")? else { return false }
+    if mode != "stop" && mode != "continue" { send("Cancelled.")?; return true }
+    let .Some(input) = menu_input("Shared authorization lifetime in minutes (3-10)")? else { return false }
+    let minutes = scope_expiry(input)
+    if minutes < 3 || minutes > 10 { send("Cancelled.")?; return true }
+    let end = now_s() + minutes * 60
+    let jobs: Vec<Delivery> = []
+    let plans: Vec<TurnPreview> = []
+    let items: Vec<BatchItem> = []
+    let targets: Vec<str> = []
+    let latest = now_s()
+    for id in ids {
+        let .Some(d) = (batch_ready(store, id) ?? .None) else {
+            send("$id unavailable. Need a current, unsent original assignment. Nothing sent.")?
+            return true
+        }
+        let a = d.assignment
+        let target = "${d.root}/${a.file}"
+        latest += 80
+        if targets.contains(target) || latest >= end || latest >= d.deadline {
+            send("Repeated target or too little time for $id. Nothing sent.")?
+            return true
+        }
+        targets.push(target.clone())
+        jobs.push(d.clone())
+    }
+    for d in jobs {
+        let a = d.assignment
+        let id = a.id
+        send("Batch job $id | ${review_quote(d.root)}\nObjective: ${review_quote(a.objective)}\nConstraints: ${review_quote(a.constraints)}\nAcceptance: ${review_quote(a.acceptance)}")?
+        let .Some(plan) = preview_turn(store, d, end)? else { send("Batch cancelled. Nothing sent.")?; return true }
+        let .Some(rules) = (batch_rules(store, id, plan.source) ?? .None) else {
+            send("Invalid text checks for $id. Nothing sent.")?
+            return true
+        }
+        if rules.is_empty() { send("No text rules. A registered draft advances the batch unchecked.")? }
+        else {
+            let raw = std.sys.Fs.read_regular_bounded_nofollow("$store.checks/$id.json", 16384)?
+            if hash(raw.view_of()) != rules { send("Rules changed. Nothing sent.")?; return true }
+            send("Local text rules | $mode on mismatch: ${review_quote(raw.to_str() ?? "")}")?
+        }
+        let .Some(answer) = menu_input("Type allow $id to attest for this batch, otherwise cancel")? else { return false }
+        if answer != "allow $id" { send("Batch cancelled. Nothing sent.")?; return true }
+        items.push(BatchItem { id: id.clone(), plan: plan.reviewed.clone(), rules: rules.clone(), expires: plan.expiry })
+        plans.push(plan.clone())
+    }
+    send("Order: ${std.json.encode(ids)} | $mode on text mismatch. Delivery or admission problems always stop. No results forwarded.")?
+    let .Some(start) = menu_input("Type start ${ids.len()} to begin this batch")? else { return false }
+    if start != "start ${ids.len()}" { send("Batch cancelled. Nothing sent.")?; return true }
+    let .Some(current) = menu_snapshot(store, "")? else { return true }
+    if current.rows.len() + items.len() > 64 { send("No room for these reviews. Nothing sent.")?; return true }
+    latest = now_s()
+    for i in 0..items.len() {
+        latest += 80
+        if latest >= items[i].expires || !batch_current(store, jobs[i], items[i], plans[i])? {
+            send("Batch changed or insufficient time. Nothing sent.")?
+            return true
+        }
+    }
+    run_batch(store, BatchPlan { version: "workspace-batch-v1", mode: mode.clone(), items: move items }, jobs, plans)?
+}
+
+// Historical progress only. Neither a missing attempt nor an incomplete
+// result ever authorizes a turn; use the saved job to inspect delivery.
+@derive(std.Json)
+struct BatchProgress {
+    id: str,
+    status: str,
+}
+
+fn batch_status(store: str, key: str, json: bool) -> u8
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let dir = "$store.batches/$key"
+    if !owner_dir(store)? || !owner_dir(dir)? || !plain_file("$dir/plan.json")? {
+        return invalid("expected private batch", json)?
+    }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/plan.json", 4096)?
+    let .Ok(batch) = try std.json.decode_bytes<BatchPlan>(raw.view_of()) else { return invalid("invalid batch", json)? }
+    if hash(raw.view_of()) != key || batch.version != "workspace-batch-v1" ||
+        batch.items.len() < 2 || batch.items.len() > 7 { return invalid("invalid batch", json)? }
+    let rows: Vec<BatchProgress> = []
+    for i in 0..batch.items.len() {
+        let item = batch.items[i]
+        let attempt = "$dir/attempt-$i.json"
+        let result = "$dir/result-$i.json"
+        if !identifier(item.id) || !digest(item.plan) { return invalid("invalid batch job", json)? }
+        let status = "not_started"
+        if std.sys.Fs.exists(attempt)? {
+            if !plain_file(attempt)? || fingerprint(attempt)? != hash(std.bytes.of_str(std.json.encode(item))) {
+                return invalid("batch attempt changed", json)?
+            }
+            status = "inspect"
+            if std.sys.Fs.exists(result)? && plain_file(result)? {
+                let data = std.sys.Fs.read_regular_bounded_nofollow(result, 64)?
+                let value = std.json.decode_bytes<str>(data.view_of()) ?? ""
+                if value == "passed" || value == "failed" || value == "unchecked" { status = value.clone() }
+            }
+        } else if std.sys.Fs.exists(result)? { return invalid("missing batch attempt", json)? }
+        rows.push(BatchProgress { id: item.id.clone(), status: status.clone() })
+    }
+    if json { send(std.json.encode(rows))? }
+    else {
+        send("Batch | historical text checks only. Inspect J for uncertain delivery. No retry or approval.")?
+        for row in rows { send("${row.id} | ${row.status}")? }
+    }
+    0
+}

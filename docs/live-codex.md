@@ -1,6 +1,6 @@
 # 5D.5C.4 · One supervised Codex submission
 
-This is a manual, private draft route, not a queue. It requires a fresh
+This is a private draft route with one approval per assignment. It requires a fresh
 [version 3 coding assignment](work.md#prepare-a-coding-order), a separate
 **v4** approval and the trusted [contained runtime](contained-codex.md).
 An offline approval, a successful connection check or a rehearsal seal
@@ -93,6 +93,52 @@ never edited. Local reviewer storage is `STORE.opinions/REVISION/`; one
 slot per frozen review. If the source is stale, the response changes other
 bytes, or evidence cannot be validated, do not rely on a verdict. Inspect
 the private job rather than retrying a spent turn.
+
+## Work through a batch
+
+Use **W** on the main workspace screen to work through independent
+assignments sequentially in one foreground session. Use **L** inside a
+review instead when one job depends on the verdict of another.
+
+1. Save two or more original assignments with **C**. Each must target a
+   different file. To evaluate a draft on return, install
+   [owner-defined text rules](verification-recipes.md#owner-defined-text-checks)
+   at `STORE.checks/ID.json` before starting. This path never builds the
+   returned code or launches a reviewer.
+2. Press **W**. Enter saved IDs separated by spaces in the order to run,
+   for example `foil-study card-brief`. The list accepts 2–7 jobs and
+   requires room for every review. Satori checks paths, not conceptual
+   independence. No draft or conversation is passed to the next worker.
+3. Choose **stop** or **continue** for a failed text check. Both modes
+   stop if a submission fails, delivery is uncertain, inputs or check
+   definitions change, or a job can no longer be admitted. Without a
+   rule file, a successfully registered draft is **unchecked** and the
+   batch continues in either mode.
+4. Choose 3–10 minutes for the shared authorization window, bounded by
+   each individual job deadline. Allow more than 80 seconds per turn
+   plus time to review. All disclosures happen before the first send.
+   Inspect each task, full source, provider terms and local rules, then
+   type `allow ID` for that exact turn. Type `start N` with the displayed
+   count to start. Cancelling before this point sends nothing.
+5. Leave the process running. Each job gets its own fresh subscription
+   and capacity checks. Only one runs at a time. The batch never retries,
+   approves a proposal or applies a change.
+
+Use `./satori work briefing STORE` to see the returned drafts. For an
+individual batch use the key printed at launch:
+
+```sh
+./satori work batch-status STORE KEY
+./satori work batch-status STORE KEY --json
+```
+
+The local records in `STORE.batches/KEY` report historical text-rule
+results (**passed**, **failed**, **unchecked**), not code correctness.
+**not_started** means no attempt recorded by this batch; **inspect** means
+an attempt has no confirmed result yet. Inspect **J** before acting.
+A later manual send is not reflected in this historical view. No batch
+file authorizes resumption. On interruption, completed drafts remain
+available and unsubmitted jobs require fresh approval.
 
 ## One unattended review cycle
 
