@@ -120,6 +120,17 @@ fn retain_return(dir: str, index: u64, item: BatchItem, consent: str, entry: Reg
 
 fn current_return(store: str, key: str, index: u64, snapshot: BatchSnapshot) -> Option<ReturnProof>
     needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(page) = menu_snapshot(store, snapshot.plan.items[index].id)? else { return .None }
+    let .Some(entry) = page.entry else { return .None }
+    let .Some(review) = page.selected else { return .None }
+    if review.row.health != "current" { return .None }
+    measured_return(store, key, index, snapshot, entry)?
+}
+
+// Used during dispatch too. The caller supplies the registration after
+// checking current review state or the matching keep receipt.
+fn measured_return(store: str, key: str, index: u64, snapshot: BatchSnapshot, entry: Registration) -> Option<ReturnProof>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
     let item = snapshot.plan.items[index]
     let status = snapshot.rows[index].status
     let path = "$store.batches/$key/proof-$index.json"
@@ -127,11 +138,8 @@ fn current_return(store: str, key: str, index: u64, snapshot: BatchSnapshot) -> 
     let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 32768)?
     let proof = std.json.decode_bytes<ReturnProof>(raw.view_of()) ?? return .None
     if proof.batch != key || proof.plan != item.plan { return .None }
-    let .Some(page) = menu_snapshot(store, item.id)? else { return .None }
-    let .Some(entry) = page.entry else { return .None }
-    let .Some(review) = page.selected else { return .None }
     if entry.job != "$store.jobs/${item.id}/job" || entry.revision != proof.revision ||
-        review.row.health != "current" || fingerprint("${entry.job}/coding-consent.json")? != proof.consent { return .None }
+        entry.id != item.id || fingerprint("${entry.job}/coding-consent.json")? != proof.consent { return .None }
     if item.rules.is_empty() {
         if status != "unchecked" || proof.report is .Some(_) { return .None }
     } else {
@@ -274,10 +282,16 @@ fn objective_panel(store: str, key: str) -> bool
         if uncertain { send("Resolve uncertain delivery before considering more work.")? }
         let lead = objective_note(dir, "lead") ?? "unreadable lead"
         if !lead.is_empty() { send("Separate lead (not a verdict or grant): $lead")? }
-        let .Some(choice) = menu_input("Review number | [L] Record lead  [S] Stop background  [R] Refresh  [B] Back  [Q] Quit")? else { return false }
+        let .Some(choice) = menu_input("Review number | [I] Build follow-up from kept required drafts  [L] Record lead  [S] Stop background  [R] Refresh  [B] Back  [Q] Quit")? else { return false }
         if choice == "b" || choice == "B" { return true }
         if choice == "q" || choice == "Q" { return false }
-        if choice == "s" || choice == "S" {
+        if choice == "i" || choice == "I" {
+            let keep = objective_followup(store, key, run, revisions) ?? {
+                send("Unable to verify inputs or save follow-up. Inspect saved jobs before retrying.")?
+                true
+            }
+            if !keep { return false }
+        } else if choice == "s" || choice == "S" {
             if !background || stopped || finished { send("No stoppable background run.")?; continue }
             let .Some(ok) = menu_input("Type stop to prevent further reservations. Already reserved work may finish")? else { return false }
             if ok == "stop" {

@@ -73,6 +73,7 @@ fn inspect_live(store: str, d: Delivery, packet: str, limit: u64) -> Option<Insp
     view.usage = "Codex | ${t.terms.model} | 1 turn spent | $tokens | billing unresolved | no retry"
     if bound_order(a) {
         let .Some(c) = frozen_inputs(d, false)? else { return .None }
+        if objective_input(a) { view.usage.push("\nSource run: ${frozen_origin(d)?}") }
         for part in c { view.usage.push("\nInput: kept ${part.parent} | review ${part.review} | SHA-256 ${part.digest}") }
     }
     if t.lineage is .Some(context) {

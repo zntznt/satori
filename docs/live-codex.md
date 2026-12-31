@@ -127,6 +127,38 @@ review IDs are not added to the references. One to six distinct kept
 drafts can contribute up to 16 KiB of text **combined**. Each is checked
 again before dispatch. Changes do not recursively invalidate past results.
 
+### Pass a whole objective to the next worker
+
+Use **M → backlog name → H → run number**. Inspect each required draft
+by number. Choose **Keep draft** only for results you want to keep, then
+**B** to return to the run. **I** here uses the objective's required
+references in the order you declared them, even if execution order changed.
+It never substitutes optional work. Inside a single review, **I** still
+starts a manually selected input list instead.
+
+For example, after keeping a guide and its companion CLI help, choose
+**I**, name a new assignment and ask it to compare references 1 and 2,
+identify any contradictory advice and propose a reconciled paragraph.
+Set constraints, acceptance and lifetime. Saving is local. Choose **J**
+to open that assignment immediately or return and find it under saved
+jobs later. Inspect the full quoted inputs before any separate dispatch.
+
+The whole set must fit six references and 16,384 bytes combined. Each
+must be current, kept and passing the run's pinned text checks. A missing
+proof, changed rule file or stale input blocks transfer rather than
+silently dropping a source. Keep the source batch records and checks
+available through submission. A completed review uses its frozen inputs.
+
+The local packet binds the source run and the individual keep receipts.
+The downstream worker receives the new assignment and the exact draft
+texts and digests. One required draft uses the reference route and
+`context`; multiple drafts use the synthesis route and ordered `references`.
+Reopening the saved job or returned review shows the original run key locally.
+Private run metadata, owner reasons, separate leads, check reports and
+earlier permissions do not travel. Sensitive material inside a draft
+**does** travel if you authorize dispatch. No new work is started merely
+because all drafts passed or because you kept them.
+
 ### Schedule several consumers of one draft
 
 From a kept `card-brief`, use **I** twice to save `bell` and `key`. Save

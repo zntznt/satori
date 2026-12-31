@@ -10,6 +10,11 @@ savings and generality remain unproven. See [development rules](AGENTS.md),
 
 ## Delivered
 
+- From an objective handoff, I prepares a new assignment from all required
+  passing, kept drafts in declared order. It validates the origin at save
+  and dispatch. One input uses reference routing; several use synthesis.
+  This assembles context, not permission. The source run stays local.
+
 - M → T creates or reuses shared checks for multiple saved jobs without
   manual JSON editing. Objective launch checks for identical rules before
   disclosure; dispatch still revalidates every individual job.
@@ -31,8 +36,8 @@ savings and generality remain unproven. See [development rules](AGENTS.md),
   to reconstruct manually. H combines the decision, remaining allowance and
   draft measurements. Setup still requires explicit rules and per-job grants.
   This comparison does not measure human time or prove a net savings.
-- The live example tested ordering, not forwarding. For actual draft text
-  use a kept input and new disclosure. A mismatch and independent fallback
+- The live example tested ordering, not forwarding. The objective bundle
+  uses kept inputs and a fresh disclosure. A mismatch and independent fallback
   were exercised offline, not forced in the live trial.
 - H covers objective runs only. It does not automatically recover missing
   receipts or resume a controller. Unverified work stays unresolved. It

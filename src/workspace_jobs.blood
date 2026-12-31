@@ -145,6 +145,7 @@ fn menu_saved_job(store: str, id: str) -> bool
             send("Kept input changed or unavailable. No dispatch.")?
             return true
         }
+        if objective_input(a) { send("Source run: ${frozen_origin(d)?}")? }
         for part in input { send("Using kept ${part.parent} | ${part.digest}")? }
     }
     if hosted_revision(a) {

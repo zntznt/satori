@@ -55,7 +55,9 @@ priorities between turns. Newly added jobs wait for separate approval.
 or copy them from a saved job. Choose **O** to bind required drafts
 and a question to a run. Reopen the backlog with **H** to [inspect the
 evidence](docs/live-codex.md#return-to-an-objective), see missing results
-and act on the exact draft.
+and act on the exact draft. From that handoff, use **I** to
+[pass the required kept drafts to a follow-up](docs/live-codex.md#pass-a-whole-objective-to-the-next-worker)
+without retyping the sources or their IDs.
 
 **Run later:** In **W**, enter `480 3600` for an [eight-hour batch window
 with a one-hour delay](docs/live-codex.md#batch-window-and-delayed-start).

@@ -1,0 +1,79 @@
+namespace satori
+
+// Local metadata only. The existing reference adapter sends text and
+// digest in the declared order. Never project the run or its owner notes.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct ObjectiveBundle {
+    run: str,
+    inputs: Vec<KeptInput>,
+}
+
+// Called after frozen_inputs validates the packet and private path. Do not
+// consult current run state when showing historical provenance.
+fn frozen_origin(d: Delivery) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("${d.root}/input.json", 131072)?
+    if !d.root.ends_with("/${hash(raw.view_of())}") { return "unverified" }
+    let bundle = std.json.decode_bytes<ObjectiveBundle>(raw.view_of()) ?? return "unverified"
+    if !digest(bundle.run) { return "unverified" }
+    bundle.run.clone()
+}
+
+fn required_index(snapshot: BatchSnapshot, id: str) -> Option<u64> {
+    for i in 0..snapshot.rows.len() {
+        if snapshot.rows[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+// Rebuild from durable facts at confirmation and every prospective send.
+// Historical readback instead uses the exact frozen bundle in the packet.
+fn bundle_current(store: str, key: str, inputs: Vec<KeptInput>) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(snapshot) = batch_snapshot(store, key)? else { return false }
+    let .Some(brief) = snapshot.plan.objective else { return false }
+    if inputs.len() != brief.required.len() || !inputs_current(store, inputs)? { return false }
+    for i in 0..inputs.len() {
+        let part = inputs[i]
+        if part.parent != brief.required[i] { return false }
+        let .Some(index) = required_index(snapshot, part.parent) else { return false }
+        if snapshot.rows[index].status != "passed" { return false }
+        let entry = Registration { id: part.parent.clone(), job: "$store.jobs/${part.parent}/job", revision: part.review.clone() }
+        let .Some(proof) = measured_return(store, key, index, snapshot, entry)? else { return false }
+        let .Some(report) = proof.report else { return false }
+        if report.draft != part.digest { return false }
+    }
+    true
+}
+
+fn objective_followup(store: str, key: str, snapshot: BatchSnapshot, revisions: Vec<str>) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let .Some(brief) = snapshot.plan.objective else { return true }
+    if brief.required.len() > 6 {
+        send("More than six required drafts. No partial bundle. Use individual kept-input reviews.")?
+        return true
+    }
+    let inputs: Vec<KeptInput> = []
+    let total: u64 = 0
+    for id in brief.required {
+        let .Some(index) = required_index(snapshot, id) else { return true }
+        if snapshot.rows[index].status != "passed" || revisions[index].is_empty() {
+            send("Missing current passing result: $id. Optional work cannot replace it.")?
+            return true
+        }
+        let .Some(input) = (kept_input(store, id) ?? .None) else {
+            send("Need a current kept draft for $id. Inspect review ${index+1}. No decision recorded.")?
+            return true
+        }
+        if input.review != revisions[index] { send("Review changed. Refresh.")?; return true }
+        total += input.text.len()
+        inputs.push(move input)
+    }
+    if total > 16384 { send("Required drafts exceed 16384 bytes together. No partial bundle.")?; return true }
+    send("Local follow-up from run $key | $total bytes | reference order: ${std.json.encode(brief.required)}")?
+    send("A later dispatch sends full drafts and digests only as references. No fallback, decision question, checks or leads included.")?
+    let .Some(id) = menu_input("New assignment ID (blank cancels)")? else { return false }
+    if id.is_empty() { return true }
+    if brief.required.contains(id) { send("Choose a new assignment ID.")?; return true }
+    save_from_inputs(store, id, inputs, key)?
+}
