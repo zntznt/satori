@@ -1,0 +1,149 @@
+namespace satori
+
+// Local owner policy, not part of the provider payload. Only a successful
+// live dispatch in this process can specialize it into one concrete plan.
+@derive(std.Json)
+struct MessageScope {
+    kind: str,
+    line: u64,
+    expires: i64,
+    packet: str,
+    tree: str,
+    recipe: str,
+    adapter: str,
+    tools: str,
+    release: str,
+}
+
+@derive(std.Json)
+struct ReturnCheck {
+    scope: MessageScope,
+    store: str,
+    id: str,
+    consent: str,
+    review: str,
+    history: str,
+    plan: str,
+}
+
+// Freeze every byte outside one plain send("...") literal. Neither the old
+// nor the new message may contain interpolation, escapes or control bytes.
+fn simple_message(s: str) -> bool {
+    if s.trim().is_empty() || s.len() > 512 { return false }
+    for c in s.chars() {
+        if c < 32 || c > 126 || c == 34 || c == 36 || c == 92 { return false }
+    }
+    true
+}
+
+fn message_offset(source: str, line: u64) -> u64 {
+    let n: u64 = 0
+    let offset: u64 = 0
+    for row in source.split("\n") {
+        n += 1
+        if n == line {
+            let pos = row.find("send(\"") ?? return 0
+            let start = pos + 6
+            let len = row[start..row.len()].find("\")?") ?? return 0
+            if !simple_message(row[start..start + len]) { return 0 }
+            return offset + start
+        }
+        offset += row.len() + 1
+    }
+    0
+}
+
+fn message_only(source: str, line: u64, draft: str) -> bool {
+    let start = message_offset(source, line)
+    if start == 0 || source == draft { return false }
+    let len = source[start..source.len()].find("\")?") ?? return false
+    let suffix = source[start + len..source.len()]
+    if draft.len() <= start + suffix.len() || !draft.starts_with(source[0..start]) ||
+        !draft.ends_with(suffix) { return false }
+    simple_message(draft[start..draft.len() - suffix.len()])
+}
+
+fn prepare_message_check(d: Delivery, bin: str, source: str, home: str) -> Option<MessageScope>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
+    if d.root != bin || d.assignment.file != "src/terminal.blood" { return .None }
+    let path = "$bin/examples/verification/terminal.json"
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 16384)?
+    let recipe = std.json.decode_bytes<VerificationRecipe>(raw.view_of()) ?? return .None
+    if !recipe_valid(recipe) { return .None }
+    let .Some(base) = build_recipe_plan(d, "", "", recipe, hash(raw.view_of()), "")? else { return .None }
+    let cmd = std.sys.Command { program: "$bin/scripts/verify-terminal", cwd: bin.clone(),
+        args: ["profile"], env: .Some(["HOME=$home", "PATH=/usr/bin:/bin"]),
+        stdout: .Capture, stderr: .Null, timeout_ns: 15000000000 }
+    let out = std.sys.Process.run_status(cmd)?
+    let tools = out.stdout.trim()
+    if !work_ok(out) || !digest(tools) { return .None }
+    let .Some(number) = menu_input("Line of the plain send message to allow")? else { return .None }
+    let line = std.json.decode<u64>(number) ?? return .None
+    let start = message_offset(source, line)
+    if start == 0 { send("Expected a plain send message on that line.")?; return .None }
+    let len = source[start..source.len()].find("\")?") ?? return .None
+    let .Some(input) = menu_input("Check lifetime in minutes (1-15, capped by job deadline)")? else { return .None }
+    let minutes = scope_expiry(input)
+    if minutes < 1 || minutes > 15 { return .None }
+    let expiry = now_s() + minutes * 60
+    if expiry > d.deadline { expiry = d.deadline }
+    let rule = MessageScope { kind: "terminal-message-v1", line: line, expires: expiry,
+        packet: fingerprint("${d.job}/packet.json")?, tree: base.before_tree.clone(),
+        recipe: base.recipe_digest.clone(), adapter: fingerprint("$bin/scripts/auto-verify")?,
+        tools: tools.clone(), release: base.planner.clone() }
+    let id = d.assignment.id
+    send("Separate verification permission | $id | line $line | ${review_quote(source[start..start + len])}\nOnly this message may change (1-512 printable ASCII bytes; no quotes, interpolation or escapes). All other bytes frozen.\nOne isolated build and test per side, including the unseen draft. No network, checkout edits, retries or merge. Expires $expiry.\nChecks: ${std.json.encode(recipe.checks)}\nLimits: ${std.json.encode(recipe.limits)}\nTree: ${rule.tree} | tools: $tools")?
+    let .Some(answer) = menu_input("Type allow $id for this check only; sending still requires confirmation")? else { return .None }
+    if answer != "allow $id" { return .None }
+    .Some(move rule)
+}
+
+fn check_return(store: str, d: Delivery, rule: MessageScope, consent: str, source: str) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let id = d.assignment.id
+    let job = d.job
+    let parent = "$store.jobs/$id"
+    if job != "$parent/job" || !owner_dir(parent)? || now_s() >= rule.expires ||
+        fingerprint("$job/packet.json")? != rule.packet || fingerprint("$job/coding-consent.json")? != consent ||
+        std.sys.Fs.exists("$job/cancelled.json")? || verifier_id()? != rule.release ||
+        fingerprint("${d.root}/scripts/auto-verify")? != rule.adapter { return false }
+    let .Some(page) = menu_snapshot(store, id)? else { return false }
+    let .Some(entry) = page.entry else { return false }
+    let .Some(item) = page.selected else { return false }
+    let .Some(info) = item.inspected else { return false }
+    if entry.job != job || info.view.launch != "contained_codex" || !item.state.records.is_empty() { return false }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$job/inbox/proposal.json", 1048576)?
+    if hash(raw.view_of()) != info.view.review.proposal { return false }
+    let p = std.json.decode_bytes<WorkProposal>(raw.view_of()) ?? return false
+    if !message_only(source, rule.line, p.replacement) {
+        send("Draft outside the allowed message. No comparison started.")?
+        return false
+    }
+    let recipe = "${d.root}/examples/verification/terminal.json"
+    let result = workspace_call(["work", "verification-plan", store.clone(), id.clone(), recipe.clone()])?
+    let v = std.json.Value.parse(result) ?? .Null
+    let plan = field(v, "plan")
+    let pin = label(v, "digest")
+    if !digest(pin) || label(plan, "review") != entry.revision || label(plan, "proposal") != info.view.review.proposal ||
+        label(plan, "before_tree") != rule.tree || label(plan, "recipe_digest") != rule.recipe ||
+        label(plan, "planner") != rule.release || now_s() >= rule.expires { return false }
+    let receipt = std.json.encode(ReturnCheck { scope: rule.clone(), store: store.clone(), id: id.clone(),
+        consent: consent.clone(), review: entry.revision.clone(), history: hash(std.bytes.of_str(history_json(item.state))),
+        plan: pin.clone() })
+    let lock = std.sys.Fs.open(parent, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    if std.sys.Fs.exists("$parent/return-check.json")? { return false }
+    save_event(parent, "return-check", receipt)?
+    std.sys.Fs.lock(lock, .Unlock)?
+    send("Draft matched line ${rule.line}. Starting the authorized comparison.")?
+    menu_verify_now(store, entry, item.state, hash(std.bytes.of_str(receipt)))?
+    let .Some(updates) = brief_verification(store, item, queue_samples(store)?)? else { return false }
+    for update in updates {
+        if update.plan == pin {
+            send("Verification $id | ${update.status}: ${update.detail}")?
+            return true
+        }
+    }
+    false
+}

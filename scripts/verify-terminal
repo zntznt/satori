@@ -2,32 +2,39 @@
 # Trusted Codeboy adapter, never a general recipe interpreter.
 set -euo pipefail
 umask 077
-export PATH=/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/$(id -u)
+export PATH=/usr/bin:/bin
+XDG_RUNTIME_DIR=/run/user/$(id -u)
+export XDG_RUNTIME_DIR
 cd "$(dirname "$(realpath -e "$0")")/.."
 die() { echo "verify-terminal: $*" >&2; exit 2; }
 sha() { sha256sum | cut -d' ' -f1; }
-[[ ($# == 5 && $1 == resolve) || ($# == 6 && $1 == run) || ($# == 7 && $1 == queued) ]] ||
-    die 'resolve STORE ID EMPTY_DIR EXPIRY | run STORE ID EMPTY_DIR EXPIRY GRANT_SHA'
-store=$2 id=$3 dir=$4 expiry=$5
-[[ $dir == "$HOME/.cache/"* && $dir == "$(realpath -e "$dir")" &&
-   ${dir%/*} == "$HOME/.cache" && $(stat -c '%u:%a' "$dir") == "$UID:700" ]] ||
-    die 'expected a private run directory directly under ~/.cache'
-[[ $expiry =~ ^[0-9]{10}$ && $expiry -gt $(date +%s) && $expiry -le $(($(date +%s)+900)) ]] ||
-    die 'expected expiry within 15 minutes'
-exec 9<"$dir"
-flock -n 9 || die 'busy'
-[[ -z $(find "$dir" -mindepth 1 -print -quit) ]] || die 'already used'
 recipe=examples/verification/terminal.json
-preview() { ./satori work verification-plan "$store" "$id" "$recipe" --json; }
-preview_json=$(preview)
-pin=$(jq -er '.digest' <<<"$preview_json")
-jq -e '.plan.target=="src/terminal.blood"' <<<"$preview_json" >/dev/null || die 'unsupported target'
+if [[ $# == 1 && $1 == profile ]]; then
+    policy=$(cat "$recipe")
+else
+    [[ ($# == 5 && $1 == resolve) || ($# == 6 && $1 == run) || ($# == 7 && $1 == queued) ]] ||
+        die 'resolve STORE ID EMPTY_DIR EXPIRY | run STORE ID EMPTY_DIR EXPIRY GRANT_SHA'
+    store=$2 id=$3 dir=$4 expiry=$5
+    [[ $dir == "$HOME/.cache/"* && $dir == "$(realpath -e "$dir")" &&
+       ${dir%/*} == "$HOME/.cache" && $(stat -c '%u:%a' "$dir") == "$UID:700" ]] ||
+        die 'expected a private run directory directly under ~/.cache'
+    [[ $expiry =~ ^[0-9]{10}$ && $expiry -gt $(date +%s) && $expiry -le $(($(date +%s)+900)) ]] ||
+        die 'expected expiry within 15 minutes'
+    exec 9<"$dir"
+    flock -n 9 || die 'busy'
+    [[ -z $(find "$dir" -mindepth 1 -print -quit) ]] || die 'already used'
+    preview() { ./satori work verification-plan "$store" "$id" "$recipe" --json; }
+    preview_json=$(preview)
+    pin=$(jq -er '.digest' <<<"$preview_json")
+    jq -e '.plan.target=="src/terminal.blood"' <<<"$preview_json" >/dev/null || die 'unsupported target'
+    policy=$(jq -ec .plan.recipe <<<"$preview_json")
+fi
 # Exact ordered check set, effects and selectors. Limits remain configurable.
-shape=$(jq -cS '.plan.recipe|del(.limits)' <<<"$preview_json" | sha)
+shape=$(jq -cS 'del(.limits)' <<<"$policy" | sha)
 [[ $shape == 0baa2b57049f3aeda4f3ec480c7a7895f16b3001187c2144a4f869f3560a3dd8 ]] ||
     die 'unresolved recipe'
-read -r seconds mem cpus cap < <(jq -r '.plan.recipe.limits |
-    [.seconds_per_side,.memory_mib,.cpu_count,.output_bytes_per_side]|@tsv' <<<"$preview_json")
+read -r seconds mem cpus cap < <(jq -r '.limits |
+    [.seconds_per_side,.memory_mib,.cpu_count,.output_bytes_per_side]|@tsv' <<<"$policy")
 (( seconds <= 180 && mem <= 4096 && cpus <= 2 && cap <= 65536 )) || die 'outside local ceiling'
 wrap="$HOME/.local/bin/bwrap"
 tool=$(dirname "$(realpath -e "$HOME/.local/bin/blood")")
@@ -39,6 +46,7 @@ identity() {
         /usr/bin/{python3,ld,bash,timeout,systemd-run} | sha
 }
 tools=$(identity)
+if [[ $1 == profile ]]; then echo "$tools"; exit 0; fi
 grant=$(printf '%s\0' terminal-linux-v3 "$PWD" "$store" "$id" "$dir" "$(stat -c %d:%i "$dir")" \
     "$expiry" "$pin" "$tools" | sha)
 if [[ $1 == resolve ]]; then

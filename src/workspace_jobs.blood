@@ -127,8 +127,11 @@ fn menu_jobs(store: str) -> bool
         let kind = if r.request.is_empty() { "Reviewer feedback" } else { "Recorded change request" }
         send("Revision of ${r.parent} | $kind: ${review_quote(r.feedback)}")?
     }
+    let can_check = a.file == "src/terminal.blood"
+    if can_check { send("[V] Dispatch with one conditional message check (Codeboy)")? }
     let .Some(choice) = menu_input("[D] Review Codex dispatch  [B] Back")? else { return false }
-    if choice == "d" || choice == "D" { return menu_dispatch(store, d)? }
+    if can_check && (choice == "v" || choice == "V") { return menu_dispatch(store, d, true)? }
+    if choice == "d" || choice == "D" { return menu_dispatch(store, d, false)? }
     true
 }
 

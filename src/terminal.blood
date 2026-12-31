@@ -222,7 +222,7 @@ fn menu_act(store: str, entry: Registration, item: WorkspaceItem, kind: str) -> 
 
 // Run only the installed owner adapter. It previews the exact change and
 // resource grant, reads its own confirmation, then claims only that plan.
-fn menu_verify_now(store: str, entry: Registration, state: OwnerState)
+fn menu_verify_now(store: str, entry: Registration, state: OwnerState, receipt: str)
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
     let home = std.sys.Env.var("HOME") ?? ""
     let exe = std.sys.Fs.read_link("/proc/self/exe")?
@@ -237,8 +237,10 @@ fn menu_verify_now(store: str, entry: Registration, state: OwnerState)
         return
     }
     let history = hash(std.bytes.of_str(history_json(state)))
+    let args: Vec<str> = ["run", store.clone(), entry.id.clone(), entry.revision.clone(), history.clone()]
+    if !receipt.is_empty() { args.push(receipt.clone()) }
     let cmd = std.sys.Command { program: adapter.clone(), cwd: root.clone(),
-        args: ["run", store.clone(), entry.id.clone(), entry.revision.clone(), history.clone()],
+        args: move args,
         env: .Some(["HOME=$home", "PATH=/usr/bin:/bin"]),
         stdout: .Inherit, stderr: .Inherit, timeout_ns: 0 }
     let opts = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit,
@@ -302,7 +304,7 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     if choice == "q" || choice == "Q" { return "quit" }
     if choice == "b" || choice == "B" { return "back" }
     if verify_now && (choice == "t" || choice == "T") {
-        menu_verify_now(store, entry, item.state)?
+        menu_verify_now(store, entry, item.state, "")?
     } else if choice == "h" || choice == "H" {
         if row.progress is .Some(w) {
             if w.stop is .Some(s) {

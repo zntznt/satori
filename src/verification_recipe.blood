@@ -136,6 +136,14 @@ fn recipe_plan(d: Delivery, review: str, proposal: str, recipe: VerificationReci
     let decoded = try std.json.decode_bytes<WorkProposal>(raw.view_of())
     let .Ok(p) = decoded else { return .None }
     if !proposal_ok(a, p) || !assignment_current(d.root, a)? { return .None }
+    build_recipe_plan(d, review, proposal, recipe, key, p.digest)?
+}
+
+// The same inventory and file rules apply before and after dispatch. A
+// preview with no replacement is never a runnable plan.
+fn build_recipe_plan(d: Delivery, review: str, proposal: str, recipe: VerificationRecipe, key: str, replacement: str)
+    -> Option<VerificationPlan> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let a = d.assignment
     let .Some(names) = recipe_names(d.root, a.file, recipe)? else { return .None }
     let inputs: Vec<RecipeInput> = []
     let before = ""
@@ -153,16 +161,16 @@ fn recipe_plan(d: Delivery, review: str, proposal: str, recipe: VerificationReci
         if total > 16777216 { return .None }
         let old = hash(bytes.view_of())
         if name == a.file && file_revision(name, old) != a.base { return .None }
-        let new_key = if name == a.file { p.digest.clone() } else { old.clone() }
+        let new_key = if name == a.file && !replacement.is_empty() { replacement.clone() } else { old.clone() }
         before.push("$name $old\n")
         after.push("$name $new_key\n")
         inputs.push(RecipeInput { file: name.clone(), before: old.clone(), after: new_key.clone() })
     }
-    if before == after { return .None }
+    if !replacement.is_empty() && before == after { return .None }
     .Some(VerificationPlan {
         version: "verification-plan-v1", recipe: recipe.clone(), recipe_digest: key.clone(), planner: verifier_id()?,
         review: review.clone(), proposal: proposal.clone(), target: a.file.clone(), base: a.base.clone(),
-        candidate: file_revision(a.file, p.digest), inputs: move inputs,
+        candidate: file_revision(a.file, replacement), inputs: move inputs,
         before_tree: hash(std.bytes.of_str(before)), after_tree: hash(std.bytes.of_str(after)),
     })
 }

@@ -53,6 +53,12 @@ the full comparison only; no manual request ID or fallback choice is needed.
 
 **Continue in another session:** [start a before/fix comparison](docs/work.md#resume-a-beforefix-comparison), then run `satori work resume RUN` and `satori work handoff RUN`. A fresh process can check the second revision without repeating the first. If the approved fix directory is temporarily absent, [wait for its return](docs/work.md#wait-for-an-approved-fix-to-return) with `satori work resume RUN --wait 300`.
 
+**Leave a wording change to be checked:** in **J → saved job → V**,
+[allow one message change before sending](docs/live-codex.md#checked-dispatch).
+Satori will compare an in-scope Codex return and leave the decision for you.
+For now this is limited to a plain terminal message in the installed checkout.
+Use **D** for the ordinary send-only route.
+
 **Verify a returned Codex draft:** select its review in the workspace and
 press **T** to [preview an isolated comparison](docs/verification-recipes.md#verify-from-the-owner-workspace).
 For a supported terminal draft, one confirmation runs both checks and

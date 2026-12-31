@@ -5,7 +5,7 @@ umask 077
 export PATH=/usr/bin:/bin LC_ALL=C
 cd "$(dirname "$(realpath -e "$0")")/.."
 die() { echo "auto-verify: $*" >&2; exit 2; }
-[[ ($# == 3 && $1 != run) || ($# == 5 && $1 == run) ]] || die 'queue STORE ID | run STORE ID REVIEW HISTORY | watch STORE WAIT_SECONDS | cancel STORE PLAN | status STORE PLAN'
+[[ ($# == 3 && $1 != run) || (($# == 5 || $# == 6) && $1 == run) ]] || die 'queue STORE ID | run STORE ID REVIEW HISTORY | watch STORE WAIT_SECONDS | cancel STORE PLAN | status STORE PLAN'
 mode=$1 store=$2 arg=$3
 private() { [[ -d $1 && ! -L $1 && $(realpath -e "$1") == "$1" && $(stat -c %u:%a "$1") == "$UID:700" ]]; }
 private "$store" || die 'expected canonical private workspace'
@@ -75,6 +75,24 @@ queue|run)
     dir=$(mktemp -d "$HOME/.cache/satori-check.XXXXXXXX")
     expiry=$(($(date +%s)+900))
     release=$(stamp)
+    if [[ $# == 6 ]]; then
+        # Only the trusted Blood workspace publishes this exact, post-return
+        # receipt. Neither a provider reply nor a coding consent is a grant.
+        receipt="$store.jobs/$id/return-check.json"
+        private "$store.jobs" || die "invalid jobs directory"
+        private "$store.jobs/$id" || die 'invalid job storage'
+        [[ -f $receipt && ! -L $receipt && $(stat -c %u:%h "$receipt") == "$UID:1" &&
+            $(stat -c %s "$receipt") -le 8192 ]] || die 'invalid verification receipt'
+        binding=$(cat "$receipt")
+        [[ $6 =~ ^[0-9a-f]{64}$ && $(printf %s "$binding" | sha256sum | cut -d' ' -f1) == "$6" ]] ||
+            die 'verification receipt changed'
+        expiry=$(jq -er --arg p "$pin" --arg h "$history" --arg r "$review" --arg s "$store" --arg id "$id" \
+            --arg adapter "$(sha256sum scripts/auto-verify | cut -d' ' -f1)" '
+            select(.plan==$p and .history==$h and .review==$r and .store==$s and .id==$id and
+                .scope.adapter==$adapter and .scope.kind=="terminal-message-v1") | .scope.expires' <<<"$binding")
+        [[ $expiry =~ ^[0-9]{10}$ && $expiry -gt $(date +%s) && $expiry -le $(($(date +%s)+900)) ]] ||
+            die 'expired verification receipt'
+    fi
     resolved=$("$adapter" resolve "$store" "$id" "$dir" "$expiry")
     grant=$(jq -er --arg p "$pin" 'select(.plan==$p)|.grant_digest' <<<"$resolved")
     jq -a '.change' <<<"$eligible"
@@ -82,8 +100,13 @@ queue|run)
     echo "One automatic isolated comparison for $id. No inference, checkout edits, retries or merge."
     effect=queue
     if [[ $mode == run ]]; then effect='queue and run now'; fi
-    printf 'Type verify %s to %s, otherwise cancel > ' "$id" "$effect"
-    IFS= read -r answer && [[ $answer == "verify $id" ]] || die 'not queued'
+    if [[ $# == 6 ]]; then
+        [[ $(jq -er .tools <<<"$resolved") == "$(jq -er .scope.tools <<<"$binding")" ]] || die 'tools changed'
+        echo "Matched the one-use message permission for $id."
+    else
+        printf 'Type verify %s to %s, otherwise cancel > ' "$id" "$effect"
+        IFS= read -r answer && [[ $answer == "verify $id" ]] || die 'not queued'
+    fi
     [[ $(check) == "$eligible" && $(stamp) == "$release" && $(date +%s) -lt $expiry ]] || die 'preview changed or expired'
     tmp=$(mktemp "$q/.ticket.XXXXXXXX")
     jq -cn --arg root "$PWD" --arg store "$store" --arg id "$id" --arg plan "$pin" \

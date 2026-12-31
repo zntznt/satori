@@ -56,6 +56,43 @@ comparison](verification-recipes.md#verify-from-the-owner-workspace).
 That comparison does not resubmit the assignment, accept the result or
 authorize integration.
 
+## Checked dispatch
+
+Use **J → job ID → V** for a new assignment on the installed Codeboy
+checkout's `src/terminal.blood`. **D** remains send-only. The verification
+choice is local, per job, and not included in the model prompt.
+
+1. Ask for a wording change to one plain `send("...")?` message. Identify
+   its line in the frozen file. Use a line with just one such call.
+2. Review the disclosure, enter that 1-based line number and choose a
+   lifetime of 1–15 minutes. The check deadline cannot exceed the job's.
+   Read the selected text, pinned inputs, checks and resource limits.
+3. Type `allow ID` for this conditional comparison, then `send ID` for
+   the separate one-turn Codex permission. Neither answer substitutes for
+   the other. Leave the foreground session open; no further input or
+   watcher is needed on the successful path.
+4. On return, open the review or run `./satori work briefing STORE`.
+   Inspect the wording yourself. Check results cannot judge clarity.
+   Nothing is accepted, applied, committed or merged.
+
+The selected message must be nonblank, 1–512 printable ASCII bytes,
+without double quotes, backslashes or dollar signs. Satori compares the
+entire returned file with the frozen prefix and suffix. Only the selected
+literal can change. An out-of-scope draft stays available for review.
+Changes to the source inventory, recipe, tools, owner history or release
+can also stop the comparison. A queued comparison can expire before it
+runs. Never treat an absent result as permission to repeat a reserved job.
+
+This is not a background service. The conditional permission lives in the
+dispatch process. Reopening a job never starts a new send or activates a
+missed check. After a clean return Satori binds the exact eligible plan
+to a local `STORE.jobs/ID/return-check.json` receipt, then uses the existing
+[one-use queue](verification-recipes.md#automatic-verification-of-reviewed-drafts-codeboy).
+If interrupted, inspect the queue and evidence. A receipt alone does
+not establish pickup or completion. Use **T** for a separately reviewed
+comparison when none was queued. For changes outside this policy use
+**D** and inspect the draft before granting verification.
+
 ## Review, then submit
 
 From the Satori checkout set `job` to the absolute unused native job
