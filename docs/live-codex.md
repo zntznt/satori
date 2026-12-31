@@ -97,7 +97,7 @@ the private job rather than retrying a spent turn.
 ## Schedule work by dependency
 
 A schedule is a saved order of work, not a timer or a standing grant.
-It controls **W → @NAME** only. Ordinary manual dispatches and batches
+It applies to **W → @NAME** and linked launches from a review. Ordinary manual dispatches and batches
 do not consult it. Use the saved job IDs from **C**. Set `store` to the
 absolute workspace path and install the [example](../examples/verification/study-schedule.json):
 
@@ -121,8 +121,7 @@ can follow it:
   preauthorized dependent in the same batch. This is not a judgment of
   scientific correctness or human approval.
 - **keep** requires a current draft with an explicit owner **Keep draft**
-  preference. Reopen the schedule after that decision to authorize the
-  next work. The preference itself does not grant execution or merge.
+  preference. Authorize the next work separately from the review or schedule. The preference itself does not grant execution or merge.
 
 In the example, a failed `foil-study` check holds `shader-plan`. With
 **continue**, `card-brief` can still run. The owner has to keep the
@@ -130,7 +129,16 @@ brief before `card-sketches` becomes eligible. Dependencies only control
 ordering. They do **not** copy an earlier draft into another prompt.
 If the next task needs the actual output, prepare its source separately.
 
-Open **W** and enter `@study`. **ready** jobs can run now. **conditional**
+**From a review:** Open `card-brief`. Before deciding, compare what
+**Keep draft** and **Request changes** mean for each direct dependent.
+Satori checks the other prerequisites too. Recording a decision refreshes
+the review; it does not send the dependent job. If `card-sketches` becomes
+ready, press **W** in that review and choose its numbered entry. Check the
+source, type `allow card-sketches`, then `start 1` or `detach 1`. Only
+that job is included, even if unrelated jobs are also ready. A changed
+schedule or changed evidence can require a fresh preview.
+
+**From the workspace list:** Open **W** and enter `@study`. **ready** jobs can run now. **conditional**
 jobs are previewed too, but run only if all earlier text gates pass.
 **satisfied** jobs are not repeated. **blocked** jobs show why they
 cannot run. One eligible job is enough for a scheduled batch. Choose

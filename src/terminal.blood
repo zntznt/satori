@@ -366,6 +366,11 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
         }
         send("See the confirmation preview for exact effects.")?
     }
+    let links = review_links(store, entry.id, row.attention == "needs_review") ?? {
+        send("Cannot read related schedules. Review is still available.")?
+        []
+    }
+    if !links.is_empty() { send("[W] Preview ready dependent work")? }
     if row.eligible.is_empty() { send("No actions available for this review.")? }
     for i in 0..row.eligible.len() { send("[${i + 1}] ${menu_label(row.eligible[i])}")? }
     if guide { send("[G] Prepare revision from reviewer finding (local only)")? }
@@ -376,7 +381,10 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     let .Some(choice) = menu_input("Choose action")? else { return "quit" }
     if choice == "q" || choice == "Q" { return "quit" }
     if choice == "b" || choice == "B" { return "back" }
-    if guide && (choice == "g" || choice == "G") {
+    if !links.is_empty() && (choice == "w" || choice == "W") {
+        let keep = linked_preview(store, links) ?? { send("Preview stopped. Inspect J before acting.")?; true }
+        if !keep { return "quit" }
+    } else if guide && (choice == "g" || choice == "G") {
         let keep = prepare_guided(store, entry, finding) ?? { send("Could not prepare revision. Inspect saved jobs. Nothing sent.")?; true }
         if !keep { return "quit" }
     } else if can_loop && (choice == "l" || choice == "L") {

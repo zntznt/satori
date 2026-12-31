@@ -64,6 +64,32 @@ class Schedule(unittest.TestCase):
         self.assertEqual(self.states(), ["satisfied", "ready"])
         self.assertIn("Registered other.", p.drive("w\n@study\nstop\n10\nallow other\nstart 1\nq\n"))
 
+    def test_decision_to_selected_job_only(self):
+        p = self.p
+        self.write(dict(self.first, gate="keep"), self.next)
+        p.drive("w\n@study\nstop\n10\nallow label\nstart 1\nq\n")
+        (p.base / "extra.js").write_text("extra")
+        self.assertIn("Saved extra", p.drive(p.create.replace("label", "extra") + "q\n"))
+        self.write(dict(self.first, gate="keep"), self.next, dict(self.next, id="extra", after=[]))
+        out = p.drive("1\n1\nKeep the design\nyes\nw\n1\nstop\n10\nallow other\nstart 1\nq\n")
+        self.assertIn("@study -> other | Keep draft: ready", out)
+        self.assertIn("Request changes: blocked by label", out)
+        self.assertIn("@study -> other | ready", out)
+        self.assertIn("Registered other.", out)
+        self.assertEqual(self.states(), ["satisfied", "blocked", "ready"])
+        self.assertFalse((p.saved / "extra/job/coding-consent.json").exists())
+
+    def test_other_gate_and_request_changes(self):
+        self.write(dict(self.first, gate="keep"), self.next)
+        self.p.drive("w\n@study\nstop\n10\nallow label\nstart 1\nq\n")
+        self.write(dict(self.first, gate="keep"), dict(self.next, id="missing", after=[]),
+                   dict(self.next, after=["label", "missing"]))
+        out = self.p.drive("1\n2\nNeeds work\nyes\nq\n")
+        self.assertIn("Keep draft: blocked (waiting for missing)", out)
+        self.assertNotIn("[W] Preview ready dependent work", out)
+        self.assertEqual(self.states(), ["blocked"] * 3)
+        self.assertFalse((self.fixture.other / "coding-consent.json").exists())
+
     def test_changed_schedule_stops(self):
         f = self.fixture
         f.rules("pending")

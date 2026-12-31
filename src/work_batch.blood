@@ -173,6 +173,12 @@ fn menu_batch(store: str) -> bool
             ids.push(id.clone())
         }
     }
+    preview_batch(store, ids, schedule)?
+}
+
+// Both manual and review-linked launches require the same explicit grants.
+fn preview_batch(store: str, ids: Vec<str>, schedule: Option<ScheduleView>) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
     let .Some(page) = menu_snapshot(store, "")? else { return true }
     if (ids.len() < 2 && schedule is .None) || ids.len() > 7 || ids.len() + page.rows.len() > 64 {
         send("Choose 2 to 7 jobs with room in this workspace.")?
@@ -246,7 +252,7 @@ fn menu_batch(store: str) -> bool
         }
     }
     run_batch(store, BatchPlan { version: "workspace-batch-v1", mode: mode.clone(), items: move items,
-        schedule: move schedule }, jobs, plans, background)?
+        schedule: schedule.clone() }, jobs, plans, background)?
 }
 
 // Historical progress only. Neither a missing attempt nor an incomplete

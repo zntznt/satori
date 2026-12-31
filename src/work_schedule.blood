@@ -34,6 +34,8 @@ struct ScheduleView {
     rows: Vec<ScheduleRow>,
 }
 
+fn waiting_for_keep() -> str { "waiting for owner to keep draft" }
+
 // "keep" is only a sequencing signal explicitly chosen by the schedule
 // author. Neither gate is a grant to run a job or accept its result.
 fn schedule_state(store: str, job: ScheduleJob) -> ScheduleRow
@@ -53,7 +55,7 @@ fn schedule_state(store: str, job: ScheduleJob) -> ScheduleRow
         let rules = ""
         if job.gate == "keep" {
             if item.state.disposition != "keep_draft" {
-                row.reason = "waiting for owner to keep draft"
+                row.reason = waiting_for_keep()
                 return row.clone()
             }
         } else {
@@ -79,7 +81,36 @@ fn schedule_state(store: str, job: ScheduleJob) -> ScheduleRow
     move row
 }
 
+fn resolve_edges(input: ScheduleRow, rows: Vec<ScheduleRow>) -> ScheduleRow {
+    let row = input.clone()
+    for parent in rows {
+        if !row.after.contains(parent.id) || parent.status == "satisfied" { continue }
+        if row.status == "blocked" { break }
+        if row.status == "satisfied" || parent.status == "blocked" || parent.gate == "keep" {
+            row.status = "blocked"
+            row.reason = "waiting for ${parent.id}"
+        } else {
+            row.status = "conditional"
+            row.reason = "requires earlier text checks"
+        }
+    }
+    move row
+}
+
+struct ScheduleRead {
+    live: ScheduleView,
+    if_kept: Vec<ScheduleRow>,
+}
+
 fn schedule_view(store: str, name: str) -> Option<ScheduleView>
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(read) = read_schedule(store, name, "")? else { return .None }
+    .Some(read.live.clone())
+}
+
+// Compute both paths from the same observations. Projected rows never
+// enter a ScheduleView or acquire a pin for an unrecorded decision.
+fn read_schedule(store: str, name: str, preview: str) -> Option<ScheduleRead>
     needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let path = "$store.schedules/$name.json"
     if !identifier(name) || !owner_dir(store)? || !owner_dir("$store.schedules")? || !plain_file(path)? { return .None }
@@ -88,6 +119,7 @@ fn schedule_view(store: str, name: str) -> Option<ScheduleView>
     if spec.version != "work-schedule-v1" || spec.jobs.is_empty() || spec.jobs.len() > 7 { return .None }
     let seen: Vec<str> = []
     let rows: Vec<ScheduleRow> = []
+    let projected: Vec<ScheduleRow> = []
     for job in spec.jobs {
         if !identifier(job.id) || seen.contains(job.id) || (job.gate != "keep" && job.gate != "text") { return .None }
         let prior: Vec<str> = []
@@ -98,20 +130,20 @@ fn schedule_view(store: str, name: str) -> Option<ScheduleView>
         seen.push(job.id.clone())
         let row = schedule_state(store, job) ?? ScheduleRow { id: job.id.clone(), gate: job.gate.clone(),
             after: job.after.clone(), status: "blocked", reason: "cannot validate job or checks", pin: "" }
-        for parent in rows {
-            if !job.after.contains(parent.id) || parent.status == "satisfied" { continue }
-            if row.status == "blocked" { break }
-            if row.status == "satisfied" || parent.status == "blocked" || parent.gate == "keep" {
-                row.status = "blocked"
-                row.reason = "waiting for ${parent.id}"
-            } else {
-                row.status = "conditional"
-                row.reason = "requires earlier text checks"
+        if !preview.is_empty() {
+            let kept = row.clone()
+            if job.id == preview && job.gate == "keep" && row.reason == waiting_for_keep() {
+                kept.status = "satisfied"
+                kept.reason = "if kept"
             }
+            let hypothetical = resolve_edges(kept, projected)
+            projected.push(move hypothetical)
         }
-        rows.push(move row)
+        let actual = resolve_edges(row, rows)
+        rows.push(move actual)
     }
-    .Some(ScheduleView { name: name.clone(), digest: hash(raw.view_of()), rows: move rows })
+    let live = ScheduleView { name: name.clone(), digest: hash(raw.view_of()), rows: move rows }
+    .Some(ScheduleRead { live: move live, if_kept: move projected })
 }
 
 fn show_schedule(view: ScheduleView) needs { std.sys.Stdio } fails { std.sys.IoError } {
@@ -148,4 +180,64 @@ fn schedule_gate(store: str, original: ScheduleView, id: str, completed: Vec<str
         }
     }
     "changed"
+}
+
+// A projection is display-only. Only a fresh, real view enters preview_batch.
+struct LinkedJob {
+    view: ScheduleView,
+    id: str,
+}
+
+fn review_links(store: str, id: str, pending: bool) -> Vec<LinkedJob>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let links: Vec<LinkedJob> = []
+    let dir = "$store.schedules"
+    if !std.sys.Fs.exists(dir)? { return [] }
+    if !owner_dir(dir)? { send("Schedule storage unavailable.")?; return [] }
+    let names: Vec<str> = []
+    for e in std.sys.Fs.list(dir)? {
+        if !e.name.ends_with(".json") { continue }
+        let name = e.name[0..e.name.len() - 5]
+        if identifier(name) { names.push(name.clone()) }
+    }
+    names.sort()
+    for name in names {
+        let .Some(read) = (read_schedule(store, name, id) ?? .None) else {
+            send("Cannot validate @$name. Check schedule.")?
+            continue
+        }
+        let view = read.live
+        for parent in view.rows {
+            if parent.id != id { continue }
+            for i in 0..view.rows.len() {
+                let child = view.rows[i]
+                if !child.after.contains(id) { continue }
+                let label = "@$name -> ${child.id}"
+                if pending {
+                    let kept = read.if_kept[i]
+                    send("$label | Keep draft: ${kept.status} (${kept.reason}) | Request changes: blocked by $id")?
+                } else {
+                    send("$label | ${child.status} | ${child.reason}")?
+                }
+                if parent.status == "satisfied" && child.status == "ready" {
+                    links.push(LinkedJob { view: view.clone(), id: child.id.clone() })
+                }
+            }
+        }
+    }
+    move links
+}
+
+fn linked_preview(store: str, links: Vec<LinkedJob>) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    for i in 0..links.len() {
+        send("[${i + 1}] @${links[i].view.name} -> ${links[i].id}")?
+    }
+    let .Some(choice) = menu_input("Preview one ready job (blank cancels)")? else { return false }
+    let .Some(index) = menu_index(choice, links.len()) else { send("Cancelled.")?; return true }
+    let link = links[index]
+    let .Some(current) = schedule_view(store, link.view.name)? else { send("Schedule unavailable. Nothing sent.")?; return true }
+    if std.json.encode(current) != std.json.encode(link.view) { send("Schedule changed. Nothing sent.")?; return true }
+    send("Only ${link.id}. No draft forwarded. One turn requires separate authorization.")?
+    preview_batch(store, [link.id.clone()], .Some(move current))?
 }
