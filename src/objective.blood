@@ -119,13 +119,28 @@ fn retain_return(dir: str, index: u64, item: BatchItem, consent: str, entry: Reg
     save_event(dir, "proof-$index", std.json.encode(proof))?
 }
 
-fn current_return(store: str, key: str, index: u64, snapshot: BatchSnapshot) -> Option<ReturnProof>
+// Bind the displayed disposition and evidence to the same registration.
+struct ObjectiveReview {
+    proof: ReturnProof,
+    attention: str,
+    disposition: str,
+}
+
+fn objective_review(store: str, key: str, index: u64, snapshot: BatchSnapshot) -> Option<ObjectiveReview>
     needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let .Some(page) = menu_snapshot(store, snapshot.plan.items[index].id)? else { return .None }
     let .Some(entry) = page.entry else { return .None }
     let .Some(review) = page.selected else { return .None }
     if review.row.health != "current" { return .None }
-    measured_return(store, key, index, snapshot, entry)?
+    let .Some(proof) = measured_return(store, key, index, snapshot, entry)? else { return .None }
+    .Some(ObjectiveReview { proof: move proof, attention: review.row.attention.clone(),
+        disposition: review.state.disposition.clone() })
+}
+
+fn current_return(store: str, key: str, index: u64, snapshot: BatchSnapshot) -> Option<ReturnProof>
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(review) = objective_review(store, key, index, snapshot)? else { return .None }
+    .Some(review.proof.clone())
 }
 
 // Used during dispatch too. The caller supplies the registration after
@@ -203,13 +218,20 @@ fn open_bound_review(store: str, key: str, index: u64, revision: str) -> bool
 fn objective_panel(store: str, key: str) -> bool
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
     let dir = "$store.batches/$key"
+    let evidence = false
     loop {
         let .Some(run) = batch_snapshot(store, key)? else { send("Cannot verify run.")?; return true }
         let .Some(brief) = run.plan.objective else { return true }
         let .Some(schedule) = run.plan.schedule else { return true }
-        show_brief(brief)?
-        send("Run $key | policy ${run.plan.mode} | frozen schedule ${schedule.digest}")?
-        if transfer_run(run.plan) { show_transfer(store, key, run) ?? send("Transfer evidence unavailable. Do not infer delivery.")? }
+        let transfer = transfer_run(run.plan)
+        if transfer {
+            send("Consumer task: ${review_quote(brief.question)}\nAcceptance: ${review_quote(brief.criterion)}")?
+            send("Judge whether the consumer used the reference and met the acceptance criteria.")?
+        } else { show_brief(brief)? }
+        let rows = ""
+        let details = ""
+        let pending = ""
+        let warnings = ""
         let required: u64 = 0
         let failures: u64 = 0
         let spent: u64 = 0
@@ -227,35 +249,54 @@ fn objective_panel(store: str, key: str) -> bool
             if status != "not_started" && status != "blocked" { spent += 1 }
             if status == "not_started" && now_s() + 80 < expires { possible = true }
             let revision = ""
-            send("[${i+1}] ${row.id} | $role | $status | deadline $expires UTC Unix")?
+            let label = "[${i+1}] ${row.id}"
+            rows.push("$label | $role | $status")
+            if evidence { details.push("$label | deadline $expires UTC Unix\n") }
             if status == "passed" || status == "failed" || status == "unchecked" {
-                if (current_return(store, key, i, run) ?? .None) is .Some(proof) {
+                if (objective_review(store, key, i, run) ?? .None) is .Some(review) {
+                    let proof = review.proof
                     revision = proof.revision.clone()
+                    rows.push(" | ${review.attention}")
+                    if !review.disposition.is_empty() { rows.push(" | ${review.disposition}") }
                     if needed {
                         required += 1
                         if status == "failed" { failures += 1 }
+                        if review.attention == "needs_review" { pending.push(" $label") }
                     }
-                    if proof.report is .Some(report) {
+                    if evidence && proof.report is .Some(report) {
                         if needed && !shown {
                             let rules_id = batch_rule_id(run.plan.schedule, row.id)
                             let raw = std.sys.Fs.read_regular_bounded_nofollow("$store.checks/$rules_id.json", 16384)?
                             if hash(raw.view_of()) != report.rules { send("Contract changed; refresh.")?; return true }
-                            send("Shared checks: ${review_quote(raw.to_str() ?? "")}")?
+                            details.push("Shared checks: ${review_quote(raw.to_str() ?? "")}\n")
                             shown = true
                         }
-                        send("${text_summary(report)}\n  Draft ${report.draft} | revision $revision")?
+                        details.push("${text_summary(report)}\n  Draft ${report.draft} | revision $revision\n")
                     }
-                    if (menu_snapshot(store, row.id) ?? .None) is .Some(page) {
-                        if page.selected is .Some(item) { send("  Owner: ${item.row.attention} | ${item.state.disposition}")? }
-                    }
-                } else { send("  Historical only: evidence changed or missing. Excluded.")? }
+                } else {
+                    warnings.push("$label | Historical only: evidence changed or missing. Excluded.\n")
+                    rows.push(" | not current")
+                }
             } else if status == "inspect" {
                 uncertain = true
-                send("  Reserved; no confirmed result. Inspect J. Do not retry.")?
-            } else if status == "blocked" { send("  Dependency not satisfied. No attempt spent.")? }
+                warnings.push("$label | Reserved; no confirmed result. Inspect J. Do not retry.\n")
+            } else if status == "blocked" { rows.push(" | Dependency not satisfied. No attempt spent.") }
+            rows.push("\n")
             revisions.push(revision.clone())
         }
         if spent > limit { send("Invalid reservation count. Inspect records.")?; return true }
+        if !warnings.is_empty() { send(warnings)? }
+        if uncertain { send("Resolve uncertain delivery before considering more work.")? }
+        if failures > 0 { send("Mismatch in $failures required draft(s). Inspect failed measurements.")? }
+        if required < brief.required.len() { send("Incomplete: $required/${brief.required.len()} required drafts have current evidence.")? }
+        else if failures == 0 { send("All required drafts meet the shared text checks. Meaning and adoption remain your decision.")? }
+        if !pending.is_empty() { send("Required reviews awaiting you:$pending. Open by number; keeping is not a merge or a new grant.")? }
+        let hint = followup_hint(store, key, run, revisions) ?? "Unable to verify follow-up"
+        send("Local follow-up: $hint")?
+        send(rows)?
+        if transfer { show_transfer(store, key, run, evidence) ?? send("Transfer evidence unavailable. Do not infer delivery.")? }
+        send("Run $key | policy ${run.plan.mode}")?
+        if evidence { send("Frozen schedule ${schedule.digest}\n$details")? }
         let reason = (run_reason(dir, key, run, spent, limit) ?? .None) ?? ""
         if reason.is_empty() && std.sys.Fs.exists("$dir/conclusion.json")? { send("Unverified conclusion. Inspect records.")? }
         let background = std.sys.Fs.exists("$dir/background.json")?
@@ -277,14 +318,24 @@ fn objective_panel(store: str, key: str) -> bool
         } else {
             send("Controller completion unknown. Eligible work may still advance; refresh before acting.")?
         }
-        if failures > 0 { send("Mismatch in $failures required draft(s). Inspect failed measurements.")? }
-        if required < brief.required.len() { send("Incomplete: $required/${brief.required.len()} required drafts have current evidence.")? }
-        else if failures == 0 { send("All required drafts meet the shared text checks. Meaning and adoption remain your decision.")? }
-        if required > 0 { send("Choose a current draft number to inspect, keep or request changes. Keeping is not a merge or a new grant.")? }
-        if uncertain { send("Resolve uncertain delivery before considering more work.")? }
         let lead = objective_note(dir, "lead") ?? "unreadable lead"
         if !lead.is_empty() { send("Separate lead (not a verdict or grant): $lead")? }
-        let .Some(choice) = menu_input("Review number | [I] Build follow-up from kept required drafts  [L] Record lead  [S] Stop background  [R] Refresh  [B] Back  [Q] Quit")? else { return false }
+        let options = "Review number | [I] Prepare follow-up locally"
+        if transfer { options.push("  [C] Compare drafts") }
+        if lead.is_empty() { options.push("  [L] Record lead") }
+        if background && !stopped && !finished { options.push("  [S] Stop background") }
+        if evidence { options.push("  [E] Hide evidence") } else { options.push("  [E] Evidence") }
+        let choice = ""
+        loop {
+            let .Some(action) = menu_input("$options  [R] Refresh  [B] Back  [Q] Quit")? else { return false }
+            if transfer && (action == "c" || action == "C") {
+                if !compare_transfer(store, key, revisions)? { return false }
+                continue
+            }
+            choice = action.clone()
+            break
+        }
+        if choice == "e" || choice == "E" { evidence = !evidence; continue }
         if choice == "b" || choice == "B" { return true }
         if choice == "q" || choice == "Q" { return false }
         if choice == "i" || choice == "I" {

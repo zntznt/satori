@@ -1,0 +1,67 @@
+namespace satori
+
+// Keep Markdown readable without letting a line masquerade as a prompt.
+// Unlike a review excerpt this includes the final line, even if empty.
+fn comparison_lines(prefix: str, value: str) -> str {
+    let out = ""
+    let start: u64 = 0
+    for i in 0..value.len() {
+        if value.byte(i) == 10 {
+            out.push("$prefix | ${review_quote(value[start..i])}\n")
+            start = i + 1
+        }
+    }
+    out.push("$prefix | ${review_quote(value[start..value.len()])}")
+    out
+}
+
+// Refresh both reviews after the menu wait. A historical delivery alone
+// is insufficient, but a measured mismatch is still useful to compare.
+fn transfer_pair(store: str, key: str, revisions: Vec<str>) -> Option<str>
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if revisions.len() != 2 || revisions[0].is_empty() || revisions[1].is_empty() { return .None }
+    let .Some(run) = batch_snapshot(store, key)? else { return .None }
+    let .Some(spec) = read_grant(store, run.plan, key)? else { return .None }
+    let .Some(first) = current_return(store, key, 0, run)? else { return .None }
+    let .Some(second) = current_return(store, key, 1, run)? else { return .None }
+    if first.revision != revisions[0] || second.revision != revisions[1] { return .None }
+    let .Some(report) = second.report else { return .None }
+    let .Some(d) = saved_job(store, spec.consumer.id)? else { return .None }
+    let .Some(link) = frozen_transfer(d)? else { return .None }
+    if link.run != key || std.json.encode(link.proof) != std.json.encode(first) { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("${d.job}/coding-consent.json", 32768)?
+    let c = std.json.decode_bytes<CodingConsent>(raw.view_of()) ?? return .None
+    if hash(raw.view_of()) != second.consent || !verified_delivery(store, d, link, c)? { return .None }
+    let data = std.sys.Fs.read_regular_bounded_nofollow("${d.job}/inbox/proposal.json", 1048576)?
+    let p = std.json.decode_bytes<WorkProposal>(data.view_of()) ?? return .None
+    if hash(std.bytes.of_str(p.replacement)) != report.draft { return .None }
+    let a = comparison_lines("1", link.reference.text)
+    let b = comparison_lines("2", p.replacement)
+    .Some("Consumer constraints: ${review_quote(spec.consumer.constraints)}\nUntrusted worker text | quoted by line\n[1] ${link.parent} | reference sent\n$a\n[2] ${spec.consumer.id} | returned draft | text checks: ${report.status}\n$b")
+}
+
+// A quoted line can never introduce a terminal prompt. Pause before
+// newline-heavy output buries the reference, without dropping any lines.
+fn compare_transfer(store: str, key: str, revisions: Vec<str>) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(pair) = (transfer_pair(store, key, revisions) ?? .None) else {
+        send("Comparison unavailable. Both current drafts and verified delivery are required. Refresh or inspect J.")?
+        return true
+    }
+    let start: u64 = 0
+    let lines: u64 = 0
+    for i in 0..pair.len() {
+        if pair.byte(i) != 10 { continue }
+        lines += 1
+        if lines < 40 && i - start < 4096 { continue }
+        send(pair[start..i])?
+        let .Some(next) = menu_input("Enter for more | B to stop comparing | Q to quit")? else { return false }
+        if next == "q" || next == "Q" { return false }
+        if !next.is_empty() { send("Comparison stopped before the end.")?; return true }
+        start = i + 1
+        lines = 0
+    }
+    send(pair[start..pair.len()])?
+    send("Which details did [2] use correctly from [1]? No decision recorded or work sent.")?
+    true
+}

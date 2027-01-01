@@ -3,10 +3,25 @@
 **Objective:** Leave one bounded engineering decision with Satori and return
 to useful progress, evidence and the smallest decision still needing a person.
 
-**Release:** [Conditional transfer](docs/conditional-transfer-plan.md) builds on
-[unattended objectives](docs/backlog-workspace-plan.md). Both ran detached on Codeboy. Human attention
-savings and generality remain unproven. See [development rules](AGENTS.md),
-[charter](docs/charter.md) and [operator guide](docs/live-codex.md#return-to-an-objective).
+**Release:** [Decision-first return](docs/live-codex.md#return-to-an-objective)
+on top of [conditional transfer](docs/conditional-transfer-plan.md) and
+[unattended objectives](docs/backlog-workspace-plan.md). See the
+[charter](docs/charter.md) and [development rules](AGENTS.md).
+
+## Returning to the work
+
+- H distinguishes a worker task from a private owner question. It lists
+  pending reviews by number, changed evidence and the first follow-up
+  blocker. E toggles measurements. C compares both current drafts against
+  a verified transfer receipt without recording an owner decision.
+- I previews the declared order, excluded optional jobs and all identified
+  blockers before requesting a new ID. It prepares locally, never sends.
+- K accepts `new-id @prior-consumer` instead of retyping three fields.
+  Only the brief is copied. New input, limits and disclosure remain separate.
+- Reopened the earlier live ordering case with the new release. C exposed
+  both texts in one action instead of two review/diff/back sequences. I
+  showed both missing keeps together. No decisions or sends were made.
+  This is an interaction count, not measured time or evidence of net savings.
 
 ## Delivered
 
@@ -63,6 +78,8 @@ negative controls do not exhaust crash timings or concurrent launches.
 
 ## Next action
 
-Review the ordering example as a draft: separate wrong order from optional
-inclusion and inspect prepared inputs before any new send. Neither that
-run nor the older stop-guidance drafts authorize further turns or adoption.
+The guide now separates the two hypothetical faults and explains local
+preparation. No ordering defect was found. A fresh operator troubleshooting
+case is prepared locally but not launched. A separate explicit disclosure
+grant is needed before running it. Compare setup, correction and return
+effort on real use. Neither prior run authorizes new turns or adoption.

@@ -5,6 +5,13 @@ for the current implementation and next action. Earlier work orders and pilot
 checkpoints below preserve history, not standing instructions to repeat them.
 Their evidence and permission boundaries still apply.
 
+## Decision-first return
+
+[Reopen a run](live-codex.md#return-to-an-objective) to see pending decisions,
+compare a reference and its result, and preview local follow-up inputs. Reuse
+a brief without inheriting permission. The practical question is whether
+less reconstruction outweighs setup and correction on a new assignment.
+
 ## Conditional transfer: opt-in pilot
 
 [One unattended producer-to-consumer transfer](conditional-transfer-plan.md)

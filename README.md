@@ -46,7 +46,7 @@ in one bounded run.
 
 **Let a second worker use a new result while you’re away:** Choose **M → backlog name → K**
 for [one conditional transfer](docs/live-codex.md#share-one-unseen-draft).
-This sends the entire passing draft before you see it. To review first, use **H → I** instead.
+This sends the entire passing draft before you see it. Reopen it in **H** and use **C** to compare both drafts. To review first, use **H → I** instead.
 
 **Manage a backlog:** Choose **M** in the workspace, enter a name like
 `study`, then add saved jobs, move them or edit dependencies. Preview and
@@ -59,7 +59,7 @@ priorities between turns. Newly added jobs wait for separate approval.
 or copy them from a saved job. Choose **O** to bind required drafts
 and a question to a run. Reopen the backlog with **H** to [inspect the
 evidence](docs/live-codex.md#return-to-an-objective), see missing results
-and act on the exact draft. From that handoff, use **I** to
+and act on the exact draft. Use **I** to preview the ordered inputs and
 [pass the required kept drafts to a follow-up](docs/live-codex.md#pass-a-whole-objective-to-the-next-worker)
 without retyping the sources or their IDs.
 

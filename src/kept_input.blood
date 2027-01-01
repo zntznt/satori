@@ -20,6 +20,14 @@ fn multi_input(a: WorkAssignment) -> bool { a.version == "satori-kept-input-v2" 
 fn bound_order(a: WorkAssignment) -> bool { a.version == "satori-kept-input-v1" || multi_input(a) || objective_input(a) }
 
 fn kept_input(store: str, id: str) -> Option<KeptInput> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(input) = verified_kept_draft(store, id)? else { return .None }
+    if input.text.len() > 16384 { return .None }
+    .Some(move input)
+}
+
+// Validate before classifying oversized drafts. Only the preview may
+// diagnose a draft above the input limit; never admit it for dispatch.
+fn verified_kept_draft(store: str, id: str) -> Option<KeptInput> needs { std.sys.Fs } fails { std.sys.IoError } {
     if !identifier(id) || !owner_dir(store)? || !plain_file("$store/$id.json")? { return .None }
     let raw = std.sys.Fs.read_regular_bounded_nofollow("$store/$id.json", 32768)?
     let e = std.json.decode_bytes<Registration>(raw.view_of()) ?? return .None
@@ -34,7 +42,7 @@ fn kept_input(store: str, id: str) -> Option<KeptInput> needs { std.sys.Fs } fai
     let key = hash(data.view_of())
     if !digest(token) || key != info.view.review.proposal { return .None }
     let p = std.json.decode_bytes<WorkProposal>(data.view_of()) ?? return .None
-    if p.replacement.len() > 16384 || p.digest != hash(std.bytes.of_str(p.replacement)) { return .None }
+    if p.digest != hash(std.bytes.of_str(p.replacement)) { return .None }
     .Some(KeptInput { parent: id.clone(), review: e.revision.clone(), proposal: move key,
         decision: move token, digest: p.digest.clone(), text: p.replacement.clone() })
 }

@@ -40,12 +40,29 @@ class Objective(unittest.TestCase):
         self.assertEqual(json.loads((folder / "proof-1.json").read_text())["report"]["status"], "passed")
         self.assertEqual(len(self.p.call("briefing", self.p.store)), 2)
 
+    def test_decision_and_evidence_toggle(self):
+        self.run_case()
+        out = self.open().split("Run number")[-1]
+        self.assertIn('Owner decision: "Local decision only?"', out)
+        self.assertIn("Required reviews awaiting you: [1] label [2] other", out)
+        self.assertNotIn("[C] Compare drafts", out)
+        self.assertNotIn("[S] Stop background", out)
+        self.assertNotIn("Shared checks:", out)
+        detail = self.open("e\ne\nq\n")
+        self.assertEqual(detail.count("Shared checks:"), 1)
+        self.assertEqual(detail.count("Frozen schedule "), 1)
+        self.open("1\n1\nGood draft\nyes\nb\nq\n")
+        after = self.open()
+        self.assertIn("Required reviews awaiting you: [2] other", after)
+        self.assertIn("answered | keep_draft", after)
+
     def test_changed_rules_and_missing_receipt(self):
         folder = self.run_case()
         self.f.rules("changed")
         out = self.open("1\nq\n")
         self.assertIn("Incomplete: 1/2", out)
         self.assertNotIn("SATORI  /  label", out)
+        self.assertLess(out.index("Historical only"), out.index("Required reviews awaiting you:"))
         (folder / "result-1.json").unlink()
         out = self.open()
         self.assertIn("Reserved 2/2", out)

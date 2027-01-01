@@ -139,7 +139,12 @@ inputs first, use **H → I** after keeping the drafts instead.
    meaningful for both outputs. For example, require an explicit expected
    outcome in a scenario and the example derived from it.
 2. In **K**, enter the producer ID and a new consumer ID, objective,
-   constraints and acceptance. Choose a ceiling (1–16,384 UTF-8 bytes)
+   constraints and acceptance. To repeat a brief, enter `new-id @prior-consumer`
+   at the new ID prompt. This copies only those three text fields from
+   a verified conditional run in this workspace. Inspect the text before
+   confirming: it will go to the new worker. No reference, checks, model,
+   limits or permission come from the old run.
+   Choose a ceiling (1–16,384 UTF-8 bytes)
    and 3–10 minutes including confirmation and waiting. Each launch needs
    more than 80 seconds left. Only the default saved Codex subscription
    route is supported; no custom routing, extra charges or retries.
@@ -154,20 +159,34 @@ inputs first, use **H → I** after keeping the drafts instead.
    The consumer fills a fresh output.md. Both turns use the same model
    and compare the subscription email and plan using a run-specific digest.
    Missing or mismatched account evidence blocks the reference.
-5. Reopen **M → backlog name → H → run number**. Compare the two drafts
-   by number. Look for a specific detail the second worker actually used.
+5. Reopen **M → backlog name → H → run number**. Use **C** to compare the
+   actual reference with the consumer’s draft and its constraints. For long
+   comparisons, Enter continues and **B** stops the comparison. Look for
+   a specific detail the second worker actually used. Open reviews by number.
    A receipt confirms delivery, not understanding. Neither result is kept
    automatically. If delivery is uncertain, inspect **J**; a reservation
    counts even without a result. Unused slots cannot be reused.
 
 ### Pass a whole objective to the next worker
 
-Use **M → backlog name → H → run number**. Inspect each required draft
-by number. Choose **Keep draft** only for results you want to keep, then
-**B** to return to the run. **I** here uses the objective's required
-references in the order you declared them, even if execution order changed.
-It never substitutes optional work. Inside a single review, **I** still
-starts a manually selected input list instead.
+Open **M → backlog name → H → run number**. **I** at the run level
+prepares a local follow-up. It does **not** send anything. Check the
+reference order, the excluded jobs and any blockers before naming the
+new assignment. A passing text check is not a keep decision. Open each
+review by number and keep only work you actually want. **B** returns
+to the run. Inside an individual review, **I** instead starts a manually
+selected input list.
+
+Suppose the execution order was `indigo-compass`, `silver-fern`,
+`amber-kite`, `cedar-bell`. The required order was `amber-kite`,
+`cedar-bell`, `indigo-compass`. Even if all four drafts were kept, the
+local preview should list reviews **3 → 4 → 1**, excluding optional
+review **2**. Check two things independently:
+
+- **Order:** 1 → 3 → 4 excludes the optional draft but follows execution
+  order. That is wrong.
+- **Membership:** 3 → 4 → 1 → 2 preserves the required order but adds
+  an optional draft. That is also wrong.
 
 For example, after keeping a guide and its companion CLI help, choose
 **I**, name a new assignment and ask it to compare references 1 and 2,
@@ -389,6 +408,9 @@ Use the full run key to distinguish repeated decisions. If the schedule
 was removed, enter its old name. The original plan, reservation records
 and proofs remain under `STORE.batches/KEY`.
 
+- At the run level, **E** toggles detailed evidence. **C** compares
+  the two drafts of a conditional transfer, without recording a decision.
+  **I** previews the required follow-up inputs, including blockers.
 - A job number opens its current review. **V** shows the change and **E**
   its evidence. **B** returns to the same run. A changed rule or missing
   proof excludes that draft from the comparison. Inspect **J** from the
