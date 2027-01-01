@@ -38,7 +38,9 @@ else
 fi
 capacity() {
     "$root/scripts/codex-capacity" "$job" "$profile" >&2 ||
-        { echo "Fleet, usage cutoff ($cutoff%) or local capacity held." >&2; exit 75; }
+        { echo "Fleet, usage cutoff ($cutoff%) or local capacity held." >&2
+          if [[ $mode == live && -z $claim ]]; then exit 76; fi
+          exit 75; }
 }
 cleanup() {
     for pid in "$client" "$server"; do

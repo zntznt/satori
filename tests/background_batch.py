@@ -23,7 +23,106 @@ for i in $(seq 1 150); do
     sleep 0.1
 done
 exit 1'''))
+        self.probe = p.tmp / "scripts/codex-capacity"
+        self.capacity("")
         self.lines = f.args.replace("start 2", "detach 2")
+
+    def capacity(self, prefix):
+        checks = dict.fromkeys(["fleet", "quota", "memory", "job_storage", "pressure"], "pass")
+        self.probe.write_text("#!/bin/sh\n" + prefix + "\necho '" + json.dumps(checks) + "'\n")
+
+    def hold(self, name="pressure", when="true"):
+        checks = dict.fromkeys(["fleet", "quota", "memory", "job_storage", "pressure"], "pass")
+        checks[name] = "hold"
+        self.capacity(f"if {when}; then echo '{json.dumps(checks)}'; exit 75; fi")
+
+    def launch_waiting(self):
+        p = self.p
+        out = p.drive(self.lines)
+        self.assertIn("Handed to the user service manager", out[-1400:])
+        self.dir, = self.batch.batch.iterdir()
+        self.wait(self.dir / "capacity-wait-0.json")
+        self.assertFalse((self.dir / "attempt-0.json").exists())
+        self.assertFalse((p.job / "coding-consent.json").exists())
+        self.assertFalse(p.wire.exists())
+
+    def test_pressure_recovers_before_first_reservation(self):
+        self.hold(when='test ! -f "$HOME/recovered"')
+        self.launch_waiting()
+        self.assertIn("pressure hold before reservation", self.p.drive("q\n"))
+        (self.p.tmp / "recovered").touch()
+        self.wait(self.p.tmp / "entered")
+        self.assertTrue((self.dir / "capacity-clear-0.json").exists())
+        rows = self.release()
+        self.assertEqual([r["status"] for r in rows], ["unchecked", "unchecked"])
+        self.assertEqual((self.p.tmp / "previous").read_bytes().count(b'"method":"turn/start"'), 1)
+        self.assertIn("1 finished", self.p.drive("q\n"))
+
+    def test_changed_route_while_waiting(self):
+        self.hold(when='test ! -f "$HOME/recovered"')
+        self.launch_waiting()
+        path = self.p.saved / ".codex.json"
+        route = json.loads(path.read_text())
+        route["model"] = "unexpected"
+        path.write_text(json.dumps(route))
+        (self.p.tmp / "recovered").touch()
+        self.wait(self.dir / "finished.json")
+        self.assertFalse((self.dir / "attempt-0.json").exists())
+        self.assertFalse(self.p.wire.exists())
+        self.assertIn("launch configuration changed", self.p.drive("q\n"))
+
+    def test_policy_veto_after_reservation_is_reported(self):
+        p = self.p
+        (p.saved / ".routing.json").write_text(json.dumps(dict(
+            version="workspace-routing-v1", stop_at_percent=70,
+            routes=[dict(provider="codex", model=p.model, capabilities=["edit"], jobs=[])])))
+        self.hold("quota", 'test -f "$HOME"/"owner workspace.batches"/*/attempt-0.json')
+        p.drive(self.lines)
+        self.dir, = self.batch.batch.iterdir()
+        self.wait(self.dir / "finished.json")
+        self.assertIn("quota held or unavailable after reservation", p.drive("q\n"))
+        self.assertTrue((self.dir / "attempt-0.json").exists())
+        self.assertFalse((p.job / "coding-consent.json").exists())
+        self.assertFalse(p.wire.exists())
+
+    def test_stop_while_waiting(self):
+        self.hold("memory")
+        self.launch_waiting()
+        self.p.call("batch-stop", self.p.store, self.dir.name)
+        self.wait(self.dir / "finished.json")
+        self.assertFalse((self.dir / "attempt-0.json").exists())
+        self.assertFalse(self.p.wire.exists())
+
+    def test_quota_never_waits(self):
+        self.hold("quota")
+        self.p.drive(self.lines)
+        self.dir, = self.batch.batch.iterdir()
+        self.wait(self.dir / "finished.json")
+        self.assertFalse((self.dir / "capacity-wait-0.json").exists())
+        self.assertIn("quota held", self.p.drive("q\n"))
+        self.assertFalse((self.dir / "attempt-0.json").exists())
+
+    def test_conditional_consumer_wait_rechecks_evidence(self):
+        self.hold(when='test "${1##*/}" = summary && test ! -f "$HOME/recovered"')
+        self.conditional()
+        (self.p.tmp / "go").touch()
+        self.wait(self.dir / "capacity-wait-1.json")
+        self.assertFalse((self.dir / "attempt-1.json").exists())
+        self.batch.rules("changed")
+        (self.p.tmp / "recovered").touch()
+        self.wait(self.dir / "finished.json")
+        self.assertFalse((self.dir / "attempt-1.json").exists())
+        self.assertFalse((self.p.tmp / "previous").exists())
+
+    def test_post_reservation_hold_is_not_retried(self):
+        self.hold(when='test -f "$1/coding-consent.json"')
+        self.p.drive(self.lines)
+        self.dir, = self.batch.batch.iterdir()
+        self.wait(self.dir / "finished.json")
+        self.assertTrue((self.dir / "attempt-0.json").exists())
+        self.assertFalse((self.dir / "attempt-1.json").exists())
+        self.assertFalse(self.p.wire.exists())
+        self.assertIn("pre-claim capacity or quota held", self.p.drive("j\nlabel\nq\n"))
 
     def wait(self, path):
         for _ in range(240):

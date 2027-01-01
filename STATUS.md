@@ -76,10 +76,19 @@ Unlike H → I, K required no midway review, keep or new disclosure. It moved
 the brief and risk decision upfront. Human time was not measured. The
 negative controls do not exhaust crash timings or concurrent launches.
 
+## Detached resource holds
+
+The later operator troubleshooting trial stopped after reserving guidance
+but before recording a guard claim. No draft or transfer was recorded.
+Pressure was high later; the original cause is unknown. That grant is
+closed. Do not retry it or infer the cause from new diagnostics.
+
+[Detached capacity checks](docs/live-codex.md#when-a-detached-batch-is-waiting-for-resources)
+now distinguish waiting before a reservation from a late veto. Local
+holds can clear within the original window; quota holds stop. No retry
+after a reservation. This is not recovery from an interrupted controller.
+
 ## Next action
 
-The guide now separates the two hypothetical faults and explains local
-preparation. No ordering defect was found. A fresh operator troubleshooting
-case is prepared locally but not launched. A separate explicit disclosure
-grant is needed before running it. Compare setup, correction and return
-effort on real use. Neither prior run authorizes new turns or adoption.
+On the next separately authorized assignment, compare setup, interruptions,
+correction and return effort. No existing run authorizes new turns or adoption.

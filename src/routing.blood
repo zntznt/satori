@@ -91,6 +91,15 @@ fn route_decision(store: str, d: Delivery, base: WorkspaceCodex) -> Option<Route
 // provider still independently enforce their own admission checks.
 fn route_capacity(home: str, bin: str, d: Delivery, route: WorkspaceCodex, limit: i64) -> str
     needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let reason = capacity_probe(home, bin, d.job, route, limit)?
+    if reason.is_empty() { return "" }
+    "$reason held or unavailable"
+}
+
+// Only known field names leave this boundary. Neither helper output nor
+// provider errors belong in durable controller diagnostics.
+fn capacity_probe(home: str, bin: str, path: str, route: WorkspaceCodex, limit: i64) -> str
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let helper = "$bin/scripts/codex-capacity"
     if !clean_location(home) || !order_text(home) || (home.find(":") ?? home.len()) < home.len() ||
         !clean_location(route.profile) || !plain_file(route.profile)? || !plain_file(helper)? { return "Missing capacity settings" }
@@ -98,13 +107,15 @@ fn route_capacity(home: str, bin: str, d: Delivery, route: WorkspaceCodex, limit
     let p = std.json.decode_bytes<ResourceProfile>(raw.view_of()) ?? return "Invalid profile"
     if !valid_resources(p) { return "Invalid profile" }
     if limit < p.stop_at_percent { p.stop_at_percent = limit }
-    let cmd = std.sys.Command { program: helper.clone(), cwd: "/", args: [d.job.clone(), std.json.encode(p)],
+    let cmd = std.sys.Command { program: helper.clone(), cwd: "/", args: [path.clone(), std.json.encode(p)],
         env: .Some(["HOME=$home", "PATH=$home/.local/bin:/usr/bin:/bin"]), stdout: .Capture,
         stderr: .Null, timeout_ns: 12000000000 }
     let out = std.sys.Process.run_status(cmd)?
     let v = std.json.Value.parse(out.stdout) ?? .Null
     for name in ["fleet", "quota", "memory", "job_storage", "pressure"] {
-        if label(v, name) != "pass" { return "$name held or unavailable (effective cutoff ${p.stop_at_percent}%)" }
+        let state = label(v, name)
+        if state == "hold" { return name.clone() }
+        if state != "pass" { return "probe" }
     }
     if !work_ok(out) { return "Capacity probe failed" }
     ""

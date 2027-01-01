@@ -183,11 +183,11 @@ fn run_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<TurnP
         return true
     }
     send("Batch $key | ${batch.mode} | keep this session open. No retries.\nStatus: work batch-status STORE $key")?
-    let _ = advance_batch(store, batch, jobs, plans, dir)?
+    let _ = advance_batch(store, batch, jobs, plans, dir, false)?
     true
 }
 
-fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<TurnPreview>, dir: str) -> bool
+fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<TurnPreview>, dir: str, detached: bool) -> bool
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     // Codex has one live supervisor slot. Queue controllers before any
     // attempt or consent, never by retrying a rejected provider launch.
@@ -242,6 +242,7 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
         }
         let item = batch.items[i]
         if transfer_run(batch) && i == 1 {
+            if detached && !capacity_gate(dir, batch, controller, i, plans[0], "$store.jobs/${item.id}", lane)? { return false }
             let ok = consume_transfer(store, batch, controller, plans[0]) ?? false
             if !ok && !std.sys.Fs.exists("$dir/conclusion.json")? {
                 return end_reason(dir, batch, "transfer evidence unavailable", item.id, false)?
@@ -250,16 +251,33 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
         }
         let d = jobs[i]
         let rules_id = batch_rule_id(batch.schedule, item.id)
-        visited.push(item.id.clone())
         if batch.schedule is .Some(schedule) {
             if batch.attempt_limit is .None { gate = schedule_gate(store, schedule, item.id, completed)? }
             if gate == "blocked" {
+                visited.push(item.id.clone())
                 save_event(dir, "blocked-$i", std.json.encode(item))?
                 send("Skipped ${item.id}: dependency not satisfied. No turn spent.")?
                 continue
             }
             if gate != "ready" { send("Schedule or evidence changed. Stopped before ${item.id}.")?; return end_reason(dir, batch, "schedule or evidence changed", item.id, false)? }
         }
+        if detached {
+            if !capacity_gate(dir, batch, controller, i, plans[i], d.job, lane)? { return false }
+            if batch.attempt_limit is .Some(_) {
+                let .Some(current) = (backlog_pick(store, batch, visited, completed) ?? .None) else {
+                    return end_reason(dir, batch, "schedule or evidence changed", item.id, false)?
+                }
+                if current.index != i || current.gate != "ready" { return end_reason(dir, batch, "schedule or evidence changed", item.id, false)? }
+            } else if batch.schedule is .Some(schedule) {
+                if schedule_gate(store, schedule, item.id, completed)? != "ready" {
+                    return end_reason(dir, batch, "schedule or evidence changed", item.id, false)?
+                }
+            }
+            if transfer_run(batch) && !transfer_ready(store, batch, controller, plans[0])? {
+                return end_reason(dir, batch, "transfer preflight held", "", false)?
+            }
+        }
+        visited.push(item.id.clone())
         if !batch_current(store, d, item, plans[i], rules_id)? {
             send("Stopped before ${item.id}: job, rules, workspace or deadline changed. Remaining jobs not submitted.")?
             return end_reason(dir, batch, "job, checks, capacity or deadline changed", item.id, false)?
@@ -268,7 +286,7 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
         send("Batch $attempts/$limit | ${item.id} | submitting one turn")?
         if !batch_attempt(dir, i, item)? { return end_reason(dir, batch, "stop before reservation", item.id, false)? }
         let grants: Vec<str> = []
-        let .Some(consent) = submit_recorded(plans[i], d, mut grants)? else {
+        let .Some(consent) = submit_recorded(plans[i], d, mut grants, if detached { dir.clone() } else { "" })? else {
             if (policy.advance_closed || policy.prepare) && grants.len() == 1 &&
                 !std.sys.Fs.exists("$dir/stop")? && now_s() < item.expires &&
                 route_policy(store)? == plans[i].policy_pin &&
@@ -624,7 +642,10 @@ fn batch_status(store: str, key: str, json: bool) -> u8
         let controller = controller_status(dir)?
         if !controller.is_empty() { send("Background controller | $controller")? }
         send("Batch | policy: ${batch.mode} | historical results only. Inspect J for uncertain delivery. No retry or approval.")?
-        for row in rows { send("${row.id} | ${row.status}")? }
+        for row in rows {
+            send("${row.id} | ${row.status}")?
+            if row.status == "inspect" { show_launch_hold("$store.jobs/${row.id}/job")? }
+        }
     }
     0
 }

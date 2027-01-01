@@ -172,6 +172,7 @@ fn menu_saved_job(store: str, id: str) -> bool
 fn job_result(store: str, d: Delivery, fresh: bool) -> bool
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     let .Some(item) = (inspect_manual(store, d.job, 4096) ?? .None) else {
+        show_launch_hold(d.job)?
         let activity = live_activity(d.job) ?? ""
         if activity.is_empty() { send("No validated completion. Inspect this reservation; do not retry.")? }
         else { send(activity)? }

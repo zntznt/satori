@@ -183,12 +183,12 @@ fn preview_turn(store: str, d: Delivery, until: i64) -> Option<TurnPreview>
 fn submit_turn(plan: TurnPreview, d: Delivery) -> Option<str>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     let grants: Vec<str> = []
-    submit_recorded(plan, d, mut grants)?
+    submit_recorded(plan, d, mut grants, "")?
 }
 
 // A failed subprocess alone is not evidence of a failed provider turn.
 // Only this invocation's issued consent can identify a continuable attempt.
-fn submit_recorded(plan: TurnPreview, d: Delivery, mut grants: Vec<str>) -> Option<str>
+fn submit_recorded(plan: TurnPreview, d: Delivery, mut grants: Vec<str>, controller: str) -> Option<str>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     let route = plan.route
     let home = plan.home
@@ -204,7 +204,13 @@ fn submit_recorded(plan: TurnPreview, d: Delivery, mut grants: Vec<str>) -> Opti
     }
     if plan.policy_pin != "default" {
         let why = route_capacity(home, plan.bin, d, route, plan.cutoff) ?? "Capacity unavailable"
-        if !why.is_empty() { send("HOLD | $why. Nothing sent.")?; return .None }
+        if !why.is_empty() {
+            if !controller.is_empty() {
+                save_event(controller, "capacity-veto", std.json.encode("${d.assignment.id}: $why after reservation; no consent issued"))?
+            }
+            send("HOLD | $why. Nothing sent.")?
+            return .None
+        }
     }
     if (route_policy(plan.store) ?? "invalid") != plan.policy_pin {
         send("Routing policy changed. No consent recorded.")?
@@ -251,6 +257,16 @@ fn invoke_supervisor(plan: TurnPreview, d: Delivery, consent: str) -> Option<str
     if result is .Ok(out) {
         if work_ok(out) {
             return .Some(consent.clone())
+        }
+        if !std.sys.Fs.exists("$job/coding-guard.json")? && fingerprint("$job/coding-consent.json")? == consent {
+            let reason = match out.status {
+                .Code { code } => if code == 76 { "pre-claim capacity or quota held" }
+                    else if code == 75 { "supervisor slot busy or unresolved" }
+                    else { "launch failed before confirmed claim" },
+                _ => "launch interrupted before confirmed claim",
+            }
+            publish(job, "$job/launch-hold.json", ".launch-hold.tmp", std.json.encode(reason))?
+            std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(job))?
         }
     }
     let activity = live_activity(job) ?? ""

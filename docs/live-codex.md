@@ -506,6 +506,29 @@ review instead when one job depends on the verdict of another.
    subscription and capacity checks. The batch never retries, approves a
    proposal or applies a change.
 
+### When a detached batch is waiting for resources
+
+Before reserving each attempt, including the second turn of **K**, a
+detached controller checks Fleet and local capacity. A memory, storage
+or pressure hold starts a short wait. It releases the workspace slot
+between checks and backs off for 5, 10, then 20 seconds at a time. The
+wait budget is at most 60 seconds per job and ends earlier if necessary
+to leave more than 80 seconds for the turn. An in-flight local probe can
+finish later; a late pass cannot open a reservation.
+
+- **G** shows controller status. For objective runs, **H** also shows
+  the hold. Refresh to see changes. Use **S** in the handoff or
+  `work batch-stop STORE KEY` to prevent later reservations.
+- If capacity recovers, the same running controller rechecks the launch
+  configuration and job eligibility. A wait does not authorize a new
+  worker, extend a window or restart a stopped controller.
+- Fleet or quota vetoes, an unavailable probe or a missed deadline stop
+  the batch. No provider turn is attempted by the capacity probe.
+- Capacity can change again after reservation. Later checks still veto
+  submission. Inspect **G**, **H** or the saved job in **J** for available
+  diagnostics. A late veto does not refund an attempt. Missing evidence
+  is not permission to retry.
+
 ### Batch window and delayed start
 
 At the **W** time prompt enter a total lifetime in minutes, optionally
@@ -526,7 +549,7 @@ night of work. Use `detach N` before closing the terminal.
 A delayed controller waits without taking the workspace Codex slot or
 issuing a turn grant. **G** shows the window and batch key. Use
 `./satori work batch-stop STORE KEY` to cancel a detached wait or prevent
-later attempts. No automatic retry on capacity refusal, restart or renewal.
+later attempts. No automatic retry of a reservation, restart or renewal.
 
 The batch pins the exact turn terms with the maximum expiry disclosed.
 At dispatch Satori can shorten only that expiry. A fresh consent expires

@@ -77,7 +77,7 @@ fn run_reason(dir: str, key: str, run: BatchSnapshot, spent: u64, limit: u64) ->
     let record = std.json.decode_bytes<RunEnd>(data.view_of()) ?? return .None
     if record.key != key { return .None }
     let code = record.code
-    let allowed: Vec<str> = ["transfer preflight held", "transfer evidence unavailable", "transfer exceeds byte limit",
+    let allowed: Vec<str> = ["capacity unavailable", "capacity wait expired", "transfer preflight held", "transfer evidence unavailable", "transfer exceeds byte limit",
         "transfer input changed", "transfer admission held", "transfer stopped","attempt limit reached", "approved order exhausted", "schedule or evidence changed",
         "job, checks, capacity or deadline changed", "outside approved window", "insufficient time remaining",
         "stop before reservation", "handoff prepared; new grant required", "submission unresolved; inspect saved job",
@@ -279,6 +279,7 @@ fn objective_panel(store: str, key: str) -> bool
                 }
             } else if status == "inspect" {
                 uncertain = true
+                show_launch_hold("$store.jobs/${row.id}/job")?
                 warnings.push("$label | Reserved; no confirmed result. Inspect J. Do not retry.\n")
             } else if status == "blocked" { rows.push(" | Dependency not satisfied. No attempt spent.") }
             rows.push("\n")
