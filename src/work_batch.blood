@@ -286,7 +286,15 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
         send("Batch $attempts/$limit | ${item.id} | submitting one turn")?
         if !batch_attempt(dir, i, item)? { return end_reason(dir, batch, "stop before reservation", item.id, false)? }
         let grants: Vec<str> = []
-        let .Some(consent) = submit_recorded(plans[i], d, mut grants, if detached { dir.clone() } else { "" })? else {
+        let .Some(consent) = submit_recorded(plans[i], d, mut grants, dir.clone())? else {
+            if grants.is_empty() && (route_veto(dir, store, item.id) ?? false) {
+                save_event(dir, "result-$i", std.json.encode("held_before_consent"))?
+                return end_reason(dir, batch, "held before submission", item.id, false)?
+            }
+            if grants.len() == 1 && confirmed_hold(d.job)? {
+                save_event(dir, "result-$i", std.json.encode("held_before_submission"))?
+                return end_reason(dir, batch, "held before submission", item.id, false)?
+            }
             if (policy.advance_closed || policy.prepare) && grants.len() == 1 &&
                 !std.sys.Fs.exists("$dir/stop")? && now_s() < item.expires &&
                 route_policy(store)? == plans[i].policy_pin &&
@@ -618,6 +626,16 @@ fn batch_snapshot(store: str, key: str) -> Option<BatchSnapshot>
                 let data = std.sys.Fs.read_regular_bounded_nofollow(result, 64)?
                 let value = std.json.decode_bytes<str>(data.view_of()) ?? ""
                 if value == "passed" || value == "failed" || value == "unchecked" { status = value.clone() }
+                // Require both this attempt's marker and the matching supervisor report.
+                // Missing or conflicting evidence stays inspect, never a fresh attempt.
+                if value == "held_before_submission" && !std.sys.Fs.exists("$dir/proof-$i.json")? &&
+                    !std.sys.Fs.exists("$store/${item.id}.json")? &&
+                    (confirmed_hold("$store.jobs/${item.id}/job") ?? false) {
+                    status = value.clone()
+                }
+                if value == "held_before_consent" && (route_veto(dir, store, item.id) ?? false) {
+                    status = "held_before_submission"
+                }
                 if batch_policy(batch.mode) is .Some(p) {
                     if (value == "handoff_prepared" && p.prepare) ||
                         (value == "closed_without_answer" && p.advance_closed && !p.prepare) { status = value.clone() }
@@ -641,10 +659,15 @@ fn batch_status(store: str, key: str, json: bool) -> u8
         if batch.attempt_limit is .Some(n) { send("Live backlog | $n attempts maximum | ${batch.items.len()} approved candidates")? }
         let controller = controller_status(dir)?
         if !controller.is_empty() { send("Background controller | $controller")? }
-        send("Batch | policy: ${batch.mode} | historical results only. Inspect J for uncertain delivery. No retry or approval.")?
+        send("Batch | policy: ${batch.mode} | historical results only. No retry or approval.")?
         for row in rows {
-            send("${row.id} | ${row.status}")?
-            if row.status == "inspect" { show_launch_hold("$store.jobs/${row.id}/job")? }
+            if row.status == "held_before_submission" {
+                send("${row.id} | Held before submission. Inference did not start.")?
+                if confirmed_hold("$store.jobs/${row.id}/job")? { show_launch_hold("$store.jobs/${row.id}/job")? }
+                else { send("No consent issued. Attempt spent. Check capacity before new work.")? }
+            } else if row.status == "inspect" {
+                send("${row.id} | inspect | Unconfirmed result. Inspect J; do not retry.")?
+            } else { send("${row.id} | ${row.status}")? }
         }
     }
     0

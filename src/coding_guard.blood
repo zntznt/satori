@@ -62,7 +62,8 @@ fn guard_step(d: Delivery, packet: str, args: Vec<str>) -> u8
         let g = GuardClaim { consent: args[3].clone(), packet: packet.clone(),
             started: now_s(), workspace: args[6].clone() }
         let cutoff = guard_inputs(d, g, args[4], args[5], live)?
-        if guarded(dir)? || cutoff == 0 {
+        if guarded(dir)? || std.sys.Fs.exists("$dir/launch-hold.json")? ||
+            std.sys.Fs.exists("$dir/capacity-detail.json")? || cutoff == 0 {
             return invalid("need matching unused consent, matching inputs, empty workspace and 80 seconds remaining", true)?
         }
         if args[1] == "guard-preview" || args[1] == "live-preview" {

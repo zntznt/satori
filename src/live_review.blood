@@ -125,6 +125,8 @@ fn live_activity(job: str) -> str needs { std.sys.Fs } fails { std.sys.IoError }
             else if spent { "Turn reserved; waiting for a result. Delivery not confirmed." }
             else { "Rechecking the route before submission." }
     }
+    let note = boundary_note(job) ?? ""
+    if !note.is_empty() { next.push(" $note") }
     let detail = failure_detail(job, state) ?? "Diagnostic unavailable."
     if !detail.is_empty() { next.push(" $detail") }
     "Codex | ${t.terms.model} | ${d.assignment.file} | $state\n$next"
@@ -133,6 +135,7 @@ fn live_activity(job: str) -> str needs { std.sys.Fs } fails { std.sys.IoError }
 fn menu_live() -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let .Some(job) = menu_input("Absolute live job path (blank cancels)")? else { return false }
     if job.is_empty() { return true }
+    if confirmed_hold(job)? { show_launch_hold(job)?; return true }
     loop {
         let sample = live_activity(job) ?? ""
         if sample.is_empty() { send("Cannot validate a live job here. Check the path and claim.")?; return true }

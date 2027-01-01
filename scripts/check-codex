@@ -37,9 +37,16 @@ else
     timeout -k 1 5 fleet admit codex || { echo 'Fleet did not admit the connection check.' >&2; exit 75; }
 fi
 capacity() {
+    if [[ $mode == live && -z $claim ]]; then
+        "$root/scripts/codex-capacity" "$job" "$profile" "$consent" >/dev/null 2>&1 || exit 76
+        return
+    fi
+    if [[ $mode == live ]]; then
+        "$root/scripts/codex-capacity" "$job" "$profile" "$consent" boundary >/dev/null 2>&1 || exit 75
+        return
+    fi
     "$root/scripts/codex-capacity" "$job" "$profile" >&2 ||
         { echo "Fleet, usage cutoff ($cutoff%) or local capacity held." >&2
-          if [[ $mode == live && -z $claim ]]; then exit 76; fi
           exit 75; }
 }
 cleanup() {
@@ -72,6 +79,7 @@ if [[ -n $job ]]; then
     cutoff=$(jq -er '.stop_at_percent' <<<"$profile")
     setup_timeout=$(jq -er '.setup_timeout_seconds' <<<"$profile")
     limits=("$cutoff")
+    consent=$4
     capacity
     record=$(timeout -k 1 10 "$cli" work "$mode-claim" "$job" "$4" "$1" "$2" "$workspace" --json) ||
         { echo "Guard refused: $record" >&2; exit 3; }

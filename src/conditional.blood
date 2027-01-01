@@ -311,6 +311,10 @@ fn consume_transfer(store: str, batch: BatchPlan, key: str, plan: TurnPreview) -
     }
     send("Conditional reference ${x.parent} -> $id | ${x.reference.digest} | one reserved turn")?
     if invoke_supervisor(plan, d, consent)? is .None {
+        if confirmed_hold(d.job)? {
+            save_event(dir, "result-1", std.json.encode("held_before_submission"))?
+            return end_reason(dir, batch, "held before submission", id, false)?
+        }
         return end_reason(dir, batch, "submission unresolved; inspect saved job", id, false)?
     }
     if !job_result(store, d, true)? { return end_reason(dir, batch, "registration incomplete", id, false)? }

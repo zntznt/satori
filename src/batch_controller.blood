@@ -5,6 +5,7 @@ namespace satori
 // approve-coding still recomputes the complete previously displayed plan.
 @derive(std.Json)
 struct BatchLaunch {
+    wait_seconds: i64,
     policy_pin: str,
     store: str,
     key: str,
@@ -23,8 +24,8 @@ fn batch_route(store: str) -> Option<WorkspaceCodex> needs { std.sys.Fs } fails 
     .Some(move route)
 }
 
-fn launch_key(policy_pin: str, store: str, key: str, home: str, bin: str, route: WorkspaceCodex, script: str, release: str) -> str {
-    let data = BatchLaunch { policy_pin: policy_pin.clone(), store: store.clone(), key: key.clone(), home: home.clone(), bin: bin.clone(),
+fn launch_key(policy_pin: str, store: str, key: str, home: str, bin: str, route: WorkspaceCodex, script: str, release: str, wait: i64) -> str {
+    let data = BatchLaunch { wait_seconds: wait, policy_pin: policy_pin.clone(), store: store.clone(), key: key.clone(), home: home.clone(), bin: bin.clone(),
         route: hash(std.bytes.of_str(std.json.encode(route))), script: script.clone(), release: release.clone() }
     hash(std.bytes.of_str(std.json.encode(data)))
 }
@@ -49,9 +50,11 @@ fn detach_batch(store: str, key: str, plans: Vec<TurnPreview>, window: Option<Ba
     }
     let dir = "$store.batches/$key"
     if route_policy(store)? != first.policy_pin { send("Routing policy changed. Nothing sent.")?; return true }
-    let pin = launch_key(first.policy_pin, store, key, first.home, first.bin, route, first.script, first.release)
+    let wait = capacity_wait_seconds(store) ?? -1
+    if wait < 0 { send("Invalid .capacity-wait.json: expected 0..60 seconds. Nothing sent.")?; return true }
+    let pin = launch_key(first.policy_pin, store, key, first.home, first.bin, route, first.script, first.release, wait)
     save_event(dir, "background", std.json.encode(pin))?
-    send("Local resource holds can wait up to 60 seconds before each reservation, within the approved deadline.")?
+    send("Local resource holds can wait up to $wait seconds before each reservation, within the approved deadline.")?
     send("Background batch $key\nStatus: work batch-status STORE $key\nStop before the next attempt: work batch-stop STORE $key")?
     let runtime_limit: i64 = 750
     if window is .Some(w) { runtime_limit = w.closes - w.opened + 150 }
@@ -144,7 +147,7 @@ fn controller_run(store: str, key: str, pin: str, dir: str) -> bool
     let script = fingerprint("$bin/scripts/check-codex")?
     let release = work_binary(exe)?
     let policy = route_policy(store)?
-    if launch_key(policy, store, key, home, bin, route, script, release) != pin { return end_reason(dir, batch, "launch configuration changed", "", false)? }
+    if launch_key(policy, store, key, home, bin, route, script, release, capacity_wait_seconds(store) ?? -1) != pin { return end_reason(dir, batch, "launch configuration changed", "", false)? }
     let jobs: Vec<Delivery> = []
     let plans: Vec<TurnPreview> = []
     for item in batch.items {

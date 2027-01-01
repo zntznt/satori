@@ -1,0 +1,112 @@
+namespace satori
+
+// Only written by the parent after the supervisor's dedicated pre-claim exit.
+// Evidence for display, never admission, refund, or retry.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct DispatchHold {
+    version: str,
+    consent: str,
+    detail: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct CapacityDetail {
+    version: str,
+    consent: str,
+    fleet: str,
+    quota: str,
+    memory: str,
+    job_storage: str,
+    pressure: str,
+    used_bp: i64,
+    limit_bp: i64,
+    available_mib: i64,
+    min_available_mib: i64,
+    free_mib: i64,
+    min_free_mib: i64,
+    pressure_bp: i64,
+    max_pressure_bp: i64,
+}
+
+fn hold_record(job: str) -> Option<DispatchHold> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$job/launch-hold.json", 512)?
+    let h = std.json.decode_bytes<DispatchHold>(raw.view_of()) ?? return .None
+    if h.version != "pre-claim-capacity-v1" || !digest(h.consent) ||
+        guarded(job)? || coding_records(job)? { return .None }
+    let packet = std.sys.Fs.read_regular_bounded_nofollow("$job/packet.json", 32768)?
+    let d = std.json.decode_bytes<Delivery>(packet.view_of()) ?? return .None
+    let grant = std.sys.Fs.read_regular_bounded_nofollow("$job/coding-consent.json", 32768)?
+    let c = std.json.decode_bytes<CodingConsent>(grant.view_of()) ?? return .None
+    if !owner_dir(job)? || d.job != job || !coding_clear(d)? ||
+        std.sys.Fs.exists("$job/api-turn.json")? || std.sys.Fs.exists("$job/api-return.json")? || !live_once(c.terms.policy) || c.terms.turns != 1 ||
+        c.terms.packet != hash(packet.view_of()) || c.terms.assignment != d.assignment.id ||
+        hash(grant.view_of()) != h.consent || std.sys.Fs.exists("$job/boundary-capacity.json")? { return .None }
+    .Some(move h)
+}
+
+fn confirmed_hold(job: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let h = hold_record(job) ?? .None
+    h is .Some(_)
+}
+
+fn hold_detail_digest(job: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$job/capacity-detail.json", 1024)?
+    hash(raw.view_of())
+}
+
+fn capacity_percent(n: i64) -> str {
+    if n < 0 { return "unknown" }
+    let whole = n / 100
+    let fraction = n % 100
+    if fraction < 10 { return "$whole.0$fraction%" }
+    "$whole.$fraction%"
+}
+
+fn capacity_value(n: i64) -> str {
+    if n < 0 { return "unknown" }
+    "$n MiB"
+}
+
+fn capacity_reason(name: str, state: str, observed: str, limit: str) -> str {
+    if state == "pass" { return "" }
+    if state == "unknown" { return "$name unavailable. " }
+    if state != "hold" { return "Invalid check. " }
+    if limit.is_empty() { return "$name held. " }
+    "$name held: $observed (requires $limit). "
+}
+
+fn hold_details(job: str, h: DispatchHold) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !digest(h.detail) { return "" }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$job/capacity-detail.json", 1024)?
+    if hash(raw.view_of()) != h.detail { return "" }
+    let v = std.json.decode_bytes<CapacityDetail>(raw.view_of()) ?? return ""
+    if v.version != "capacity-v1" || v.consent != h.consent { return "" }
+    format_capacity(v)
+}
+
+fn format_capacity(v: CapacityDetail) -> str {
+    let text = capacity_reason("Fleet", v.fleet, "", "")
+    text.push(capacity_reason("Quota", v.quota, capacity_percent(v.used_bp), "below ${capacity_percent(v.limit_bp)}"))
+    text.push(capacity_reason("Memory", v.memory, capacity_value(v.available_mib), "at least ${capacity_value(v.min_available_mib)}"))
+    text.push(capacity_reason("Job storage", v.job_storage, capacity_value(v.free_mib), "at least ${capacity_value(v.min_free_mib)}"))
+    text.push(capacity_reason("Pressure", v.pressure, capacity_percent(v.pressure_bp), "below ${capacity_percent(v.max_pressure_bp)}"))
+    text
+}
+
+fn route_veto(dir: str, store: str, id: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let job = "$store.jobs/$id/job"
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/capacity-veto.json", 1024)?
+    let note = std.json.decode_bytes<str>(raw.view_of()) ?? return false
+    note.starts_with("$id: ") && note.ends_with("after reservation; no consent issued") &&
+        !std.sys.Fs.exists("$job/coding-consent.json")? && !guarded(job)? && !coding_records(job)?
+}
+
+fn boundary_note(job: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$job/boundary-capacity.json", 1024)?
+    let v = std.json.decode_bytes<CapacityDetail>(raw.view_of()) ?? return ""
+    if v.version != "capacity-v1" || v.consent != fingerprint("$job/coding-consent.json")? ||
+        !live_claim(job, fingerprint("$job/coding-guard.json")?)? { return "" }
+    "Post-claim capacity check (not delivery evidence): ${format_capacity(v)}"
+}

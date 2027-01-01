@@ -97,9 +97,16 @@ now distinguish waiting before a reservation from a late veto. Local
 holds can clear within the original window; quota holds stop. No retry
 after a reservation. This is not recovery from an interrupted controller.
 
+The visibility investigation also stopped before claim. No recommendation
+was produced. Its grant is spent; the exact failing check was not retained.
+New dispatches distinguish confirmed capacity holds from uncertain delivery
+and record redacted observations. Shorten the default detached wait with
+`STORE.jobs/.capacity-wait.json`. Neither a hold nor a missing claim permits
+replaying a reservation.
+
 ## Next action
 
-Investigate whether the background summary obscures a stopped controller
+With a fresh grant only, investigate whether the background summary hides a stopped controller
 in a mixed list. Review the recommendation before selecting any edit.
 The investigation is not an implementation grant. Compare actual behavior
 before and after; existing terminal checks alone do not decide this case.

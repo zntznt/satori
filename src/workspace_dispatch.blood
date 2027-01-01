@@ -277,10 +277,16 @@ fn invoke_supervisor(plan: TurnPreview, d: Delivery, consent: str) -> Option<str
                     else { "launch failed before confirmed claim" },
                 _ => "launch interrupted before confirmed claim",
             }
-            publish(job, "$job/launch-hold.json", ".launch-hold.tmp", std.json.encode(reason))?
+            let note = std.json.encode(reason)
+            if reason == "pre-claim capacity or quota held" && !guarded(job)? && !coding_records(job)? {
+                note = std.json.encode(DispatchHold { version: "pre-claim-capacity-v1", consent: consent.clone(),
+                    detail: hold_detail_digest(job) ?? "" })
+            }
+            publish(job, "$job/launch-hold.json", ".launch-hold.tmp", note)?
             std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(job))?
         }
     }
+    if confirmed_hold(job)? { show_launch_hold(job)?; return .None }
     let activity = live_activity(job) ?? ""
     if !activity.is_empty() { send(activity)? }
     send("Supervisor did not finish normally. Inspect J; never retry a reserved job.")?

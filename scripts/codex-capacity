@@ -4,35 +4,91 @@ set -euo pipefail
 export LC_ALL=C
 read -r cutoff memory storage pressure < <(jq -er '
     [.stop_at_percent,.min_available_mib,.min_free_mib,.max_pressure_percent]
-    | select(all(.[]; type=="number" and .>0)) | @tsv' <<<"$2")
+    | select(all(.[]; type=="number" and .>0 and floor==.)) | @tsv' <<<"$2")
 guard=unknown
 if timeout -k 1 5 fleet admit codex >/dev/null; then guard=pass
 elif [[ $? == 75 ]]; then guard=hold
 fi
-quota=hold
-if [[ $guard == pass ]] &&
-timeout -k 1 5 fleet quota | awk -v stop="$cutoff" '
-  /^codex / {
-    if (++rows != 1 || $0 !~ /^codex (normal|conserve|focused only) [|] /) exit 1
-    sub(/^[^|]*[|] /,"")
-    n=split($0,w,/, /)
-    if (!n || n%2) exit 1
-    for (i=1; i<=n; i+=2) {
-      if (w[i] !~ /^[^ ]+ [0-9]+([.][0-9]+)?% used$/ || w[i+1] !~ /^resets /) exit 1
-      split(w[i],parts," ")
-      if (parts[2]+0 >= stop) exit 1
+
+# Capture each sample once. Integer floor in basis points or MiB preserves
+# comparisons to whole-percent cutoffs and whole-MiB minimums.
+used=-1
+if [[ $guard == pass ]]; then
+    used=$(timeout -k 1 5 fleet quota | awk '
+      /^codex / {
+        if (++rows != 1 || $0 !~ /^codex (normal|conserve|focused only) [|] /) exit 1
+        sub(/^[^|]*[|] /,"")
+        n=split($0,w,/, /)
+        if (!n || n%2) exit 1
+        for (i=1; i<=n; i+=2) {
+          if (w[i] !~ /^[^ ]+ [0-9]+([.][0-9]+)?% used$/ || w[i+1] !~ /^resets /) exit 1
+          split(w[i],parts," ")
+          if (parts[2]+0 > 100) exit 1
+          split(parts[2],p,/[.%]/)
+          bp=p[1]*100+substr(p[2]"00",1,2)
+          if (bp>worst) worst=bp
+        }
+      }
+      END { if (rows!=1) exit 1; print worst+0 }
+    ') || used=-1
+fi
+available=$(free -m | awk '
+    /^Mem:/ {if (++rows!=1 || $NF !~ /^[0-9]+$/) exit 1; printf "%.0f\n",$NF}
+    END {if (rows!=1) exit 1}
+') || available=-1
+free_mib=$(df -Pk -- "$1" | awk '
+    NR==2 {if ($4 !~ /^[0-9]+$/) exit 1; printf "%.0f\n",int($4/1024)}
+    END {if (NR<2) exit 1}
+') || free_mib=-1
+peak=$(awk '
+    $1=="full" {
+        if (++seen[FILENAME]!=1 || $2 !~ /^avg10=[0-9]+([.][0-9]+)?$/) exit 1
+        split($2,a,"="); if (a[2]+0 > 100) exit 1
+        split(a[2],p,/[.]/)
+        bp=p[1]*100+substr(p[2]"00",1,2)
+        if (bp>worst) worst=bp
+        rows++
     }
-  }
-  END { if (rows!=1) exit 1 }
-'; then quota=pass; fi
-ram=hold
-disk=hold
-psi=hold
-if free -m | awk -v min="$memory" '/^Mem:/ {ok=($NF ~ /^[0-9]+$/ && $NF>=min)} END {exit !ok}'; then ram=pass; fi
-if df -Pk -- "$1" | awk -v min="$storage" 'NR==2 {ok=($4 ~ /^[0-9]+$/ && $4>=min*1024)} END {exit !ok}'; then disk=pass; fi
-if awk -v max="$pressure" '$1=="full" && $2 ~ /^avg10=[0-9]+([.][0-9]+)?$/ {
-    split($2,a,"="); if (a[2]+0 < max) ok++
-} END {exit (ok!=2)}' /sys/fs/cgroup/{memory,io}.pressure; then psi=pass; fi
-jq -n --arg fleet "$guard" --arg quota "$quota" --arg memory "$ram" --arg storage "$disk" --arg pressure "$psi" '
+    END {if (rows!=2) exit 1; print worst+0}
+' /sys/fs/cgroup/{memory,io}.pressure) || peak=-1
+
+quota=unknown ram=unknown disk=unknown psi=unknown
+if ((used >= 0)); then ((used < cutoff*100)) && quota=pass || quota=hold; fi
+if ((available >= 0)); then ((available >= memory)) && ram=pass || ram=hold; fi
+if ((free_mib >= 0)); then ((free_mib >= storage)) && disk=pass || disk=hold; fi
+if ((peak >= 0)); then ((peak < pressure*100)) && psi=pass || psi=hold; fi
+
+measurement() {
+    jq -cn --arg consent "$1" --arg fleet "$guard" --arg quota "$quota" --arg memory "$ram" \
+        --arg job_storage "$disk" --arg pressure "$psi" --argjson used_bp "$used" \
+        --argjson limit_bp "$((cutoff*100))" --argjson available_mib "$available" \
+        --argjson min_available_mib "$memory" --argjson free_mib "$free_mib" \
+        --argjson min_free_mib "$storage" --argjson pressure_bp "$peak" \
+        --argjson max_pressure_bp "$((pressure*100))" \
+        '$ARGS.named + {version:"capacity-v1"}'
+}
+if [[ ${3:-} == --observe ]]; then
+    measurement ""
+    [[ $guard == pass && $quota == pass && $ram == pass && $disk == pass && $psi == pass ]] || exit 75
+    exit 0
+fi
+
+# Existing probe callers require the original five-label response. Preserve
+# their fail-closed "hold" for missing measurements.
+jq -n --arg fleet "$guard" --arg quota "${quota/unknown/hold}" --arg memory "${ram/unknown/hold}" \
+    --arg storage "${disk/unknown/hold}" --arg pressure "${psi/unknown/hold}" '
     {fleet:$fleet, quota:$quota, memory:$memory, job_storage:$storage, pressure:$pressure}'
-[[ $guard == pass && $quota == pass && $ram == pass && $disk == pass && $psi == pass ]] || exit 75
+if [[ $guard == pass && $quota == pass && $ram == pass && $disk == pass && $psi == pass ]]; then exit 0; fi
+
+# The live pre-claim supervisor alone supplies a consent digest. Diagnostics
+# are best-effort, no-clobber, and never alter the hold or authorize a retry.
+if [[ ${3:-} =~ ^[0-9a-f]{64}$ ]]; then
+    umask 077
+    tmp=$(mktemp -- "$1/.capacity-detail.XXXXXXXX") || exit 75
+    trap 'unlink -- "$tmp" || :' EXIT
+    name=capacity-detail.json
+    if [[ ${4:-} == boundary ]]; then name=boundary-capacity.json; fi
+    measurement "$3" >"$tmp" &&
+        ln -T -- "$tmp" "$1/$name" || :
+fi
+exit 75

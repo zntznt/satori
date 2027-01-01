@@ -6,7 +6,7 @@ fn capacity_note(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError }
     let notes = ""
     for file in std.sys.Fs.list(dir)? {
         if !file.name.starts_with("capacity-") || !file.name.ends_with(".json") { continue }
-        let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/${file.name}", 512)?
+        let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/${file.name}", 1024)?
         let note = std.json.decode_bytes<str>(raw.view_of()) ?? return "unverified capacity record"
         if !notes.is_empty() { notes.push(" | ") }
         notes.push(review_quote(note))
@@ -19,7 +19,7 @@ fn current_launch(dir: str, key: str, plan: TurnPreview) -> bool needs { std.sys
     let script = fingerprint("${plan.bin}/scripts/check-codex")?
     let release = work_binary("${plan.bin}/satori")?
     let policy = route_policy(plan.store)?
-    let pin = launch_key(policy, plan.store, key, plan.home, plan.bin, route, script, release)
+    let pin = launch_key(policy, plan.store, key, plan.home, plan.bin, route, script, release, capacity_wait_seconds(plan.store) ?? -1)
     policy == plan.policy_pin && script == plan.script && release == plan.release &&
         fingerprint("$dir/plan.json")? == key &&
         fingerprint("$dir/background.json")? == hash(std.bytes.of_str(std.json.encode(pin)))
@@ -37,7 +37,10 @@ fn capacity_gate(dir: str, batch: BatchPlan, key: str, i: u64, plan: TurnPreview
     let item = batch.items[i]
     let id = item.id
     let start = now_s()
-    let until = start + 60
+    let wait = capacity_wait_seconds(plan.store) ?? -1
+    if wait < 0 { return end_reason(dir, batch, "launch configuration changed", id, false)? }
+    let until = start + wait
+    if wait == 0 { until = item.expires - 80 }
     if item.expires - 80 < until { until = item.expires - 80 }
     let last = start
     let delay: i64 = 5
@@ -47,7 +50,11 @@ fn capacity_gate(dir: str, batch: BatchPlan, key: str, i: u64, plan: TurnPreview
         let now = now_s()
         if now < last || now >= until { return capacity_timeout(dir, batch, i)? }
         last = now
-        let reason = capacity_probe(plan.home, plan.bin, path, plan.route, plan.cutoff) ?? "probe"
+        let samples: Vec<str> = []
+        let reason = capacity_probe(plan.home, plan.bin, path, plan.route, plan.cutoff, mut samples) ?? "probe"
+        if !waiting && !samples.is_empty() && !reason.is_empty() {
+            save_event(dir, "capacity-sample-$i", std.json.encode("$id: ${samples[0]}"))?
+        }
         if reason.is_empty() {
             if now_s() < last || now_s() >= until { return capacity_timeout(dir, batch, i)? }
             if !(current_launch(dir, key, plan) ?? false) {
@@ -59,6 +66,10 @@ fn capacity_gate(dir: str, batch: BatchPlan, key: str, i: u64, plan: TurnPreview
         }
         if reason != "memory" && reason != "job_storage" && reason != "pressure" {
             save_event(dir, "capacity-end-$i", std.json.encode("$id: $reason held or unavailable; stopped before reservation"))?
+            return end_reason(dir, batch, "capacity unavailable", id, false)?
+        }
+        if wait == 0 {
+            save_event(dir, "capacity-end-$i", std.json.encode("$id: $reason held; waiting disabled"))?
             return end_reason(dir, batch, "capacity unavailable", id, false)?
         }
         if !waiting {
@@ -91,9 +102,30 @@ fn capacity_gate(dir: str, batch: BatchPlan, key: str, i: u64, plan: TurnPreview
 
 // Advisory only. Never turn an exit status into permission to retry.
 fn show_launch_hold(job: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if (hold_record(job) ?? .None) is .Some(h) {
+        let detail = hold_details(job, h) ?? ""
+        send("Supervisor report: pre-claim capacity or quota held. Inference not started. Reservation spent; no retry.")?
+        if detail.is_empty() { send("Specific check unavailable.")? } else { send(detail)? }
+        send("Check resources before authorizing new work.")?
+        return
+    }
     let path = "$job/launch-hold.json"
     if !(plain_file(path) ?? false) { return }
     let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 256) ?? return
     let note = std.json.decode_bytes<str>(raw.view_of()) ?? return
     send("Supervisor report: ${review_quote(note)}. Reservation spent; no retry.")?
+}
+
+// A workspace may shorten or disable the detached local resource wait.
+// A zero wait still requires one successful probe.
+fn capacity_wait_seconds(store: str) -> i64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list("$store.jobs")? {
+        if e.name == ".capacity-wait.json" {
+            let raw = std.sys.Fs.read_regular_bounded_nofollow("$store.jobs/.capacity-wait.json", 32)?
+            let n = std.json.decode_bytes<i64>(raw.view_of()) ?? return -1
+            if n < 0 || n > 60 { return -1 }
+            return n
+        }
+    }
+    60
 }

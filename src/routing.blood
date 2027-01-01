@@ -91,14 +91,16 @@ fn route_decision(store: str, d: Delivery, base: WorkspaceCodex) -> Option<Route
 // provider still independently enforce their own admission checks.
 fn route_capacity(home: str, bin: str, d: Delivery, route: WorkspaceCodex, limit: i64) -> str
     needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    let reason = capacity_probe(home, bin, d.job, route, limit)?
+    let samples: Vec<str> = []
+    let reason = capacity_probe(home, bin, d.job, route, limit, mut samples)?
+    if !samples.is_empty() && !reason.is_empty() { return "$reason held or unavailable: ${samples[0]}" }
     if reason.is_empty() { return "" }
     "$reason held or unavailable"
 }
 
 // Only known field names leave this boundary. Neither helper output nor
 // provider errors belong in durable controller diagnostics.
-fn capacity_probe(home: str, bin: str, path: str, route: WorkspaceCodex, limit: i64) -> str
+fn capacity_probe(home: str, bin: str, path: str, route: WorkspaceCodex, limit: i64, mut samples: Vec<str>) -> str
     needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let helper = "$bin/scripts/codex-capacity"
     if !clean_location(home) || !order_text(home) || (home.find(":") ?? home.len()) < home.len() ||
@@ -107,10 +109,17 @@ fn capacity_probe(home: str, bin: str, path: str, route: WorkspaceCodex, limit: 
     let p = std.json.decode_bytes<ResourceProfile>(raw.view_of()) ?? return "Invalid profile"
     if !valid_resources(p) { return "Invalid profile" }
     if limit < p.stop_at_percent { p.stop_at_percent = limit }
-    let cmd = std.sys.Command { program: helper.clone(), cwd: "/", args: [path.clone(), std.json.encode(p)],
+    let cmd = std.sys.Command { program: helper.clone(), cwd: "/", args: [path.clone(), std.json.encode(p), "--observe"],
         env: .Some(["HOME=$home", "PATH=$home/.local/bin:/usr/bin:/bin"]), stdout: .Capture,
         stderr: .Null, timeout_ns: 12000000000 }
     let out = std.sys.Process.run_status(cmd)?
+    if out.stdout.len() <= 1024 {
+        if (try std.json.decode<CapacityDetail>(out.stdout)) is .Ok(sample) {
+            if sample.version == "capacity-v1" && sample.consent.is_empty() {
+                samples.push(format_capacity(sample))
+            }
+        }
+    }
     let v = std.json.Value.parse(out.stdout) ?? .Null
     for name in ["fleet", "quota", "memory", "job_storage", "pressure"] {
         let state = label(v, name)

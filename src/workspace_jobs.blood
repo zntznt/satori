@@ -93,7 +93,10 @@ fn saved_status(job: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } 
         return state.clone()
     }
     if std.sys.Fs.exists("$job/cancelled.json")? { return "cancelled" }
-    if std.sys.Fs.exists("$job/coding-consent.json")? { return "reserved" }
+    if std.sys.Fs.exists("$job/coding-consent.json")? {
+        if confirmed_hold(job) ?? false { return "held before submission; reservation spent" }
+        return "reserved; submission unconfirmed"
+    }
     "saved"
 }
 
@@ -176,6 +179,12 @@ fn menu_saved_job(store: str, id: str) -> bool
 fn job_result(store: str, d: Delivery, fresh: bool) -> bool
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     let .Some(item) = (inspect_manual(store, d.job, 4096) ?? .None) else {
+        if confirmed_hold(d.job) ?? false {
+            send("Held before submission. Inference did not start.")?
+            show_launch_hold(d.job)?
+            send("Job: ${review_quote(d.job)}")?
+            return true
+        }
         show_launch_hold(d.job)?
         let activity = live_activity(d.job) ?? ""
         if activity.is_empty() { send("No validated completion. Inspect this reservation; do not retry.")? }
@@ -218,6 +227,7 @@ fn job_hint(store: str, id: str) -> str needs { std.sys.Fs } fails { std.sys.IoE
         return ""
     }
     if !std.sys.Fs.exists("$job/coding-guard.json")? {
+        if confirmed_hold(job) ?? false { return "Held before submission | inspect capacity; no retry" }
         if std.sys.Fs.exists("$dir/continuation.json")? && saved_status(job)? == "saved" {
             return "Saved successor | inspect checkpoint and routes"
         }

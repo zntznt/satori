@@ -81,6 +81,7 @@ exit 1'''))
         self.dir, = self.batch.batch.iterdir()
         self.wait(self.dir / "finished.json")
         self.assertIn("quota held or unavailable after reservation", p.drive("q\n"))
+        self.assertEqual(p.call("batch-status", p.store, self.dir.name)[0]["status"], "held_before_submission")
         self.assertTrue((self.dir / "attempt-0.json").exists())
         self.assertFalse((p.job / "coding-consent.json").exists())
         self.assertFalse(p.wire.exists())
@@ -123,6 +124,86 @@ exit 1'''))
         self.assertFalse((self.dir / "attempt-1.json").exists())
         self.assertFalse(self.p.wire.exists())
         self.assertIn("pre-claim capacity or quota held", self.p.drive("j\nlabel\nq\n"))
+
+    def test_interactive_hold_and_changed_packet(self):
+        self.hold(when='test -f "$1/coding-consent.json"')
+        p = self.p
+        out = p.drive(p.submit + "q\n")
+        self.assertIn("Inference not started", out)
+        self.assertFalse(p.wire.exists())
+        packet = p.job / "packet.json"
+        packet.write_bytes(packet.read_bytes() + b" ")
+        self.assertNotIn("Inference not started", p.drive(f"l\n{p.job}\nq\n"))
+
+    def test_wait_disabled_still_probes(self):
+        (self.p.saved / ".capacity-wait.json").write_text("0")
+        self.hold()
+        self.p.drive(self.lines)
+        self.dir, = self.batch.batch.iterdir()
+        self.wait(self.dir / "finished.json")
+        self.assertIn("waiting disabled", self.p.drive("q\n"))
+        self.assertFalse((self.dir / "attempt-0.json").exists())
+        self.assertFalse(self.p.wire.exists())
+
+    def test_invalid_wait_never_launches(self):
+        (self.p.saved / ".capacity-wait.json").write_text("61")
+        self.assertIn("Invalid .capacity-wait.json", self.p.drive(self.lines))
+        self.assertFalse(self.p.wire.exists())
+
+    def test_after_claim_is_not_reported_as_preclaim(self):
+        self.hold(when='test "${4:-}" = boundary')
+        self.start()
+        rows = self.release()
+        self.assertEqual(rows[0]["status"], "inspect")
+        self.assertTrue((self.p.job / "coding-guard.json").exists())
+        self.assertFalse((self.p.job / "launch-hold.json").exists())
+        self.assertNotIn("Held before submission", self.p.drive("j\nlabel\nq\n"))
+
+    def test_held_consumer_reopens_without_implying_transfer(self):
+        self.hold(when='test "$1" = "$HOME/owner workspace.jobs/summary/job" && test -f "$1/coding-consent.json"')
+        self.conditional()
+        rows = self.release()
+        self.assertEqual([r["status"] for r in rows], ["passed", "held_before_submission"])
+        out = self.p.drive("m\nstudy\nh\n1\nq\n")
+        self.assertIn("Reference not sent", out)
+        self.assertNotIn("Resolve uncertain delivery", out)
+        self.assertFalse((self.p.tmp / "previous").exists())
+
+    def test_diagnostic_reopen_evidence_and_spent_consent(self):
+        p = self.p
+        report = dict(version="capacity-v1", consent="DIGEST", fleet="pass", quota="pass",
+                      memory="pass", job_storage="pass", pressure="hold", used_bp=1150,
+                      limit_bp=8200, available_mib=7000, min_available_mib=1, free_mib=4096,
+                      min_free_mib=1, pressure_bp=721, max_pressure_bp=500)
+        self.capacity('if test -f "$1/coding-consent.json"; then\n' +
+                      "echo '" + json.dumps(report) + "'" +
+                      ' | sed "s/DIGEST/$3/" > "$1/capacity-detail.json"\nexit 75\nfi')
+        p.drive(self.lines)
+        self.dir, = self.batch.batch.iterdir()
+        self.wait(self.dir / "finished.json")
+        def status():
+            return p.call("batch-status", p.store, self.dir.name)[0]["status"]
+        self.assertEqual(status(), "held_before_submission")
+        for keys in ["j\nlabel\nq\n", f"l\n{p.job}\nq\n"]:
+            out = p.drive(keys)
+            self.assertIn("7.21%", out)
+            self.assertIn("below 5.00%", out)
+            self.assertNotIn("submission unconfirmed", out)
+        note = p.job / "launch-hold.json"
+        digest = json.loads(note.read_bytes())["consent"]
+        p.call("live-claim", p.job, digest, p.model, p.tool, p.workspace, code=2)
+        self.assertFalse(p.wire.exists())
+        self.assertFalse((p.job / "coding-guard.json").exists())
+        (p.job / "capacity-detail.json").write_text('{"pressure":"PRIVATE"}')
+        out = p.drive("j\nlabel\nq\n")
+        self.assertIn("Specific check unavailable", out)
+        self.assertNotIn("PRIVATE", out)
+        (p.job / "live-claim.json").write_text('"contradiction"')
+        self.assertEqual(status(), "inspect")
+        (p.job / "live-claim.json").unlink()
+        note.write_text('"pre-claim capacity or quota held"')
+        self.assertEqual(status(), "inspect")
+        self.assertIn("submission unconfirmed", p.drive("j\nlabel\nq\n"))
 
     def wait(self, path):
         for _ in range(240):

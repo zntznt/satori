@@ -553,6 +553,13 @@ wait budget is at most 60 seconds per job and ends earlier if necessary
 to leave more than 80 seconds for the turn. An in-flight local probe can
 finish later; a late pass cannot open a reservation.
 
+To shorten the wait, put a single JSON integer in
+`STORE.jobs/.capacity-wait.json` before detaching. For example, `15` allows
+up to 15 seconds; `0` checks once without waiting. Missing means 60.
+Values outside 0–60 or invalid files block launch. The controller binds
+this setting at detach and rechecks it before reservation. The setting
+does not change the quota cutoff, resource thresholds or billing rules.
+
 - **G** shows controller status. For objective runs, **H** also shows
   the hold. Refresh to see changes. Use **S** in the handoff or
   `work batch-stop STORE KEY` to prevent later reservations.
@@ -565,6 +572,25 @@ finish later; a late pass cannot open a reservation.
   submission. Inspect **G**, **H** or the saved job in **J** for available
   diagnostics. A late veto does not refund an attempt. Missing evidence
   is not permission to retry.
+
+### Reading a stopped dispatch
+
+- **G** or **H**: `held_before_submission` means a capacity veto stopped
+  this attempt before consent or the supervisor explicitly reported a
+  pre-claim hold. No inference started for that attempt. An attempt is
+  still spent. A consumer hold does not undo the producer's work.
+- **J** or **L**: when a supervisor hold is recorded, inspect the saved
+  job for the failing checks, observations and limits. Memory and storage
+  are in MiB. Pressure is the higher of memory and I/O full avg10; quota
+  is the highest observed Codex window. Unknown is not zero. A later
+  passing probe does not explain a past hold.
+- The diagnostic record contains labels, numbers and the consent digest,
+  not raw process output. Missing measurements do not imply a pass.
+  A post-claim sample is diagnostic only, not proof of delivery.
+- `inspect` means evidence is insufficient or inconsistent. Older text-only
+  supervisor notices remain advisory; absence of a claim alone proves
+  nothing. Inspect the saved job before making a new decision. Never
+  replay the original grant.
 
 ### Batch window and delayed start
 
