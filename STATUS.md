@@ -43,6 +43,13 @@ savings and generality remain unproven. See [development rules](AGENTS.md),
   receipts or resume a controller. Unverified work stays unresolved. It
   stores one lead per run. Domain judgment is not a text measurement.
 
+## Next proposal
+
+[Conditional transfer](docs/conditional-transfer-plan.md) is planned only.
+It would let one explicitly authorized worker use an unseen result once.
+No current mode grants this. If implementation is authorized, first trace
+how derived consent can remain distinguishable from exact owner review.
+
 ## Next action
 
 Review the two stop-guidance drafts before adopting any wording. Do not

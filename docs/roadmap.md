@@ -5,6 +5,12 @@ for the current implementation and next action. Earlier work orders and pilot
 checkpoints below preserve history, not standing instructions to repeat them.
 Their evidence and permission boundaries still apply.
 
+## Proposed next release: conditional transfer
+
+[One unattended producer-to-consumer transfer](conditional-transfer-plan.md)
+would require explicit permission for a future result. No existing approval
+covers this. The manual kept-input path stays the default.
+
 ## Current release: unattended objective completion
 
 [Delivery plan and release criteria](backlog-workspace-plan.md). Start with
