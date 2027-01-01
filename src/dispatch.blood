@@ -13,6 +13,7 @@ struct Delivery {
 }
 
 fn delivery_instructions(a: WorkAssignment) -> str {
+    if transfer_child(a) { return "Output placeholder only. Requires a one-use conditional reference grant. No execution or application.\n" }
     if bound_order(a) { return "Output placeholder only. Requires a separately validated kept input. No execution or application.\n" }
     if coding_order(a) {
         return "source/target.txt is the complete input for ${a.file}. Propose one exact text edit for owner review only. No tools, execution or application.\n"

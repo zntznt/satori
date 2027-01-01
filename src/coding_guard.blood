@@ -28,7 +28,8 @@ fn guard_inputs(d: Delivery, g: GuardClaim, model: str, harness: str, live: bool
     let t = c.terms
     if live != live_once(t.policy) || (!live && !owner_attested(t.policy)) || t.model != model || t.harness != harness ||
         c.approved_at < 0 || c.approved_at > g.started || t.expires - c.approved_at > 600 ||
-        c.reviewed != hash(std.bytes.of_str(std.json.encode(t))) { return 0 }
+        (t.policy != transfer_policy() && c.reviewed != hash(std.bytes.of_str(std.json.encode(t)))) { return 0 }
+    if transfer_child(d.assignment) && !derived_matches(d, c, true)? { return 0 }
     let .Some(current) = coding_terms(d, g.packet, model, harness, t.expires, t.policy, t.resources)? else { return 0 }
     let now = now_s()
     if std.json.encode(current) != std.json.encode(t) || now < g.started || now >= g.started + 80 ||

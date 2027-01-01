@@ -50,6 +50,35 @@ exit 1'''))
         self.wait(self.dir / "finished.json")
         return self.p.call("batch-status", self.p.store, self.dir.name)
 
+    def conditional(self):
+        p = self.p
+        self.batch.rules("export const")
+        folder = p.tmp / "owner workspace.schedules"
+        folder.mkdir(mode=0o700)
+        (folder / "study.json").write_text(json.dumps(dict(version="work-schedule-v1", jobs=[
+            dict(id="label", gate="text", after=[])])))
+        wrapper = self.batch.box.read_text()
+        p.fake_peer("ok", "summary", "export const example", "SATORI_OUTPUT")
+        self.batch.box.replace(p.tmp / "second")
+        self.batch.box.write_text(wrapper)
+        self.batch.box.chmod(0o700)
+        out = p.drive("m\nstudy\nk\nlabel\nsummary\nPurpose\nConstraints\nAcceptance\n1024\n10\n"
+                      "transfer label summary\nallow label\ndetach 2\nq\n")
+        self.assertIn("Handed to the user service manager", out, out[-1200:])
+        self.dir, = self.batch.batch.iterdir()
+        self.wait(p.tmp / "entered")
+
+    def test_stop_conditional_transfer(self):
+        self.conditional()
+        self.assertIn("Stop recorded", self.p.drive("m\nstudy\nh\n1\ns\nstop\nq\n"))
+        self.assertEqual([r["status"] for r in self.release()], ["passed", "not_started"])
+        self.assertFalse((self.dir / "attempt-1.json").exists())
+
+    def test_detached_transfer(self):
+        self.conditional()
+        self.assertEqual([r["status"] for r in self.release()], ["passed", "passed"])
+        self.assertIn("Consumer result recorded", self.p.drive("m\nstudy\nh\n1\nq\n"))
+
     def test_detached_recovery_unblocks_preapproved_job(self):
         p = self.p
         self.lines = self.batch.prepared_successor().replace("start 2", "detach 2")

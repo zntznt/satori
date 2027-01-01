@@ -44,6 +44,10 @@ without editing the schedule. Use **W → @NAME+** to [preapprove a prepared
 successor and its dependent work](docs/live-codex.md#preapprove-a-successor-and-dependent-work)
 in one bounded run.
 
+**Let a second worker use a new result while you’re away:** Choose **M → backlog name → K**
+for [one conditional transfer](docs/live-codex.md#share-one-unseen-draft).
+This sends the entire passing draft before you see it. To review first, use **H → I** instead.
+
 **Manage a backlog:** Choose **M** in the workspace, enter a name like
 `study`, then add saved jobs, move them or edit dependencies. Preview and
 save without starting work. Press **W** right there and enter `3`, or

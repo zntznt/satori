@@ -231,6 +231,17 @@ fn submit_recorded(plan: TurnPreview, d: Delivery, mut grants: Vec<str>) -> Opti
         return .None
     }
     grants.push(consent.clone())
+    invoke_supervisor(plan, d, consent)?
+}
+
+fn invoke_supervisor(plan: TurnPreview, d: Delivery, consent: str) -> Option<str>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let route = plan.route
+    let supervisor = "${plan.bin}/scripts/check-codex"
+    let home = plan.home
+    let job = d.job
+    if now_s() + 80 >= plan.expiry || fingerprint(supervisor)? != plan.script ||
+        work_binary("${plan.bin}/satori")? != plan.release { return .None }
     send("Starting contained supervisor. Keep this window open. No automatic retries.")?
     let cmd = std.sys.Command { program: supervisor.clone(), cwd: "/",
         args: ["--submit-contained", route.model.clone(), route.harness.clone(), job.clone(), consent.clone()],

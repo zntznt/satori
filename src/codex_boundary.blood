@@ -6,23 +6,33 @@ struct FrameSeal {
     claim: str, payload: str, request: str,
 }
 
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct TransferSeal {
+    frame: FrameSeal, account: str,
+}
+
 fn sealed_guard(dir: str, key: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/guard-seal.json", 4096)?
     let parsed = try std.json.decode_bytes<FrameSeal>(raw.view_of())
-    let .Ok(s) = parsed else { return false }
+    let .Ok(s) = parsed else {
+        let t = std.json.decode_bytes<TransferSeal>(raw.view_of()) ?? return false
+        return t.frame.claim == key && digest(t.frame.payload) && digest(t.frame.request) && digest(t.account)
+    }
     s.claim == key && digest(s.payload) && digest(s.request)
 }
 
 // No second setup session. Recheck the account and both windows over the
 // same pipe after the owner-side capacity gate. ID 5 belongs to turn/start.
-fn refresh_route(plan: str, cutoff: i64) -> bool
-    needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+fn refresh_route(plan: str, cutoff: i64, d: Delivery) -> Option<str>
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     send("{\"id\":6,\"method\":\"account/read\",\"params\":{\"refreshToken\":false}}")?
     let account = field(response(6)?, "account")
-    if label(account, "type") != "chatgpt" || label(account, "planType") != plan { return false }
+    if label(account, "type") != "chatgpt" || label(account, "planType") != plan { return .None }
     send("{\"id\":7,\"method\":\"account/rateLimits/read\",\"params\":{}}")?
     let limits = response(7)?
-    included(limits, plan, now_s(), cutoff) && no_credit_balance(field(limits, "rateLimits"))
+    if !included(limits, plan, now_s(), cutoff) || !no_credit_balance(field(limits, "rateLimits")) { return .None }
+    transfer_account(d, label(account, "email"), plan)?
 }
 
 // Only the independent live entry point can request a send.
@@ -64,12 +74,12 @@ fn codex_boundary(args: Vec<str>, live: bool) -> Option<str>
             std.sys.Clock.now() - began > 15000000000 { return .None }
         std.sys.Clock.sleep(std.time.millis(25))
     }
-    if !refresh_route(session.plan, cutoff)? { return .None }
+    let .Some(pin) = refresh_route(session.plan, cutoff, d)? else { return .None }
     std.sys.Fs.lock(lock, .Exclusive)?
     if guard_state(dir, g.packet)? != "closing" || fingerprint("$dir/coding-guard.json")? != key ||
         fingerprint("$dir/packet.json")? != g.packet || packet_inventory("$dir/delivery", d.assignment)? != d.manifest ||
         guard_inputs(d, g, args[3], args[4], live)? != cutoff || std.sys.Fs.exists("$dir/guard-seal.json")? { return .None }
-    let .Some(task) = adapter_task(d)? else { return .None }
+    let .Some(task) = guarded_task(d)? else { return .None }
     let payload = hash(std.bytes.of_str(task_body(task)))
     let consent = std.sys.Fs.read_regular_bounded_nofollow("$dir/coding-consent.json", 32768)?
     let decoded = try std.json.decode_bytes<CodingConsent>(consent.view_of())
@@ -77,7 +87,9 @@ fn codex_boundary(args: Vec<str>, live: bool) -> Option<str>
     if hash(consent.view_of()) != g.consent || payload != c.terms.payload { return .None }
     let request = coding_request(session.id, task)
     let seal = FrameSeal { claim: key.clone(), payload: payload.clone(), request: hash(std.bytes.of_str(request)) }
-    save_event(dir, "guard-seal", std.json.encode(seal))?
+    let body = if pin.is_empty() { std.json.encode(seal) }
+        else { std.json.encode(TransferSeal { frame: seal.clone(), account: pin.clone() }) }
+    save_event(dir, "guard-seal", body)?
     let now = now_s()
     if now < g.started || now >= g.started + 80 || now >= c.terms.expires ||
         std.sys.Fs.exists("$dir/cancelled.json")? { return .None }

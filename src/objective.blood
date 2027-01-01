@@ -77,7 +77,8 @@ fn run_reason(dir: str, key: str, run: BatchSnapshot, spent: u64, limit: u64) ->
     let record = std.json.decode_bytes<RunEnd>(data.view_of()) ?? return .None
     if record.key != key { return .None }
     let code = record.code
-    let allowed: Vec<str> = ["attempt limit reached", "approved order exhausted", "schedule or evidence changed",
+    let allowed: Vec<str> = ["transfer preflight held", "transfer evidence unavailable", "transfer exceeds byte limit",
+        "transfer input changed", "transfer admission held", "transfer stopped","attempt limit reached", "approved order exhausted", "schedule or evidence changed",
         "job, checks, capacity or deadline changed", "outside approved window", "insufficient time remaining",
         "stop before reservation", "handoff prepared; new grant required", "submission unresolved; inspect saved job",
         "return needs inspection", "text mismatch; policy stopped", "registration incomplete", "window not opened",
@@ -208,6 +209,7 @@ fn objective_panel(store: str, key: str) -> bool
         let .Some(schedule) = run.plan.schedule else { return true }
         show_brief(brief)?
         send("Run $key | policy ${run.plan.mode} | frozen schedule ${schedule.digest}")?
+        if transfer_run(run.plan) { show_transfer(store, key, run) ?? send("Transfer evidence unavailable. Do not infer delivery.")? }
         let required: u64 = 0
         let failures: u64 = 0
         let spent: u64 = 0

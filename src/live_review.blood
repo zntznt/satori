@@ -18,18 +18,20 @@ fn live_terms(d: Delivery, packet: str) -> Option<LiveTerms>
     let .Ok(c) = parsed else { return .None }
     let t = c.terms
     if !live_once(t.policy) || t.packet != packet || t.assignment != a.id || !identifier(t.model) ||
-        t.turns != 1 || c.reviewed != hash(std.bytes.of_str(std.json.encode(t))) ||
+        t.turns != 1 || (t.policy != transfer_policy() && c.reviewed != hash(std.bytes.of_str(std.json.encode(t)))) ||
         file_revision(a.file, t.source) != a.base { return .None }
+    if transfer_child(a) != (t.policy == transfer_policy()) { return .None }
+    if transfer_child(a) && !derived_matches(d, c, false)? { return .None }
     let lineage: Option<RevisionContext> = .None
     if bound_order(a) {
         let .Some(c) = frozen_inputs(d, false)? else { return .None }
-        let task = AdapterTask { context: .Some(c.clone()), assignment: a.clone(), source: "SATORI_OUTPUT", revision: .None }
+        let task = AdapterTask { transfer: .None, context: .Some(c.clone()), assignment: a.clone(), source: "SATORI_OUTPUT", revision: .None }
         if hash(std.bytes.of_str(task_body(task))) != t.payload { return .None }
     }
     if hosted_revision(a) {
         let .Some(r) = frozen_revision(job)? else { return .None }
         let .Some(source) = coding_source("$job/delivery/source", "target.txt")? else { return .None }
-        let task = AdapterTask { context: .None, assignment: a.clone(), source: move source, revision: .Some(r.clone()) }
+        let task = AdapterTask { transfer: .None, context: .None, assignment: a.clone(), source: move source, revision: .Some(r.clone()) }
         if hash(std.bytes.of_str(task_body(task))) != t.payload { return .None }
         lineage = .Some(r.clone())
     }
@@ -75,6 +77,10 @@ fn inspect_live(store: str, d: Delivery, packet: str, limit: u64) -> Option<Insp
         let .Some(c) = frozen_inputs(d, false)? else { return .None }
         if objective_input(a) { view.usage.push("\nSource run: ${frozen_origin(d)?}") }
         for part in c { view.usage.push("\nInput: kept ${part.parent} | review ${part.review} | SHA-256 ${part.digest}") }
+    }
+    if transfer_child(a) {
+        let .Some(link) = frozen_transfer(d)? else { return .None }
+        view.usage.push("\nConditional input (not owner reviewed): ${link.parent} | SHA-256 ${link.reference.digest} | run ${link.run}")
     }
     if t.lineage is .Some(context) {
         if context.previous_candidate == view.review.candidate { return .None }

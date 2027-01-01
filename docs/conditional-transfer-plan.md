@@ -1,6 +1,6 @@
 # Conditional transfer: one unattended step that uses a new result
 
-Proposal against c84695e. Planning only. This does not authorize a run,
+Release criteria against c84695e. [Operator guide](live-codex.md#share-one-unseen-draft). This does not authorize a run,
 change a default or adopt either pending stop-guidance draft. One release,
 not separate owner approvals for engineering checkpoints.
 
@@ -13,14 +13,14 @@ remaining uncertainty and the decision that belongs to the owner.
 
 [The charter](charter.md) asks whether a successor can use a result, not
 merely repeat it. [The previous release](backlog-workspace-plan.md) excluded
-unseen disclosure. This proposal adds a narrow exception only under a
+unseen disclosure. K adds a narrow exception only under a
 new explicit grant. It does not reinterpret prior approvals.
 
 | Need | Choose | What can travel |
 | --- | --- | --- |
 | Wait for a check | Existing ordering edge | Nothing |
 | Judge the draft before sharing | Existing keep + I | Exact kept text after separate disclosure |
-| Let B use a future result unattended | Proposed conditional transfer | One bounded draft under a named one-use grant |
+| Let B use a future result unattended | Conditional transfer (K) | One bounded draft under a named one-use grant |
 
 Keep the first two unchanged. The default is **no automatic transfer**.
 If the owner cannot accept disclosure of the entire possible output, use

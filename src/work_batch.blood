@@ -46,7 +46,7 @@ struct BatchPlan {
 struct BatchWindow { opened: i64, not_before: i64, closes: i64, }
 
 fn valid_window(batch: BatchPlan) -> bool {
-    let .Some(w) = batch.window else { return batch.version == "workspace-batch-v1" }
+    let .Some(w) = batch.window else { return batch.version == "workspace-batch-v1" || transfer_run(batch) }
     if batch.version != "workspace-batch-v2" || w.opened <= 0 ||
         w.not_before < w.opened || w.closes <= w.not_before || w.closes - w.opened > 86400 ||
         w.closes - w.opened < 180 { return false }
@@ -155,7 +155,7 @@ fn batch_result(dir: str, index: u64, store: str, item: BatchItem, d: Delivery, 
     report.status.clone()
 }
 
-fn run_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<TurnPreview>, background: bool) -> bool
+fn run_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<TurnPreview>, background: bool, edge: Option<TransferSpec>) -> bool
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
     let body = std.json.encode(batch)
     if !valid_pool(batch) || body.len() > 1048576 { send("Invalid or oversized batch. Nothing sent.")?; return true }
@@ -166,6 +166,10 @@ fn run_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<TurnP
     if !owner_dir(base)? || std.sys.Fs.exists(dir)? { send("Batch unavailable or already recorded.")?; return true }
     std.sys.Fs.create_dir_mode(dir, 448)?
     save_event(dir, "plan", body)?
+    if transfer_run(batch) {
+        let .Some(spec) = edge else { return true }
+        if !claim_transfer(store, batch, spec, key)? { send("Transfer claim refused. Nothing sent.")?; return true }
+    }
     if background {
         let keep = detach_batch(store, key, plans, batch.window)?
         if !std.sys.Fs.exists("$dir/background.json")? {
@@ -211,6 +215,9 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
     let .Some(policy) = batch_policy(batch.mode) else { return false }
     let controller = hash(std.bytes.of_str(std.json.encode(batch)))
     if dir != "$store.batches/$controller" { return false }
+    if transfer_run(batch) && !transfer_ready(store, batch, controller, plans[0])? {
+        return end_reason(dir, batch, "transfer preflight held", "", false)?
+    }
     let completed: Vec<str> = []
     let visited: Vec<str> = []
     let attempts: u64 = 0
@@ -234,6 +241,13 @@ fn advance_batch(store: str, batch: BatchPlan, jobs: Vec<Delivery>, plans: Vec<T
             if now_s() < w.not_before || now_s() >= w.closes { return end_reason(dir, batch, "outside approved window", "", false)? }
         }
         let item = batch.items[i]
+        if transfer_run(batch) && i == 1 {
+            let ok = consume_transfer(store, batch, controller, plans[0]) ?? false
+            if !ok && !std.sys.Fs.exists("$dir/conclusion.json")? {
+                return end_reason(dir, batch, "transfer evidence unavailable", item.id, false)?
+            }
+            return ok
+        }
         let d = jobs[i]
         let rules_id = batch_rule_id(batch.schedule, item.id)
         visited.push(item.id.clone())
@@ -534,12 +548,12 @@ fn preview_pool(store: str, ids: Vec<str>, schedule: Option<ScheduleView>, budge
             let unit = BatchPlan { objective: .None, attempt_limit: .None, version: version.clone(), window: window.clone(), mode: mode.clone(),
                 items: [items[i].clone()], schedule: schedule.clone() }
             send("Starting service for ${items[i].id}")?
-            let _ = run_batch(store, unit, [jobs[i].clone()], [plans[i].clone()], true)?
+            let _ = run_batch(store, unit, [jobs[i].clone()], [plans[i].clone()], true, .None)?
         }
         return true
     }
     run_batch(store, BatchPlan { objective: objective.clone(), attempt_limit: budget.clone(), version: version.clone(), window: window.clone(), mode: mode.clone(), items: move items,
-        schedule: schedule.clone() }, jobs, plans, background)?
+        schedule: schedule.clone() }, jobs, plans, background, .None)?
 }
 
 // Historical progress only. Neither a missing attempt nor an incomplete

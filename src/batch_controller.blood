@@ -139,6 +139,7 @@ fn controller_run(store: str, key: str, pin: str, dir: str) -> bool
     let jobs: Vec<Delivery> = []
     let plans: Vec<TurnPreview> = []
     for item in batch.items {
+        if transfer_run(batch) && !jobs.is_empty() { break }
         if !digest(item.plan) || now_s() + 80 >= item.expires { return end_reason(dir, batch, "preflight refused", item.id, false)? }
         let .Some(d) = batch_ready(store, item.id)? else { return end_reason(dir, batch, "preflight refused", item.id, false)? }
         let .Some(source) = coding_source("${d.job}/delivery/source", "target.txt")? else { return end_reason(dir, batch, "preflight refused", item.id, false)? }

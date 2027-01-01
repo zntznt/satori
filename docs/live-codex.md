@@ -127,6 +127,39 @@ review IDs are not added to the references. One to six distinct kept
 drafts can contribute up to 16 KiB of text **combined**. Each is checked
 again before dispatch. Changes do not recursively invalidate past results.
 
+### Share one unseen draft
+
+Use **M → backlog name → K** only when the entire possible replacement
+may go to the next worker without your review. It can repeat source material.
+A text match is not a privacy check. If you need to select or inspect
+inputs first, use **H → I** after keeping the drafts instead.
+
+1. Save a fresh single-file assignment with **C**. Add it to the backlog
+   with **A**, gate *text*, no prerequisites. Use **T** to choose checks
+   meaningful for both outputs. For example, require an explicit expected
+   outcome in a scenario and the example derived from it.
+2. In **K**, enter the producer ID and a new consumer ID, objective,
+   constraints and acceptance. Choose a ceiling (1–16,384 UTF-8 bytes)
+   and 3–10 minutes including confirmation and waiting. Each launch needs
+   more than 80 seconds left. Only the default saved Codex subscription
+   route is supported; no custom routing, extra charges or retries.
+3. Inspect the producer and consumer previews, including the shared checks.
+   Type `transfer A B` and `allow A` with the actual IDs. Use `start 2`
+   to stay or `detach 2` to leave. Cancelling before launch sends neither.
+   **H → run number → S** stops future background reservations, not
+   an already reserved turn. The consumer ID is claimed even if held.
+4. A confirmed, unchanged, passing result within the ceiling supplies
+   its entire replacement and digest as untrusted reference data. No
+   truncation, history, evidence or owner notes are added to that reference.
+   The consumer fills a fresh output.md. Both turns use the same model
+   and compare the subscription email and plan using a run-specific digest.
+   Missing or mismatched account evidence blocks the reference.
+5. Reopen **M → backlog name → H → run number**. Compare the two drafts
+   by number. Look for a specific detail the second worker actually used.
+   A receipt confirms delivery, not understanding. Neither result is kept
+   automatically. If delivery is uncertain, inspect **J**; a reservation
+   counts even without a result. Unused slots cannot be reused.
+
 ### Pass a whole objective to the next worker
 
 Use **M → backlog name → H → run number**. Inspect each required draft
@@ -176,7 +209,7 @@ Each bound input must appear directly in the consumer's `after` list with
 a **keep** gate on the parent. Other dependencies do not transmit text.
 Use **W → @cards**, not a bare list of IDs. For a later synthesis, keep
 the outputs, create a new assignment with **I**, then add it after all
-its input IDs. A schedule never selects an unreviewed future draft.
+its input IDs. Ordering alone never shares a future draft. Only K offers that separate grant.
 
 For two or more ready input consumers with **keep** gates, choose
 **continue**, authorize each disclosed job and type `fanout 2` (or the

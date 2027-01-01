@@ -1,0 +1,423 @@
+namespace satori
+
+// A conditional child is never an ordinary ready job. The run key binds
+// the exact reviewed producer terms and the child's static contract.
+// Only the producer's measured replacement may fill the reference slot.
+fn transfer_child(a: WorkAssignment) -> bool { a.version == "conditional-reference-v1" }
+fn transfer_run(b: BatchPlan) -> bool { b.version == "conditional-batch-v1" }
+fn transfer_policy() -> str { "coding-v5-derived-reference-once" }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct TransferSpec {
+    store: str,
+    consumer: WorkAssignment,
+    cap: u64,
+    route: WorkspaceCodex,
+    script: str,
+    profile: str,
+    instructions: str,
+    bin: str,
+    home: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct TransferGrant { run: str, spec: TransferSpec, }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct TransferInput {
+    run: str,
+    parent: str,
+    account: str,
+    reference: ReferenceText,
+    batch: BatchPlan,
+    spec: TransferSpec,
+    producer: CodingConsent,
+    proof: ReturnProof,
+}
+
+fn transfer_valid(batch: BatchPlan, spec: TransferSpec) -> bool {
+    if !transfer_run(batch) || !valid_pool(batch) || !transfer_child(spec.consumer) ||
+        !valid_assignment(spec.consumer) || spec.consumer.file != "output.md" ||
+        spec.consumer.base != file_revision("output.md", hash(std.bytes.of_str("SATORI_OUTPUT"))) ||
+        spec.cap == 0 || spec.cap > 16384 || !digest(spec.profile) || !digest(spec.script) ||
+        !clean_location(spec.store) || !clean_location(spec.bin) || !clean_location(spec.home) { return false }
+    let .Some(brief) = batch.objective else { return false }
+    let .Some(schedule) = batch.schedule else { return false }
+    let a = batch.items[0]
+    let b = batch.items[1]
+    identifier(schedule.name) && digest(schedule.digest) && digest(a.plan) &&
+        brief.required.len() == 2 && brief.required[0] == a.id && brief.required[1] == b.id &&
+        b.id == spec.consumer.id && hash(std.bytes.of_str(std.json.encode(spec))) == b.plan
+}
+
+fn transfer_environment(spec: TransferSpec) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(route) = batch_route(spec.store)? else { return false }
+    route_policy(spec.store)? == "default" && std.json.encode(route) == std.json.encode(spec.route) &&
+        plain_file(route.profile)? && fingerprint(route.profile)? == spec.profile &&
+        work_binary("${spec.bin}/satori")? == verifier_id()? &&
+        fingerprint("${spec.bin}/scripts/check-codex")? == spec.script &&
+        spec.instructions == task_instructions(spec.consumer)
+}
+
+fn read_grant(store: str, batch: BatchPlan, key: str) -> Option<TransferSpec>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !digest(key) || !owner_dir(store)? || hash(std.bytes.of_str(std.json.encode(batch))) != key { return .None }
+    let dir = "$store.batches/$key"
+    if !owner_dir(dir)? || !plain_file("$dir/transfer.json")? || fingerprint("$dir/plan.json")? != key { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("$dir/transfer.json", 65536)?
+    let g = std.json.decode_bytes<TransferGrant>(raw.view_of()) ?? return .None
+    if g.run != key || g.spec.store != store || !transfer_valid(batch, g.spec) { return .None }
+    let claim = hash(std.bytes.of_str(std.json.encode(key)))
+    for item in batch.items {
+        let base = "$store.jobs/${item.id}"
+        if !owner_dir(base)? || !plain_file("$base/transfer-run.json")? ||
+            fingerprint("$base/transfer-run.json")? != claim { return .None }
+    }
+    .Some(g.spec.clone())
+}
+
+fn claim_transfer(store: str, batch: BatchPlan, spec: TransferSpec, key: str) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !transfer_valid(batch, spec) || !transfer_environment(spec)? { return false }
+    let base = "$store.jobs"
+    let a = batch.items[0].id
+    let b = batch.items[1].id
+    let lock = std.sys.Fs.open(base, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    let producer_lock = std.sys.Fs.open("$base/$a/job", .Read)?
+    defer std.sys.Fs.close_quiet(move producer_lock)
+    std.sys.Fs.lock(producer_lock, .Exclusive)?
+    if std.sys.Fs.exists("$base/$a/job/coding-consent.json")? ||
+        std.sys.Fs.exists("$base/$a/transfer-run.json")? || std.sys.Fs.exists("$base/$b")? ||
+        std.sys.Fs.exists("$store/$b.json")? || std.sys.Fs.exists("$store.artifacts/$b")? { return false }
+    let checks = "$store.checks"
+    if !owner_dir(checks)? || std.sys.Fs.exists("$checks/$b.json")? { return false }
+    let .Some(body) = contract_body(store, a)? else { return false }
+    if hash(std.bytes.of_str(body)) != batch.items[0].rules { return false }
+    std.sys.Fs.create_dir_mode("$base/$b", 448)?
+    save_event("$base/$b", "transfer-run", std.json.encode(key))?
+    save_event("$base/$a", "transfer-run", std.json.encode(key))?
+    publish(checks, "$checks/$b.json", ".transfer-$b.tmp", body)?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(checks))?
+    save_event("$store.batches/$key", "transfer", std.json.encode(TransferGrant { run: key.clone(), spec: spec.clone() }))?
+    true
+}
+
+fn transfer_ready(store: str, batch: BatchPlan, key: str, first: TurnPreview) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(spec) = read_grant(store, batch, key)? else { return false }
+    let b = spec.consumer.id
+    first.home == spec.home && first.bin == spec.bin && first.reviewed == batch.items[0].plan &&
+        transfer_environment(spec)? && !std.sys.Fs.exists("$store/$b.json")? &&
+        !std.sys.Fs.exists("$store.jobs/$b/job")? &&
+        shared_contract(store, [batch.items[0].id.clone(), b.clone()])?
+}
+
+// Compare subscription observations on the two actual protocol sessions.
+// Persist only a run-specific comparison value, never account text.
+fn transfer_account(d: Delivery, email: str, plan: str) -> Option<str>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let id = d.assignment.id
+    if !d.job.ends_with("/$id/job") { return if transfer_child(d.assignment) { .None } else { .Some("") } }
+    let root = d.job[0..d.job.len()-4].clone()
+    let path = "$root/transfer-run.json"
+    if !std.sys.Fs.exists(path)? { return if transfer_child(d.assignment) { .None } else { .Some("") } }
+    if !plain_file(path)? || email.is_empty() { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 128)?
+    let key = std.json.decode_bytes<str>(raw.view_of()) ?? return .None
+    if !digest(key) { return .None }
+    let pin = hash(std.bytes.of_str("$key:$plan:$email"))
+    if transfer_child(d.assignment) {
+        let .Some(link) = frozen_transfer(d)? else { return .None }
+        if link.run != key || link.account != pin { return .None }
+    }
+    .Some(move pin)
+}
+
+// No clocks, live menus or child locks here: also called during admission.
+fn transfer_input(store: str, key: str) -> Option<TransferInput>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(run) = batch_snapshot(store, key)? else { return .None }
+    let batch = run.plan
+    let .Some(spec) = read_grant(store, batch, key)? else { return .None }
+    let .Some(schedule) = batch.schedule else { return .None }
+    let a = batch.items[0]
+    let b = batch.items[1]
+    let path = "$store.schedules/${schedule.name}.json"
+    if run.rows[0].status != "passed" || !transfer_environment(spec)? ||
+        !owner_dir("$store.schedules")? || !plain_file(path)? || fingerprint(path)? != schedule.digest ||
+        !shared_contract(store, [a.id.clone(), b.id.clone()])? { return .None }
+    let reg = "$store/${a.id}.json"
+    if !plain_file(reg)? { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(reg, 32768)?
+    let entry = std.json.decode_bytes<Registration>(raw.view_of()) ?? return .None
+    if entry.id != a.id || entry.job != "$store.jobs/${a.id}/job" { return .None }
+    let .Some(state) = replay_owner(store, review_target(entry))? else { return .None }
+    if !state.records.is_empty() || std.sys.Fs.exists("${entry.job}/cancelled.json")? { return .None }
+    let .Some(proof) = measured_return(store, key, 0, run, entry)? else { return .None }
+    let .Some(report) = proof.report else { return .None }
+    let grant = std.sys.Fs.read_regular_bounded_nofollow("${entry.job}/coding-consent.json", 32768)?
+    if hash(grant.view_of()) != proof.consent { return .None }
+    let producer = std.json.decode_bytes<CodingConsent>(grant.view_of()) ?? return .None
+    let .Some(job) = saved_job(store, a.id)? else { return .None }
+    if job.assignment.version != "satori-assignment-v3" || producer.reviewed != a.plan ||
+        producer.terms.policy != "coding-v4-contained-once-no-extra-charges" ||
+        producer.terms.expires != a.expires || producer.terms.supervisor != verifier_id()? { return .None }
+    let data = std.sys.Fs.read_regular_bounded_nofollow("${entry.job}/inbox/proposal.json", 1048576)?
+    let proposal = std.json.decode_bytes<WorkProposal>(data.view_of()) ?? return .None
+    if hash(std.bytes.of_str(proposal.replacement)) != report.draft || proposal.replacement.trim().is_empty() { return .None }
+    let account = std.sys.Fs.read_regular_bounded_nofollow("${entry.job}/guard-seal.json", 4096)?
+    let seal = std.json.decode_bytes<TransferSeal>(account.view_of()) ?? return .None
+    if seal.frame.payload != producer.terms.payload { return .None }
+    let pin = seal.account
+    if !digest(pin) { return .None }
+    .Some(TransferInput { run: key.clone(), parent: a.id.clone(), account: pin.clone(),
+        reference: ReferenceText { text: proposal.replacement.clone(), digest: report.draft.clone() },
+        batch: batch.clone(), spec: spec.clone(), producer: producer.clone(), proof: proof.clone() })
+}
+
+fn frozen_transfer(d: Delivery) -> Option<TransferInput> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let id = d.assignment.id
+    if !transfer_child(d.assignment) || !owner_dir(d.root)? || !plain_file("${d.root}/input.json")? { return .None }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("${d.root}/input.json", 1572864)?
+    let x = std.json.decode_bytes<TransferInput>(raw.view_of()) ?? return .None
+    let store = x.spec.store
+    if d.root != "$store.artifacts/$id/${hash(raw.view_of())}" || d.job != "$store.jobs/$id/job" ||
+        !transfer_valid(x.batch, x.spec) || hash(std.bytes.of_str(std.json.encode(x.batch))) != x.run ||
+        std.json.encode(d.assignment) != std.json.encode(x.spec.consumer) { return .None }
+    let a = x.batch.items[0]
+    let .Some(report) = x.proof.report else { return .None }
+    if a.id != x.parent || a.plan != x.producer.reviewed || a.expires != d.deadline ||
+        x.producer.terms.expires != a.expires || x.producer.terms.assignment != a.id ||
+        x.producer.terms.policy != "coding-v4-contained-once-no-extra-charges" ||
+        x.producer.reviewed != hash(std.bytes.of_str(std.json.encode(x.producer.terms))) ||
+        x.proof.batch != x.run || x.proof.plan != a.plan || x.proof.consent != hash(std.bytes.of_str(std.json.encode(x.producer))) ||
+        x.proof.revision != report.review || report.status != "passed" || report.rules != a.rules ||
+        report.draft != x.reference.digest || x.reference.text.len() > x.spec.cap ||
+        hash(std.bytes.of_str(x.reference.text)) != report.draft { return .None }
+    .Some(move x)
+}
+
+fn reference_task(d: Delivery, x: TransferInput) -> AdapterTask {
+    AdapterTask { assignment: d.assignment.clone(), source: "SATORI_OUTPUT", revision: .None,
+        context: .None, transfer: .Some(x.reference.clone()) }
+}
+
+// Only the contained guard can construct this request. Ordinary preview,
+// portable export and other adapters continue to use adapter_task directly.
+fn guarded_task(d: Delivery) -> Option<AdapterTask> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !transfer_child(d.assignment) { return adapter_task(d)? }
+    let .Some(x) = frozen_transfer(d)? else { return .None }
+    if !assignment_current(d.root, d.assignment)? || !input_current(x)? { return .None }
+    .Some(reference_task(d, x))
+}
+
+fn input_current(x: TransferInput) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(actual) = transfer_input(x.spec.store, x.run)? else { return false }
+    std.json.encode(actual) == std.json.encode(x)
+}
+
+// v5 reviewed identifies the grant, not a fiction that the owner inspected
+// the future payload. Rebuild every derived term from the pinned v4 terms.
+fn derived_matches(d: Delivery, c: CodingConsent, current: bool) -> bool
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(x) = frozen_transfer(d)? else { return false }
+    if c.reviewed != x.run || c.approved_at < x.producer.approved_at || c.approved_at >= d.deadline { return false }
+    let expected = x.producer.terms.clone()
+    expected.policy = transfer_policy()
+    expected.packet = hash(std.bytes.of_str(std.json.encode(d)))
+    expected.assignment = d.assignment.id.clone()
+    expected.source = hash(std.bytes.of_str("SATORI_OUTPUT"))
+    expected.payload = hash(std.bytes.of_str(task_body(reference_task(d, x))))
+    expected.instructions = x.spec.instructions.clone()
+    if std.json.encode(c.terms) != std.json.encode(expected) { return false }
+    if !current { return true }
+    let dir = "${x.spec.store}.batches/${x.run}"
+    if !plain_file("$dir/attempt-1.json")? || fingerprint("$dir/attempt-1.json")? !=
+        hash(std.bytes.of_str(std.json.encode(x.batch.items[1]))) || std.sys.Fs.exists("$dir/result-1.json")? ||
+        std.sys.Fs.exists("$dir/conclusion.json")? || std.sys.Fs.exists("$dir/finished.json")? { return false }
+    input_current(x)?
+}
+
+fn prepare_consumer(x: TransferInput) -> Option<Delivery>
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let store = x.spec.store
+    let a = x.spec.consumer
+    let id = a.id
+    let base = "$store.artifacts"
+    let dir = "$store.jobs/$id"
+    if std.sys.Fs.exists("$store/$id.json")? || !owner_dir(dir)? { return .None }
+    if !std.sys.Fs.exists(base)? { std.sys.Fs.create_dir_mode(base, 448)? }
+    if !owner_dir(base)? { return .None }
+    let body = std.json.encode(x)
+    if body.len() > 1572864 { return .None }
+    let root = "$base/$id/${hash(std.bytes.of_str(body))}"
+    std.sys.Fs.create_dir_mode("$base/$id", 448)?
+    std.sys.Fs.create_dir_mode(root, 448)?
+    work_write("$root/output.md", std.bytes.of_str("SATORI_OUTPUT"))?
+    save_event(root, "input", body)?
+    save_event(dir, "assignment", std.json.encode(a))?
+    std.sys.Fs.create_dir_mode("$dir/job", 448)?
+    let result = workspace_call(["work", "prepare", root.clone(), "$dir/assignment.json", "$dir/job", "native", "${x.batch.items[1].expires}"])?
+    if result.is_empty() { return .None }
+    saved_job(store, id)?
+}
+
+fn reserve_transfer(dir: str, d: Delivery, x: TransferInput, terms: CodingTerms) -> Option<str>
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let lock = std.sys.Fs.open(dir, .Read)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
+    if std.sys.Fs.exists("$dir/stop")? || std.sys.Fs.exists("$dir/conclusion.json")? ||
+        std.sys.Fs.exists("$dir/finished.json")? || std.sys.Fs.exists("$dir/attempt-1.json")? ||
+        std.sys.Fs.exists("$dir/result-1.json")? || !input_current(x)? { return .None }
+    let job = d.job
+    let fd = std.sys.Fs.open(job, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd, .Exclusive)?
+    if !coding_unused(d)? || std.sys.Fs.exists("$job/coding-consent.json")? || std.sys.Fs.exists("$job/cancelled.json")? ||
+        fingerprint("$job/packet.json")? != terms.packet || packet_inventory("$job/delivery", d.assignment)? != d.manifest ||
+        !assignment_current(d.root, d.assignment)? || std.sys.Fs.exists("${x.spec.store}/${d.assignment.id}.json")? ||
+        now_s() + 80 >= terms.expires { return .None }
+    let consent = CodingConsent { terms: terms.clone(), reviewed: x.run.clone(), approved_at: now_s() }
+    if !derived_matches(d, consent, false)? { return .None }
+    save_event(dir, "attempt-1", std.json.encode(x.batch.items[1]))?
+    let body = std.json.encode(consent)
+    save_event(job, "coding-consent", body)?
+    .Some(hash(std.bytes.of_str(body)))
+}
+
+fn consume_transfer(store: str, batch: BatchPlan, key: str, plan: TurnPreview) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let dir = "$store.batches/$key"
+    let item = batch.items[1]
+    let id = item.id
+    if std.sys.Fs.exists("$dir/stop")? { return end_reason(dir, batch, "stop before reservation", id, false)? }
+    let .Some(x) = transfer_input(store, key)? else { return end_reason(dir, batch, "transfer input changed", id, false)? }
+    if x.reference.text.len() > x.spec.cap { return end_reason(dir, batch, "transfer exceeds byte limit", id, false)? }
+    let .Some(page) = menu_snapshot(store, "")? else { return false }
+    if page.rows.len() >= 64 || now_s() + 80 >= item.expires { return end_reason(dir, batch, "transfer admission held", id, false)? }
+    let .Some(d) = prepare_consumer(x)? else { return false }
+    let packet = fingerprint("${d.job}/packet.json")?
+    let route = plan.route
+    let .Some(t) = coding_terms(d, packet, route.model, route.harness, item.expires, transfer_policy(), x.producer.terms.resources)? else { return false }
+    let .Some(consent) = reserve_transfer(dir, d, x, t)? else {
+        return end_reason(dir, batch, if std.sys.Fs.exists("$dir/stop")? { "stop before reservation" } else { "transfer admission held" }, id, false)?
+    }
+    send("Conditional reference ${x.parent} -> $id | ${x.reference.digest} | one reserved turn")?
+    if invoke_supervisor(plan, d, consent)? is .None {
+        return end_reason(dir, batch, "submission unresolved; inspect saved job", id, false)?
+    }
+    if !job_result(store, d, true)? { return end_reason(dir, batch, "registration incomplete", id, false)? }
+    let result = batch_result(dir, 1, store, item, d, consent, id) ?? "inspect"
+    save_event(dir, "result-1", std.json.encode(result))?
+    send("Batch $id | $result")?
+    if result == "inspect" { return end_reason(dir, batch, "return needs inspection", id, false)? }
+    if result == "failed" { return end_reason(dir, batch, "text mismatch; policy stopped", id, false)? }
+    end_reason(dir, batch, "attempt limit reached", "", true)?
+}
+
+fn menu_transfer(store: str, name: str, expected: str) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    if route_policy(store)? != "default" || (batch_route(store) ?? .None) is .None {
+        send("Conditional transfer requires the saved default Codex subscription route. No routing override.")?
+        return true
+    }
+    let .Some(view) = schedule_view(store, name)? else { return true }
+    if view.digest != expected { send("Backlog changed. Refresh.")?; return true }
+    send("One conditional transfer | two attempts | no other backlog jobs. Use H then I instead to review before sharing.")?
+    let .Some(id) = menu_input("Ready producer ID with text gate")? else { return false }
+    let eligible = false
+    for row in view.rows {
+        if row.id == id && row.gate == "text" && row.status == "ready" && row.after.is_empty() { eligible = true }
+    }
+    if !eligible { send("Choose a ready independent text-gated job. Use T for checks.")?; return true }
+    let .Some(d) = batch_ready(store, id)? else { return true }
+    if d.assignment.version != "satori-assignment-v3" || std.sys.Fs.exists("$store.jobs/$id/transfer-run.json")? {
+        send("Need a fresh single-file producer.")?
+        return true
+    }
+    let .Some(body) = contract_body(store, id)? else { return true }
+    let fields: Vec<str> = []
+    for prompt in ["New consumer ID", "Consumer objective", "Consumer constraints", "Consumer acceptance",
+        "Maximum bytes to forward (1-16384)", "Window in minutes (3-10, includes confirmation and queue time)"] {
+        let .Some(value) = menu_input(prompt)? else { return false }
+        if !order_text(value) { send("Cancelled.")?; return true }
+        fields.push(value.clone())
+    }
+    let child = fields[0]
+    let cap = scope_expiry(fields[4])
+    let minutes = scope_expiry(fields[5])
+    let consumer = WorkAssignment { version: "conditional-reference-v1", id: child.clone(),
+        objective: fields[1].clone(), constraints: fields[2].clone(), acceptance: fields[3].clone(),
+        file: "output.md", base: file_revision("output.md", hash(std.bytes.of_str("SATORI_OUTPUT"))), check: "manual-review-only-v1" }
+    if !valid_assignment(consumer) || cap < 1 || cap > 16384 || minutes < 3 || minutes > 10 ||
+        std.sys.Fs.exists("$store.jobs/$child")? || std.sys.Fs.exists("$store/$child.json")? ||
+        std.sys.Fs.exists("$store.checks/$child.json")? || std.sys.Fs.exists("$store.artifacts/$child")? {
+        send("Need unused consumer ID, valid fields, byte ceiling and window.")?
+        return true
+    }
+    for row in view.rows { if row.id == child { send("Consumer ID already scheduled.")?; return true } }
+    let .Some(page) = menu_snapshot(store, "")? else { return true }
+    if page.rows.len() > 62 { send("Need room for two reviews.")?; return true }
+    send("Producer $id: ${review_quote(d.assignment.objective)} | ${review_quote(d.assignment.constraints)} | ${review_quote(d.assignment.acceptance)}")?
+    let .Some(plan) = preview_turn(store, d, now_s() + minutes * 60)? else { return true }
+    let spec = TransferSpec { store: store.clone(), consumer: consumer.clone(), cap: cap.to_u64(),
+        route: plan.route.clone(), profile: fingerprint(plan.route.profile)?, script: plan.script.clone(),
+        instructions: task_instructions(consumer), home: plan.home.clone(), bin: plan.bin.clone() }
+    let rules = hash(std.bytes.of_str(body))
+    let first = BatchItem { id: id.clone(), plan: plan.reviewed.clone(), rules: rules.clone(), expires: plan.expiry }
+    let second = BatchItem { id: child.clone(), plan: hash(std.bytes.of_str(std.json.encode(spec))), rules: rules.clone(), expires: plan.expiry }
+    let brief = RunObjective { version: "objective-v1", question: consumer.objective.clone(),
+        criterion: consumer.acceptance.clone(), required: [id.clone(), child.clone()] }
+    let batch = BatchPlan { version: "conditional-batch-v1", mode: "stop", objective: .Some(move brief),
+        items: [first.clone(), second.clone()], schedule: .Some(view.clone()), window: .None, attempt_limit: .None }
+    send("UNSEEN TEXT: you will NOT review $id before sharing its entire replacement with $child. It may contain original material.")?
+    send("Up to $cap bytes, no truncation. Only draft text and digest as reference; no notes or claims. Checks are not a privacy or correctness guarantee.")?
+    send("Consumer: ${review_quote(std.json.encode(consumer))}\nSource: SATORI_OUTPUT\nInstructions: ${spec.instructions}")?
+    send("Shared checks (producer must pass): ${review_quote(body)}")?
+    send("Same Codex subscription, model ${plan.route.model} and resource limits shown above. Two turns maximum by Unix ${plan.expiry}; 80 seconds must remain per turn.")?
+    send("No extra charges, credits, fallback, retry, tools, execution, merge or automatic keep. Usage may remain unresolved. H then S stops future background reservations.")?
+    let .Some(grant) = menu_input("Type transfer $id $child to authorize this one conditional disclosure and consumer turn")? else { return false }
+    if grant != "transfer $id $child" { send("Cancelled. Neither turn sent.")?; return true }
+    let .Some(allow) = menu_input("Type allow $id to attest for the producer")? else { return false }
+    if allow != "allow $id" { send("Cancelled. Neither turn sent.")?; return true }
+    let .Some(start) = menu_input("Type start 2 or detach 2, otherwise cancel")? else { return false }
+    if start != "start 2" && start != "detach 2" { send("Cancelled. Neither turn sent.")?; return true }
+    let .Some(current) = schedule_view(store, name)? else { return true }
+    if std.json.encode(current) != std.json.encode(view) || !batch_current(store, d, first, plan, id)? ||
+        now_s() + 160 >= plan.expiry || !transfer_environment(spec)? {
+        send("Preview changed or too little time left. Nothing sent.")?
+        return true
+    }
+    run_batch(store, batch, [d.clone()], [plan.clone()], start == "detach 2", .Some(move spec))?
+}
+
+fn show_transfer(store: str, key: str, run: BatchSnapshot) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(spec) = read_grant(store, run.plan, key)? else { send("Unverified conditional grant. Inspect records.")?; return }
+    let id = spec.consumer.id
+    send("Conditional grant $key | ${run.rows[0].id} -> $id | ceiling ${spec.cap} bytes | no implied keep")?
+    if run.rows[1].status == "not_started" { send("No consumer reservation recorded.")?; return }
+    if !(show_delivery(store, id, key) ?? false) {
+        send("Delivery unconfirmed. Inspect J; no automatic retry.")?
+    }
+}
+
+fn show_delivery(store: str, id: str, key: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(d) = saved_job(store, id)? else { return false }
+    let .Some(link) = frozen_transfer(d)? else { return false }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow("${d.job}/coding-consent.json", 32768)?
+    let c = std.json.decode_bytes<CodingConsent>(raw.view_of()) ?? return false
+    if link.run != key || !derived_matches(d, c, false)? { return false }
+    send("Derived reference ${link.reference.digest} | ${link.reference.text.len()} bytes | payload ${c.terms.payload}")?
+    let data = std.sys.Fs.read_regular_bounded_nofollow("${d.job}/guard-seal.json", 4096)?
+    let seal = std.json.decode_bytes<TransferSeal>(data.view_of()) ?? return false
+    if seal.account != link.account || seal.frame.payload != c.terms.payload ||
+        inspect_live(store, d, fingerprint("${d.job}/packet.json")?, 1048576)? is .None { return false }
+    send("Consumer result recorded. Check actual use of the reference before adoption.")?
+    true
+}

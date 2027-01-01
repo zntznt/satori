@@ -77,7 +77,7 @@ fn local_copy(store: str, id: str, token: str, runtime: str, mode: str) -> u8
         let bytes = std.sys.Fs.read_regular_bounded_nofollow("${e.job}/delivery/source/src/terminal.blood", 131072)?
         let source = bytes.to_str() ?? return invalid("invalid source", true)?
         let prompt = wording_prompt(b)
-        let task = AdapterTask { context: .None, revision: .None, assignment: b.assignment.clone(), source: source.clone() }
+        let task = AdapterTask { transfer: .None, context: .None, revision: .None, assignment: b.assignment.clone(), source: source.clone() }
         let dir = "$store/.history/.local-copy-${b.request}"
         let parent = ""
         if status || retry {
