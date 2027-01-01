@@ -82,6 +82,7 @@ fn coding_terms(d: Delivery, packet: str, model: str, harness: str, expires: i64
     }
     if live_once(policy) && (!coding_order(d.assignment) || resources is .None) { return .None }
     if !identifier(model) || harness.len() > 4096 || expires > d.deadline { return .None }
+    if implementation_order(d.assignment) && policy != "coding-v4-contained-once-no-extra-charges" { return .None }
     if transfer_child(d.assignment) != (policy == transfer_policy()) { return .None }
     let .Some(task) = guarded_task(d)? else { return .None }
     let binary = harness_identity(harness)?

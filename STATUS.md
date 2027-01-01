@@ -3,7 +3,16 @@
 **Objective:** Leave one bounded engineering decision with Satori and return
 to useful progress, evidence and the smallest decision still needing a person.
 
-**Release:** [Decision-first return](docs/live-codex.md#return-to-an-objective)
+**Release:** [Recommendation to change](docs/decision-to-change-plan.md).
+[Operator instructions](docs/live-codex.md#implement-one-recommendation).
+H → M prepares a real terminal edit from one selected kept recommendation.
+D1 reopens a registered implementation; T previews verification, P previews
+detached preparation. The destination is recorded before Git writes.
+68 offline tests passed. An isolated real Git worktree was prepared using
+synthetic comparison results, not a verified live implementation. The
+owner must still judge the change against the selected behavior.
+
+**Foundation:** [Decision-first return](docs/live-codex.md#return-to-an-objective)
 on top of [conditional transfer](docs/conditional-transfer-plan.md) and
 [unattended objectives](docs/backlog-workspace-plan.md). See the
 [charter](docs/charter.md) and [development rules](AGENTS.md).
@@ -90,5 +99,7 @@ after a reservation. This is not recovery from an interrupted controller.
 
 ## Next action
 
-On the next separately authorized assignment, compare setup, interruptions,
-correction and return effort. No existing run authorizes new turns or adoption.
+Investigate whether the background summary obscures a stopped controller
+in a mixed list. Review the recommendation before selecting any edit.
+The investigation is not an implementation grant. Compare actual behavior
+before and after; existing terminal checks alone do not decide this case.

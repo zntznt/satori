@@ -1,0 +1,35 @@
+namespace satori
+
+// A run can have several independent implementations. Bind each shortcut
+// to the displayed registration, never a fresh ordinal or a matching title.
+fn implementation_returns(store: str, key: str) -> Vec<Registration>
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let rows: Vec<Registration> = []
+    let .Ok(entries) = workspace_registry(store)? else {
+        send("Cannot list implementation reviews. Inspect the workspace.")?
+        return []
+    }
+    for e in entries {
+        if e.job != "$store.jobs/${e.id}/job" { continue }
+        let .Some(d) = (saved_job(store, e.id) ?? .None) else { continue }
+        if !implementation_order(d.assignment) { continue }
+        let .Some(origin) = (implementation_origin(d, false) ?? .None) else { continue }
+        if origin.run != key { continue }
+        rows.push(e.clone())
+        send("[D${rows.len()}] Review implementation ${e.id} from ${origin.input.parent} | ${d.assignment.file}")?
+    }
+    move rows
+}
+
+fn open_implementation_return(store: str, shown: Registration) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    loop {
+        let .Some(page) = menu_snapshot(store, shown.id)? else { return true }
+        let .Some(entry) = page.entry else { return true }
+        let .Some(item) = page.selected else { return true }
+        if entry.job != shown.job || entry.revision != shown.revision { send("Review changed. Refresh.")?; return true }
+        let action = menu_detail(store, item, entry)?
+        if action == "quit" { return false }
+        if action == "back" { return true }
+    }
+}

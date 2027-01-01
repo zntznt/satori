@@ -175,10 +175,10 @@ fn build_recipe_plan(d: Delivery, review: str, proposal: str, recipe: Verificati
     })
 }
 
-// No Process capability, no store writes and no grant. The registered
-// review is the only source of project/target and replacement identity.
+// Implementation orders also inspect the trusted checkout through Git.
+// No candidate execution, store writes during preview or execution grant.
 fn preview_verification(store: str, id: str, path: str, expected: str, dest: str, grant: str, tools: str, automatic: bool, json: bool) -> u8
-    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
     if !identifier(id) || !plain_file(path)? { return invalid("expected review ID and regular owner recipe", json)? }
     let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 16384)?
     let decoded = try std.json.decode_bytes<VerificationRecipe>(raw.view_of())
@@ -204,6 +204,11 @@ fn preview_verification(store: str, id: str, path: str, expected: str, dest: str
     let .Some(check) = inspect_locked(store, job, 4096)? else { return invalid("review unavailable", json)? }
     if check.revision != entry.revision || check.view.base_state != "current" ||
         hash(packet.view_of()) != fingerprint("$job/packet.json")? { return invalid("review changed", json)? }
+    // Shared by planning, scheduling, staging and recording. An unchanged
+    // target alone cannot attest the original checkout or the owner's keep.
+    if implementation_order(d.assignment) && !(implementation_current(d) ?? false) {
+        return invalid("expected a current kept recommendation and its original clean Git revision", json)?
+    }
     let .Some(plan) = (recipe_plan(d, entry.revision, check.view.review.proposal, r, hash(raw.view_of())) ?? .None) else {
         return invalid("check declared files, overlaps, links, size limits and current target", json)?
     }

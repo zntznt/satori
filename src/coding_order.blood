@@ -1,7 +1,7 @@
 namespace satori
 
 // The scope is one explicitly named input, never the surrounding checkout.
-fn coding_order(a: WorkAssignment) -> bool { a.version == "satori-assignment-v3" || transfer_child(a) || bound_order(a) || hosted_revision(a) }
+fn coding_order(a: WorkAssignment) -> bool { a.version == "satori-assignment-v3" || transfer_child(a) || bound_order(a) || implementation_order(a) || hosted_revision(a) }
 
 fn coding_file(file: str) -> bool {
     if file.len() > 512 || !clean_location("/$file") { return false }

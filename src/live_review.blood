@@ -28,6 +28,10 @@ fn live_terms(d: Delivery, packet: str) -> Option<LiveTerms>
         let task = AdapterTask { transfer: .None, context: .Some(c.clone()), assignment: a.clone(), source: "SATORI_OUTPUT", revision: .None }
         if hash(std.bytes.of_str(task_body(task))) != t.payload { return .None }
     }
+    if implementation_order(a) {
+        let .Some(task) = implementation_task(d, false)? else { return .None }
+        if hash(std.bytes.of_str(task_body(task))) != t.payload { return .None }
+    }
     if hosted_revision(a) {
         let .Some(r) = frozen_revision(job)? else { return .None }
         let .Some(source) = coding_source("$job/delivery/source", "target.txt")? else { return .None }
@@ -77,6 +81,12 @@ fn inspect_live(store: str, d: Delivery, packet: str, limit: u64) -> Option<Insp
         let .Some(c) = frozen_inputs(d, false)? else { return .None }
         if objective_input(a) { view.usage.push("\nSource run: ${frozen_origin(d)?}") }
         for part in c { view.usage.push("\nInput: kept ${part.parent} | review ${part.review} | SHA-256 ${part.digest}") }
+    }
+    if implementation_order(a) {
+        let .Some(origin) = implementation_origin(d, false)? else { return .None }
+        let part = origin.input
+        view.usage.push("\nSource run: ${origin.run} | target HEAD ${origin.head}")
+        view.usage.push("\nKept recommendation: ${part.parent} | review ${part.review} | SHA-256 ${part.digest}")
     }
     if transfer_child(a) {
         let .Some(link) = frozen_transfer(d)? else { return .None }

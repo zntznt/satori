@@ -63,6 +63,11 @@ and act on the exact draft. Use **I** to preview the ordered inputs and
 [pass the required kept drafts to a follow-up](docs/live-codex.md#pass-a-whole-objective-to-the-next-worker)
 without retyping the sources or their IDs.
 
+**Implement a recommendation:** From the run, use **M** to
+[turn one selected, kept result into a terminal edit](docs/live-codex.md#implement-one-recommendation).
+**D1** reopens its returned change. Verification and detached Git preparation
+are separate decisions.
+
 **Run later:** In **W**, enter `480 3600` for an [eight-hour batch window
 with a one-hour delay](docs/live-codex.md#batch-window-and-delayed-start).
 Review the named jobs and choose `detach N` to close the terminal.

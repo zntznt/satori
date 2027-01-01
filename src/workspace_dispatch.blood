@@ -34,6 +34,10 @@ fn menu_dispatch(store: str, d: Delivery, policy: str) -> bool
 
 fn dispatch_turn(store: str, d: Delivery, policy: str, reviewer: Option<Registration>) -> bool
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    if implementation_order(d.assignment) && (!policy.is_empty() || !(implementation_current(d) ?? false)) {
+        send("Need the original clean checkout, current recommendation and standard dispatch. Nothing sent.")?
+        return true
+    }
     let .Some(plan) = preview_turn(store, d, now_s() + 600)? else { return true }
     let bin = plan.bin
     let source = plan.source
@@ -51,6 +55,13 @@ fn dispatch_turn(store: str, d: Delivery, policy: str, reviewer: Option<Registra
             send("Review or reviewer changed. Nothing sent.")?
             return true
         }
+    }
+    if implementation_order(d.assignment) && !(implementation_current(d) ?? false) {
+        send("Implementation origin or checkout changed. Nothing sent.")?
+        return true
+    }
+    if implementation_order(d.assignment) && !(implementation_profile(d) ?? false) {
+        send("Terminal verification profile unavailable. Nothing sent.")?; return true
     }
     let .Some(consent) = submit_turn(plan, d)? else { return true }
     if reviewer is .Some(_) {
@@ -140,7 +151,8 @@ fn preview_turn(store: str, d: Delivery, until: i64) -> Option<TurnPreview>
     }
     let t = field(v, "terms")
     let .Some(source) = coding_source("$job/delivery/source", "target.txt")? else { return .None }
-    let .Some(task) = (adapter_task(d) ?? .None) else {
+    let task_preview = if implementation_order(d.assignment) { implementation_task(d, true)? } else { adapter_task(d)? }
+    let .Some(task) = task_preview else {
         send("Source, revision feedback or parent evidence changed. Nothing sent.")?
         return .None
     }

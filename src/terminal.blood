@@ -342,19 +342,34 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     send("Worker claim (unverified): ${review_quote(view.unverified_evidence)}\nPacket and proposal integrity checked. No code execution or merge authorized.")?
     let local_checks = text_panel(store, entry) ?? "Text rules unavailable."
     if !local_checks.is_empty() { send(local_checks)? }
-    let finding = read_opinion(store, entry) ?? no_finding("Reviewer unavailable. No usable opinion.")
+    let saved = saved_job(store, entry.id) ?? .None
+    let uses_input = false
+    let implementation = false
+    let origin_current = false
+    let recommendation = ""
+    if saved is .Some(job) {
+        implementation = implementation_order(job.assignment) && job.job == entry.job
+        uses_input = bound_order(job.assignment) || implementation
+        if implementation {
+            if (implementation_origin(job, false) ?? .None) is .Some(origin) {
+                send("Implementation of ${origin.input.parent} | run ${origin.run} | target HEAD ${origin.head}\nRecommendation ${origin.input.digest} | V shows the frozen text and diff.")?
+                recommendation = comparison_lines("Recommendation", origin.input.text)
+                origin_current = implementation_current(job) ?? false
+            }
+            if !origin_current { send("Recommendation or target not confirmed current. Inspect the source run before proceeding.")? }
+        }
+    }
+    let finding = if implementation { no_finding("") }
+        else { read_opinion(store, entry) ?? no_finding("Reviewer unavailable. No usable opinion.") }
     let advisory = finding.panel
     let guide = actionable(finding) && row.health == "current" && row.attention == "needs_review" &&
         view.launch == "contained_codex" && entry.job == "$store.jobs/${entry.id}/job" &&
         identifier("${entry.id}-rev") && !std.sys.Fs.exists("$store.jobs/${entry.id}-rev")? &&
         !std.sys.Fs.exists("$store/${entry.id}-rev.json")?
     if !advisory.is_empty() { send(advisory)? }
-    let can_bind = row.health == "current" && item.state.disposition == "keep_draft" &&
+    let can_bind = !implementation && row.health == "current" && item.state.disposition == "keep_draft" &&
         !item.state.retired && !item.state.deferred && (view.launch == "contained_codex" || view.launch == "deepseek_api") &&
         entry.job == "$store.jobs/${entry.id}/job"
-    let saved = saved_job(store, entry.id) ?? .None
-    let uses_input = false
-    if saved is .Some(job) { uses_input = bound_order(job.assignment) }
     let ask = view.launch != "deepseek_api" && !uses_input && row.health == "current" && row.attention == "needs_review" &&
         (can_ask_opinion(store, entry) ?? false)
     let can_loop = ask && view.launch == "contained_codex" && entry.job == "$store.jobs/${entry.id}/job" &&
@@ -373,6 +388,15 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
                 !item.state.deferred && !item.state.retired && item.state.disposition != "request_changes" &&
                 row.integration is .None && !view.change.truncated
         } else { send("Verification queue unavailable. Inspect local records.")? }
+    }
+    let attempted = implementation && (preparation_attempt(store, entry) ?? true)
+    let prepare = implementation && !attempted && !info.checks.is_empty() && origin_current && row.health == "current" &&
+        item.state.disposition == "keep_draft" && !item.state.retired && !item.state.deferred &&
+        row.integration is .None && !view.change.truncated
+    if implementation {
+        verify_now = verify_now && origin_current && info.checks.is_empty()
+        if verify_now { send("No recorded comparison. Inspect V before authorizing T. Judge acceptance separately.")? }
+        else if prepare { send("Inspect check results against acceptance. P rechecks eligibility before preparation.")? }
     }
     if row.followup is .Some(_) { send(followup_line(row.followup))? }
     if row.progress is .Some(_) || row.execution is .Some(_) { send(progress_line(row))? }
@@ -397,6 +421,7 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     if guide { send("[G] Prepare revision from reviewer finding (local only)")? }
     if ask { send("[A] Ask reviewer (one Codex turn, separate confirmation)")? }
     if can_loop { send("[L] Review and conditionally revise (preview both turns)")? }
+    if prepare { send("[P] Preview detached preparation (requires passed checks and separate permission)")? }
     if verify_now { send("[T] Preview isolated terminal check (separate confirmation)")? }
     send("[V] Full change  [E] Evidence  [F] References  [H] History  [R] Refresh  [B] Back  [Q] Quit")?
     let .Some(choice) = menu_input("Choose action")? else { return "quit" }
@@ -419,6 +444,8 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
         let result = try ask_opinion(store, entry, false)
         if result is .Err(_) { send("Reviewer unavailable. Inspect the reservation before acting.")? }
         else if result is .Ok(keep) { if !keep { return "quit" } }
+    } else if prepare && (choice == "p" || choice == "P") {
+        menu_prepare_change(store, entry) ?? send("Preparation not confirmed. Inspect the destination and tracking before acting.")?
     } else if verify_now && (choice == "t" || choice == "T") {
         menu_verify_now(store, entry, item.state, "")?
     } else if choice == "h" || choice == "H" {
@@ -432,6 +459,7 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
         let result = show_references(item.state, false)?
         if result != 0 { return "back" }
     } else if choice == "v" || choice == "V" {
+        if !recommendation.is_empty() { send(recommendation)? }
         if !menu_change(view.change)? { return "quit" }
     } else if choice == "e" || choice == "E" {
         let r = view.review

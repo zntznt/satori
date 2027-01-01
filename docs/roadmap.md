@@ -5,6 +5,13 @@ for the current implementation and next action. Earlier work orders and pilot
 checkpoints below preserve history, not standing instructions to repeat them.
 Their evidence and permission boundaries still apply.
 
+## From a recommendation to a change
+
+[Release criteria](decision-to-change-plan.md) · [Operator path](live-codex.md#implement-one-recommendation).
+Select one kept recommendation, bind a real target and review the
+result before comparison or separate worktree preparation. The terminal
+pilot reuses existing Git and execution gates.
+
 ## Decision-first return
 
 [Reopen a run](live-codex.md#return-to-an-objective) to see pending decisions,

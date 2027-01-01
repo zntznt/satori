@@ -3,7 +3,7 @@
 set -euo pipefail
 shopt -s inherit_errexit
 umask 077
-export PATH=/usr/bin:/bin
+export PATH=/usr/bin:/bin GIT_OPTIONAL_LOCKS=0
 cd "$(dirname "$(realpath -e "$0")")/.."
 die() { echo "prepare-terminal: $*" >&2; exit 2; }
 sha() { sha256sum | cut -d' ' -f1; }

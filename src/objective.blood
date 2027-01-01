@@ -321,7 +321,8 @@ fn objective_panel(store: str, key: str) -> bool
         }
         let lead = objective_note(dir, "lead") ?? "unreadable lead"
         if !lead.is_empty() { send("Separate lead (not a verdict or grant): $lead")? }
-        let options = "Review number | [I] Prepare follow-up locally"
+        let changes = implementation_returns(store, key) ?? { send("Implementation reviews unavailable. Inspect J.")?; [] }
+        let options = "Review number | [I] Prepare follow-up locally  [M] Implement one recommendation"
         if transfer { options.push("  [C] Compare drafts") }
         if lead.is_empty() { options.push("  [L] Record lead") }
         if background && !stopped && !finished { options.push("  [S] Stop background") }
@@ -339,7 +340,19 @@ fn objective_panel(store: str, key: str) -> bool
         if choice == "e" || choice == "E" { evidence = !evidence; continue }
         if choice == "b" || choice == "B" { return true }
         if choice == "q" || choice == "Q" { return false }
-        if choice == "i" || choice == "I" {
+        if choice == "m" || choice == "M" {
+            let keep = menu_implementation(store, key, run, revisions) ?? {
+                send("Implementation action unconfirmed. Inspect J before any further action.")?
+                true
+            }
+            if !keep { return false }
+        } else if choice.starts_with("d") || choice.starts_with("D") {
+            let .Some(index) = menu_index(choice[1..choice.len()].clone(), changes.len()) else {
+                send("Choose a displayed implementation review.")?
+                continue
+            }
+            if !open_implementation_return(store, changes[index])? { return false }
+        } else if choice == "i" || choice == "I" {
             let keep = objective_followup(store, key, run, revisions) ?? {
                 send("Unable to verify inputs or save follow-up. Inspect saved jobs before retrying.")?
                 true

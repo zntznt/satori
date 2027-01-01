@@ -9,6 +9,7 @@ fn flash_body(task: AdapterTask) -> str {
 // A separate paid admission, never an automatic fall-through from Codex.
 fn flash_policy(store: str, d: Delivery) -> Option<SpendPolicy>
     needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if implementation_order(d.assignment) { return .None }
     let .Some(p) = spend_policy("$store.spend")? else { return .None }
     if !p.jobs.contains(d.assignment.id) || p.expires <= now_s() + 80 { return .None }
     let .Some(choice) = route_decision(store, d, WorkspaceCodex { model: "", harness: "", profile: "" })? else { return .None }

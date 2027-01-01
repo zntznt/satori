@@ -74,7 +74,7 @@ fn route_decision(store: str, d: Delivery, base: WorkspaceCodex) -> Option<Route
         if !result.provider.is_empty() { continue }
         let name = "${rule.provider}/${rule.model}"
         if !rule.jobs.is_empty() && !rule.jobs.contains(a.id) { result.reasons.push("$name: job not listed"); continue }
-        if !rule.capabilities.contains(kind) { result.reasons.push("$name: no $kind capability"); continue }
+        if !rule.capabilities.contains(kind) || (implementation_order(a) && !rule.capabilities.contains("reference")) { result.reasons.push("$name: no $kind capability"); continue }
         if rule.provider != "codex" {
             result.reasons.push("$name: separate opt-in required or unavailable; automatic paid routes disabled")
             continue

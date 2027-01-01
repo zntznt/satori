@@ -131,7 +131,7 @@ fn menu_saved_job(store: str, id: str) -> bool
         if (saved_status(d.job) ?? "") == "closed_without_answer" {
             return menu_recovery(store, d)?
         }
-        if !bound_order(a) && std.sys.Fs.exists("$store/$id.json")? && std.sys.Fs.exists("${d.job}/guard-end.json")? {
+        if !implementation_order(a) && !bound_order(a) && std.sys.Fs.exists("$store/$id.json")? && std.sys.Fs.exists("${d.job}/guard-end.json")? {
             return offer_revision(store, d)?
         }
         return true
@@ -158,9 +158,13 @@ fn menu_saved_job(store: str, id: str) -> bool
     if std.sys.Fs.exists("$parent/$id/continuation.json")? {
         return menu_successor(store, id)?
     }
-    let can_select = check_source(a.file)
+    if implementation_order(a) {
+        if !(implementation_current(d) ?? false) { send("Recheck the kept input, clean checkout and verification recipe. Dispatch blocked.")?; return true }
+        send("Implementation | one real source file and one kept recommendation. No permission inherited.")?
+    }
+    let can_select = !implementation_order(a) && check_source(a.file)
     if can_select { send("[P] Dispatch with a saved exact-edit policy (Codeboy)")? }
-    let can_check = a.file == "src/terminal.blood"
+    let can_check = !implementation_order(a) && a.file == "src/terminal.blood"
     if can_check { send("[V] Dispatch with one conditional message check (Codeboy)")? }
     let .Some(choice) = menu_input("[D] Review Codex dispatch  [B] Back")? else { return false }
     if can_select && (choice == "p" || choice == "P") { return menu_dispatch(store, d, "exact-edit-v1")? }

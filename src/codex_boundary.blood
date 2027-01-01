@@ -37,12 +37,12 @@ fn refresh_route(plan: str, cutoff: i64, d: Delivery) -> Option<str>
 
 // Only the independent live entry point can request a send.
 fn seal_codex(args: Vec<str>) -> Option<str>
-    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
     codex_boundary(args, false)?
 }
 
 fn codex_boundary(args: Vec<str>, live: bool) -> Option<str>
-    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
     let setup_start = std.sys.Clock.now()
     let dir = args[1]
     let key = args[2]
@@ -60,6 +60,7 @@ fn codex_boundary(args: Vec<str>, live: bool) -> Option<str>
     let packet = try std.json.decode_bytes<Delivery>(raw.view_of())
     let .Ok(d) = packet else { return .None }
     if d.job != dir || hash(raw.view_of()) != g.packet { return .None }
+    if implementation_order(d.assignment) && (!live || !implementation_current(d)?) { return .None }
     let cutoff = guard_inputs(d, g, args[3], args[4], live)?
     if cutoff < 1 { return .None }
     std.sys.Fs.lock(lock, .Unlock)?
@@ -79,6 +80,7 @@ fn codex_boundary(args: Vec<str>, live: bool) -> Option<str>
     if guard_state(dir, g.packet)? != "closing" || fingerprint("$dir/coding-guard.json")? != key ||
         fingerprint("$dir/packet.json")? != g.packet || packet_inventory("$dir/delivery", d.assignment)? != d.manifest ||
         guard_inputs(d, g, args[3], args[4], live)? != cutoff || std.sys.Fs.exists("$dir/guard-seal.json")? { return .None }
+    if implementation_order(d.assignment) && !implementation_current(d)? { return .None }
     let .Some(task) = guarded_task(d)? else { return .None }
     let payload = hash(std.bytes.of_str(task_body(task)))
     let consent = std.sys.Fs.read_regular_bounded_nofollow("$dir/coding-consent.json", 32768)?

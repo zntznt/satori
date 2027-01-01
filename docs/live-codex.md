@@ -167,6 +167,43 @@ inputs first, use **H → I** after keeping the drafts instead.
    automatically. If delivery is uncertain, inspect **J**; a reservation
    counts even without a result. Unused slots cannot be reused.
 
+### Implement one recommendation
+
+Use this when one specific recommendation should inform a real source
+edit, rather than another Markdown response. The first supported target
+is the installed Satori checkout’s **src/terminal.blood**. Use a trusted,
+clean, committed Git checkout with the installed release, default terminal
+recipe and verification tools. Keep the private workspace outside it.
+
+1. **M → backlog name → H → run number**. Inspect the recommendation
+   by number. It must be required, current, passing, explicitly kept and
+   at most 16,384 bytes. Do not keep it just to enable this command.
+   **B** returns to the run. The whole-objective **I** can still be blocked
+   by other inputs: this action intentionally selects only one.
+2. At the run, **M** asks for a review number. Read the selected text,
+   target and Git revision. Enter a new ID, an optional narrower scope
+   and a lifetime. Confirm to save locally. Neither this nor keeping
+   the recommendation sends work.
+3. **J → implementation ID → D** previews the complete source, assignment
+   and selected reference. Only a separate confirmation can submit one
+   contained subscription turn. A custom route must allow both editing
+   and reference input. Changed Git HEAD, dirty checkout, changed keep
+   or unverified origin can block the action. No fallback or auto-run.
+4. Reopen the run and select the displayed **D1** (or other numbered
+   implementation). Use **V** to compare the frozen recommendation
+   against the proposed change. A worker’s claim is not verification.
+   **T** previews an isolated comparison; check the diff and grant before
+   authorizing any execution. Test the actual desired behavior separately
+   if the recipe does not cover it. Failed checks do not authorize fixes.
+5. If the candidate is worth keeping, record that preference. **P**
+   previews [detached preparation](verification-recipes.md#preparing-a-detached-change)
+   after comparison. It requires passing runtime evidence for this exact
+   plan, unchanged origin, and a separate `prepare ID` confirmation.
+   Satori records the destination before invoking Git. If interrupted,
+   reopen the review, inspect the recorded directory and Git worktrees;
+   a request alone is not a success. Never replay an uncertain attempt.
+   Preparation does not commit, merge, deploy or execute that working copy.
+
 ### Pass a whole objective to the next worker
 
 Open **M → backlog name → H → run number**. **I** at the run level
