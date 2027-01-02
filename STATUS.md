@@ -8,9 +8,10 @@ to useful progress, evidence and the smallest decision still needing a person.
 H → M prepares a real terminal edit from one selected kept recommendation.
 D1 reopens a registered implementation; T previews verification, P previews
 detached preparation. The destination is recorded before Git writes.
-68 offline tests passed. An isolated real Git worktree was prepared using
-synthetic comparison results, not a verified live implementation. The
-owner must still judge the change against the selected behavior.
+The visibility pilot reached local adoption in `1dc66b1`. The installed
+release shows a stopped subtotal even when the affected job falls outside
+the three-row preview. This is one verified terminal edit, not evidence
+of general repository support or unattended adoption.
 
 **Foundation:** [Decision-first return](docs/live-codex.md#return-to-an-objective)
 on top of [conditional transfer](docs/conditional-transfer-plan.md) and
@@ -118,11 +119,28 @@ now separates transport, byte and protocol-event budgets. Offline work
 included a valid response after 3,000 ignored notifications. This does
 not establish that the original implementation would have succeeded.
 
+A fresh implementation job, `subtotal3`, used the kept recommendation
+and unchanged terminal source on `28cafa4`. It returned a proposal after
+854 post-ack frames (851 ignored, 3 meaningful). Both builds passed all
+11 recipe tests. Seven additional mixed-list cases passed in isolation
+and on the installed release. Stop requests and uncertain jobs did not
+increase the subtotal. Independent review found no blocker; the counter
+depends on the controller's current status wording.
+
+The owner authorized verification, detached preparation and adoption
+separately. The prepared file matched the verified candidate. Local Git
+tracking reports merged/exact. The source snapshot is now stale because
+the edit landed. Do not replay earlier attempts. No time savings were
+measured: the recommendation travelled without retyping, but failed
+attempts, fresh grants and manual navigation still demanded attention.
+
 ## Next action
 
-Reopen the kept recommendation and prepare a new assignment at the current
-clean HEAD. Only a fresh, explicit implementation grant may send the complete
-terminal source and selected recommendation. No replay. Inspect the returned
-diff before any separately authorized verification or detached preparation.
-Compare actual mixed-list behavior, including a hidden fourth stopped row,
-a stop request, an uncertain job and a stopped row with a capacity note.
+Reopen the visibility run and distinguish the delivered change from
+outstanding decisions. D1 still says “Review implementation” for the
+merged change. The investigation remains unreviewed, which blocks I
+(reuse of all required inputs), not the delivered edit. The failed
+`subtotal2` attempt remains inspectable. Show what each item affects
+without implicitly accepting a draft, clearing uncertainty or permitting
+a retry. Preserve the distinction between last-checked and current Git
+state.
