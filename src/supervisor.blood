@@ -51,9 +51,17 @@ fn send(frame: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
 
 // Local labels only. Never copy an event, identifier, answer or error into
 // the diagnostic. Only the live coding boundary can persist a failure.
-struct TurnTrace { phase: str, reason: str }
+struct TurnTrace {
+    phase: str, reason: str, policy: StreamPolicy,
+    frames: u64, bytes: u64, events: u64, skipped: u64, elapsed_ms: u64,
+    answer_seen: bool, usage_seen: bool, completion_seen: bool,
+}
 
-fn new_trace() -> TurnTrace { TurnTrace { phase: "write", reason: "io" } }
+fn new_trace() -> TurnTrace {
+    TurnTrace { phase: "write", reason: "io", policy: default_stream_policy(),
+        frames: 0, bytes: 0, events: 0, skipped: 0, elapsed_ms: 0,
+        answer_seen: false, usage_seen: false, completion_seen: false }
+}
 
 fn receive() -> std.json.Value needs { std.sys.Stdio } fails { std.sys.IoError } {
     let trace = new_trace()
@@ -63,12 +71,21 @@ fn receive() -> std.json.Value needs { std.sys.Stdio } fails { std.sys.IoError }
 fn receive_frame(mut trace: TurnTrace) -> std.json.Value needs { std.sys.Stdio } fails { std.sys.IoError } {
     let line = std.bytes.Bytes.new()
     trace.reason = "io"
+    // Setup and acknowledgement have their own bounds. Never read past a
+    // post-ack byte limit, even in the middle of an unterminated frame.
+    let counting = trace.phase == "events"
     while line.len() < 131072 {
+        if counting && trace.bytes >= trace.policy.max_bytes {
+            trace.reason = "byte_limit"
+            return .Null
+        }
         if std.sys.Stdio.read_in_max(mut line, 1)? == 0 {
             trace.reason = if line.is_empty() { "eof" } else { "partial_frame" }
             return .Null
         }
+        if counting { trace.bytes += 1 }
         if line.byte(line.len() - 1) == 10 {
+            if counting { trace.frames += 1 }
             let value = std.json.Value.parse_bytes(line.view_of()) ?? .Null
             trace.reason = if value.is_object() { "protocol" } else { "invalid_frame" }
             return value
@@ -340,6 +357,7 @@ fn read_session(thread: str, allow_absent_meter: bool, mut trace: TurnTrace) -> 
             turn = label(field(field(event, "result"), "turn"), "id")
             break
         }
+        if i == 63 { trace.reason = "ack_limit"; return .None }
         let f = turn_fact(event, thread, allow_absent_meter)
         if f.kind == "skip" { continue }
         size += f.turn.len() + f.kind.len() + f.text.len() + 48
@@ -354,13 +372,26 @@ fn read_session(thread: str, allow_absent_meter: bool, mut trace: TurnTrace) -> 
     let veto = ""
     let ended = false
     let metered = false
-    let limit = early.len() + 512
+    // Early facts were bounded during acknowledgement. Count each new
+    // complete frame once, but charge only non-skips to the event budget.
+    let limit = early.len() + trace.policy.max_frames
     for i in 0..limit {
         // Completion freezes positive evidence. Check only facts already
         // captured while awaiting the acknowledgement; never drain the pipe.
         if ended && i >= early.len() { break }
-        let f = if i < early.len() { early[i].clone() } else { turn_fact(receive_frame(mut trace)?, thread, allow_absent_meter) }
-        if f.kind == "skip" { continue }
+        let f = if i < early.len() { early[i].clone() } else {
+            if trace.events >= trace.policy.max_events { trace.reason = "meaningful_limit"; return .None }
+            let event = receive_frame(mut trace)?
+            if !event.is_object() { return .None }
+            turn_fact(event, thread, allow_absent_meter)
+        }
+        if f.kind == "skip" { trace.skipped += 1; continue }
+        if i >= early.len() { trace.events += 1 }
+        if f.turn == turn {
+            if f.kind == "answer" || f.kind == "answer_limit" { trace.answer_seen = true }
+            if f.kind == "usage" { trace.usage_seen = true }
+            if f.kind == "end" || f.kind == "terminal_failure" { trace.completion_seen = true }
+        }
         if f.kind == "terminal_failure" {
             trace.reason = "completion_invalid"
             if allow_absent_meter && f.turn == turn && !answered && !ended &&
@@ -404,7 +435,7 @@ fn read_session(thread: str, allow_absent_meter: bool, mut trace: TurnTrace) -> 
             answer = f.text.clone()
         } else { return .None }
     }
-    if !ended { trace.reason = "event_limit"; return .None }
+    if !ended { trace.reason = "transport_limit"; return .None }
     .Some(SessionResult { turn: move turn, tokens: usage.tokens.to_u64(), answer: move answer, veto: move veto })
 }
 

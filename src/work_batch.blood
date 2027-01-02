@@ -125,7 +125,7 @@ fn selected_rules(store: str, id: str, rules_id: str, source: str) -> Option<str
 
 fn batch_current(store: str, d: Delivery, item: BatchItem, plan: TurnPreview, rules_id: str) -> bool
     needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
-    if route_policy(store)? != plan.policy_pin { return false }
+    if (stream_policy(d.job) ?? .None) is .None || route_policy(store)? != plan.policy_pin { return false }
     let .Some(current) = batch_ready(store, item.id)? else { return false }
     let .Some(rules) = selected_rules(store, item.id, rules_id, plan.source)? else { return false }
     if rules != item.rules || now_s() + 80 >= item.expires ||

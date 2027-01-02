@@ -129,6 +129,8 @@ fn live_activity(job: str) -> str needs { std.sys.Fs } fails { std.sys.IoError }
     if !note.is_empty() { next.push(" $note") }
     let detail = failure_detail(job, state) ?? "Diagnostic unavailable."
     if !detail.is_empty() { next.push(" $detail") }
+    let stats = stream_stats_text(job) ?? ""
+    if !stats.is_empty() { next.push("\n$stats") }
     "Codex | ${t.terms.model} | ${d.assignment.file} | $state\n$next"
 }
 

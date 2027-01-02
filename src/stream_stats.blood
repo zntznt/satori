@@ -1,0 +1,56 @@
+namespace satori
+
+// Optional observations, never a receipt or a reason to accept or retry a turn.
+// Only counters and booleans cross from the reader. No raw protocol fields.
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct StreamStats {
+    version: str,
+    seal: str,
+    frames: u64,
+    bytes: u64,
+    events: u64,
+    skipped: u64,
+    elapsed_ms: u64,
+    answer_seen: bool,
+    usage_seen: bool,
+    completion_seen: bool,
+    max_frames: u64,
+    max_bytes: u64,
+    max_events: u64,
+}
+
+fn stream_bound(dir: str, seal: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !digest(seal) || fingerprint("$dir/guard-seal.json")? != seal ||
+        fingerprint("$dir/live-turn.json")? != hash(std.bytes.of_str(std.json.encode(seal))) { return false }
+    let key = fingerprint("$dir/coding-guard.json")?
+    live_claim(dir, key)? && sealed_guard(dir, key)?
+}
+
+fn save_stream_stats(dir: str, seal: str, trace: TurnTrace) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists("$dir/guard-end.json")? || !stream_bound(dir, seal)? { return }
+    let s = StreamStats { version: "stream-stats-v1", seal: seal.clone(),
+        frames: trace.frames, bytes: trace.bytes, events: trace.events, skipped: trace.skipped,
+        elapsed_ms: trace.elapsed_ms, answer_seen: trace.answer_seen, usage_seen: trace.usage_seen,
+        completion_seen: trace.completion_seen, max_frames: trace.policy.max_frames,
+        max_bytes: trace.policy.max_bytes, max_events: trace.policy.max_events }
+    save_event(dir, "live-stream", std.json.encode(s))?
+}
+
+// A partially read or rejected frame can leave fewer classified events than
+// received frames. Flags cover the whole turn, including early notifications.
+fn stream_stats_text(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = "$dir/live-stream.json"
+    if !std.sys.Fs.exists(file)? || !plain_file(file)? { return "" }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(file, 1024)?
+    let s = std.json.decode_bytes<StreamStats>(raw.view_of()) ?? return ""
+    let policy = StreamPolicy { version: "stream-policy-v1", max_frames: s.max_frames,
+        max_events: s.max_events, max_bytes: s.max_bytes }
+    if s.version != "stream-stats-v1" || !valid_stream_policy(policy) ||
+        s.frames > s.max_frames || s.events > s.max_events || s.skipped > s.frames ||
+        s.events + s.skipped > s.frames || s.bytes > s.max_bytes ||
+        !stream_bound(dir, s.seal)? { return "" }
+    let text = "Stream (advisory) | ${s.elapsed_ms} ms | post-ack frames ${s.frames}/${s.max_frames}, bytes ${s.bytes}/${s.max_bytes}, meaningful ${s.events}/${s.max_events}, ignored ${s.skipped}"
+    text.push("\nObserved in turn | answer: ${std.json.encode(s.answer_seen)}, usage: ${std.json.encode(s.usage_seen)}, completion: ${std.json.encode(s.completion_seen)}")
+    text
+}

@@ -53,7 +53,7 @@ class Live(unittest.TestCase):
         self.assertEqual(self.cmd[-1], consent)
         self.fake_peer(mode)
 
-    def fake_peer(self, mode, task_id="label", after="pending", before="draft"):
+    def fake_peer(self, mode, task_id="label", after="pending", before="draft", transform=None):
         setup = connection.replies("/work")
         if mode == "quota":
             setup[3]["rateLimits"]["primary"]["usedPercent"] = 97
@@ -88,6 +88,8 @@ class Live(unittest.TestCase):
                           reasoningOutputTokens=0, cachedInputTokens=0)
             events.insert(2, dict(method="thread/tokenUsage/updated",
                                   params=dict(tags, tokenUsage=dict(total=counts, last=counts))))
+        if transform is not None:
+            events = transform(events)
         peer = self.tmp / "scripts/codex-box"
         peer.write_text(f"""#!/usr/bin/python3 -I
 import json, sys, time, os

@@ -87,6 +87,8 @@ fn codex_boundary(args: Vec<str>, live: bool) -> Option<str>
     let decoded = try std.json.decode_bytes<CodingConsent>(consent.view_of())
     let .Ok(c) = decoded else { return .None }
     if hash(consent.view_of()) != g.consent || payload != c.terms.payload { return .None }
+    // Local reader limits never enter the worker payload or confer authority.
+    let .Some(policy) = stream_policy(dir)? else { return .None }
     let request = coding_request(session.id, task)
     let seal = FrameSeal { claim: key.clone(), payload: payload.clone(), request: hash(std.bytes.of_str(request)) }
     let body = if pin.is_empty() { std.json.encode(seal) }
@@ -107,15 +109,19 @@ fn codex_boundary(args: Vec<str>, live: bool) -> Option<str>
         std.sys.Fs.exists("$dir/cancelled.json")? { return .None }
     std.sys.Fs.lock(lock, .Unlock)?
     let trace = new_trace()
+    trace.policy = move policy
+    let reading = std.sys.Clock.now()
     let sent = try send(request)
     if sent is .Err(_) {
         std.sys.Fs.lock(lock, .Exclusive)?
+        trace.elapsed_ms = (std.sys.Clock.now() - reading) / 1000000
         save_failure(dir, seal_key, trace)?
         return .None
     }
     let result = traced_reply(task, session.id, "codex-live", true, mut trace) ?? .None
     std.sys.Fs.lock(lock, .Exclusive)?
     if fingerprint("$dir/guard-seal.json")? != seal_key || !live_claim(dir, key)? { return .None }
+    trace.elapsed_ms = (std.sys.Clock.now() - reading) / 1000000
     let .Some(reply) = result else { save_failure(dir, seal_key, trace)?; return .None }
     let usage = LiveUsage { seal: seal_key.clone(), turn: reply.turn.clone(),
         meter: if reply.tokens == 0 { "unknown" } else { "reported" }, reported_tokens: reply.tokens }
@@ -127,5 +133,9 @@ fn codex_boundary(args: Vec<str>, live: bool) -> Option<str>
     let receipt = live_receipt(dir, key)?
     if receipt.is_empty() { return .None }
     save_event(dir, "live-ready", receipt)?
+    // Preserve the outcome first. Statistics must not gate the handoff.
+    if now_s() + 2 < g.started + 80 {
+        let diagnostic = try save_stream_stats(dir, seal_key, trace)
+    }
     .Some("")
 }

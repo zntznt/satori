@@ -543,6 +543,49 @@ review instead when one job depends on the verdict of another.
    subscription and capacity checks. The batch never retries, approves a
    proposal or applies a change.
 
+### Bound the Codex response stream
+
+For an individual saved job, optionally create
+`STORE.jobs/ID/job/stream-policy.json` before dispatch. Use a private
+regular file with one link, at most 1,024 bytes. Omitting the file uses
+these defaults:
+
+```json
+{
+  "version": "stream-policy-v1",
+  "max_frames": 8192,
+  "max_bytes": 8388608,
+  "max_events": 512
+}
+```
+
+All three limits are positive integers. After the turn acknowledgement,
+every frame counts towards the transport ceiling (at most 32,768 frames)
+and the byte budget (at most 67,108,864 bytes). Ignored progress messages
+do not consume the separate protocol event budget (at most 512 events).
+Keep the settings stable through dispatch. Missing fields, extra keys,
+invalid files or out-of-range limits block the guard before claim.
+
+These settings do not extend the deadline, change pre-acknowledgement
+limits, increase the per-frame or answer-size cap, or grant a turn.
+Reaching a limit without a valid completion does not permit a retry.
+
+On return, use **J** or **L** to inspect the stream summary. The optional
+`live-stream.json` record contains counters, elapsed milliseconds and
+whether the reader saw an answer, usage or a terminal event for the turn.
+These flags include correlated early events. A terminal event can report
+failure. Only a validated receipt establishes a returned draft. The
+record contains no message data, cannot reopen a grant and may be absent
+after a forced timeout, interruption or storage failure.
+
+- `transport_limit`: too many post-ack frames, including ignored messages.
+- `byte_limit`: the next byte would exceed the total, including newlines.
+- `meaningful_limit`: protocol events exhausted their separate budget.
+- `ack_limit`: no acknowledgement in the initial 64 frames.
+
+Older `event_limit` failures do not tell us how many events were ignored.
+Do not infer the cause from measurements on a different run.
+
 ### When a detached batch is waiting for resources
 
 Before reserving each attempt, including the second turn of **K**, a

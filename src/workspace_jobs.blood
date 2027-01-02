@@ -193,6 +193,8 @@ fn job_result(store: str, d: Delivery, fresh: bool) -> bool
         return true
     }
     send(item.view.usage)?
+    let stats = stream_stats_text(d.job) ?? ""
+    if !stats.is_empty() { send(stats)? }
     let id = d.assignment.id
     if !fresh && !std.sys.Fs.exists("$store/$id.json")? {
         let .Some(answer) = menu_input("Type yes to register this completed draft, otherwise return")? else { return false }

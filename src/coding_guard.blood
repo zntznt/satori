@@ -59,6 +59,9 @@ fn guard_step(d: Delivery, packet: str, args: Vec<str>) -> u8
     let dir = d.job
     let live = args[1] == "live-claim" || args[1] == "live-preview"
     if live || args[1] == "guard-claim" || args[1] == "guard-preview" {
+        if (stream_policy(dir) ?? .None) is .None {
+            return invalid("invalid stream-policy.json; check local collection limits", true)?
+        }
         let g = GuardClaim { consent: args[3].clone(), packet: packet.clone(),
             started: now_s(), workspace: args[6].clone() }
         let cutoff = guard_inputs(d, g, args[4], args[5], live)?

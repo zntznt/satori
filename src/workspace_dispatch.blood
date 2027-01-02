@@ -106,6 +106,11 @@ fn window_digest(v: std.json.Value, short: i64, deadline: i64) -> str {
 
 fn preview_turn(store: str, d: Delivery, until: i64) -> Option<TurnPreview>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    let .Some(budget) = (stream_policy(d.job) ?? .None) else {
+        send("Invalid stream-policy.json. Check local collection limits. Nothing sent.")?
+        return .None
+    }
+    send("Local stream limits after acknowledgement: ${budget.max_frames} frames, ${budget.max_bytes} bytes, ${budget.max_events} meaningful events.")?
     let .Some(base) = (workspace_route(store) ?? .None) else { send("Missing or invalid Codex settings.")?; return .None }
     let .Some(decision) = (route_decision(store, d, base) ?? .None) else {
         send("Invalid routing policy. Held before consent.")?

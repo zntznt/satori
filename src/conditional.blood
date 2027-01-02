@@ -280,6 +280,7 @@ fn reserve_transfer(dir: str, d: Delivery, x: TransferInput, terms: CodingTerms)
     let fd = std.sys.Fs.open(job, .Read)?
     defer std.sys.Fs.close_quiet(move fd)
     std.sys.Fs.lock(fd, .Exclusive)?
+    if (stream_policy(job) ?? .None) is .None { return .None }
     if !coding_unused(d)? || std.sys.Fs.exists("$job/coding-consent.json")? || std.sys.Fs.exists("$job/cancelled.json")? ||
         fingerprint("$job/packet.json")? != terms.packet || packet_inventory("$job/delivery", d.assignment)? != d.manifest ||
         !assignment_current(d.root, d.assignment)? || std.sys.Fs.exists("${x.spec.store}/${d.assignment.id}.json")? ||

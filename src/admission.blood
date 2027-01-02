@@ -125,6 +125,9 @@ fn coding_approval(d: Delivery, packet: str, args: Vec<str>, json: bool) -> u8
     needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
     let dir = d.job
     if transfer_child(d.assignment) { return invalid("conditional jobs require the originating controller", json)? }
+    if (stream_policy(dir) ?? .None) is .None {
+        return invalid("invalid stream-policy.json; check local collection limits", json)?
+    }
     let approve = args[1] == "approve-coding"
     let n = if json { args.len() - 1 } else { args.len() }
     let custom = args[n - 2] == "--resources"

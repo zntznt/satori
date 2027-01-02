@@ -97,16 +97,32 @@ now distinguish waiting before a reservation from a late veto. Local
 holds can clear within the original window; quota holds stop. No retry
 after a reservation. This is not recovery from an interrupted controller.
 
-The visibility investigation also stopped before claim. No recommendation
+The first visibility investigation also stopped before claim. No recommendation
 was produced. Its grant is spent; the exact failing check was not retained.
 New dispatches distinguish confirmed capacity holds from uncertain delivery
 and record redacted observations. Shorten the default detached wait with
 `STORE.jobs/.capacity-wait.json`. Neither a hold nor a missing claim permits
 replaying a reservation.
 
+## Visibility and collection
+
+A separately authorized investigation completed both subscription turns.
+The recommender used the 893-byte investigation and proposed a confirmed
+stopped subtotal for the three-row preview. The owner kept that recommendation.
+The subsequent implementation turn was acknowledged, then hit the old
+512-frame limit. No draft or usage receipt was saved. That grant is spent;
+the exact composition of the stream is unknown.
+
+[Stream collection](docs/live-codex.md#bound-the-codex-response-stream)
+now separates transport, byte and protocol-event budgets. Offline work
+included a valid response after 3,000 ignored notifications. This does
+not establish that the original implementation would have succeeded.
+
 ## Next action
 
-With a fresh grant only, investigate whether the background summary hides a stopped controller
-in a mixed list. Review the recommendation before selecting any edit.
-The investigation is not an implementation grant. Compare actual behavior
-before and after; existing terminal checks alone do not decide this case.
+Reopen the kept recommendation and prepare a new assignment at the current
+clean HEAD. Only a fresh, explicit implementation grant may send the complete
+terminal source and selected recommendation. No replay. Inspect the returned
+diff before any separately authorized verification or detached preparation.
+Compare actual mixed-list behavior, including a hidden fourth stopped row,
+a stop request, an uncertain job and a stopped row with a capacity note.
