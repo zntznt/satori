@@ -90,6 +90,7 @@ fn menu_activity(store: str, detail: bool)
     }
     let finished: u64 = 0
     let open: u64 = 0
+    let stopped: u64 = 0
     let probes: u64 = 0
     for row in rows {
         if row.status == "finished" {
@@ -97,6 +98,9 @@ fn menu_activity(store: str, detail: bool)
             if !detail { continue }
         } else {
             open += 1
+            let end = row.status.find(" | ") ?? row.status.len()
+            let base = row.status[0..end].clone()
+            if base == "stopped" || base == "stopped; inspect results and saved jobs" { stopped += 1 }
             if !detail && open > 3 { continue }
         }
         let state = row.status.clone()
@@ -118,7 +122,7 @@ fn menu_activity(store: str, detail: bool)
         }
     }
     if detail { return }
-    send("Background: $finished finished, $open unfinished or stopped. [G] Job results  [R] Refresh")?
+    send("Background: $finished finished, $open unfinished or stopped, including $stopped stopped. [G] Job results  [R] Refresh")?
 }
 
 fn menu_list(store: str, rows: Vec<Situation>, filter: str, notices: Vec<JobNotice>) -> Vec<Situation>
