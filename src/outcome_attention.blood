@@ -1,0 +1,41 @@
+namespace satori
+
+// Delivery belongs to a specific linked change. A sibling's success cannot
+// dispose of another review, resolve accounting or satisfy the whole brief.
+fn outcome_attention(rows: Vec<OutcomeRow>, complete: bool, pending: str, hint: str) -> str {
+    if rows.is_empty() { return "" }
+    let delivered = ""
+    let count: u64 = 0
+    let decisions = ""
+    let uncertain = ""
+    for i in 0..rows.len() {
+        let state = rows[i].result.state
+        let label = " D${i+1}"
+        if state == "delivered" { count += 1; delivered.push(label) }
+        else if state == "review" || state == "verified" || state == "prepared" || state == "committed" {
+            decisions.push(label)
+        } else {
+            // Includes missing, contradictory and unrecognised evidence.
+            uncertain.push(label)
+        }
+    }
+
+    let text = "Implementation delivery | $count of ${rows.len()} delivered at last check"
+    if !delivered.is_empty() {
+        text.push("\nDelivered locally:$delivered. No further delivery decision for these changes.")
+    } else {
+        text.push("\nNo confirmed delivery among the linked changes.")
+    }
+    if !decisions.is_empty() { text.push("\nActionable:$decisions. Review each change separately.") }
+    if !uncertain.is_empty() { text.push("\nInspect evidence:$uncertain. Delivery uncertain; do not retry.") }
+    if !complete { text.push("\nRequired draft checks incomplete or failed. Inspect the run evidence.") }
+    if !pending.is_empty() {
+        if !delivered.is_empty() {
+            text.push("\nOptional for delivered changes | pending reviews:$pending. Needed to reuse all required drafts.")
+        } else {
+            text.push("\nPending reviews:$pending. Resolve before reusing all required drafts.")
+        }
+    }
+    text.push("\nAll-input follow-up only: $hint")
+    text
+}

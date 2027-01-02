@@ -192,11 +192,11 @@ fn objective_history(store: str, name: str) -> bool
         }
         let .Some(schedule) = run.plan.schedule else { continue }
         let .Some(brief) = run.plan.objective else { continue }
-        if schedule.name != name { continue }
+        if !name.is_empty() && schedule.name != name { continue }
         keys.push(e.name.clone())
-        send("[${keys.len()}] ${review_quote(brief.question)} | run ${e.name} | expires by ${run.plan.items[0].expires} (first job, Unix)")?
+        send("[${keys.len()}] ${review_quote(brief.question)} | backlog ${review_quote(schedule.name)} | run ${e.name} | expires by ${run.plan.items[0].expires} (first job, Unix)")?
     }
-    if keys.is_empty() { send("No objective runs here. Use O for a new delegation.")?; return true }
+    if keys.is_empty() { send("No objective runs here. Open a backlog to delegate.")?; return true }
     let .Some(input) = menu_input("Run number (blank returns)")? else { return false }
     let .Some(index) = menu_index(input, keys.len()) else { return true }
     objective_panel(store, keys[index])?
@@ -225,18 +225,30 @@ fn objective_panel(store: str, key: str) -> bool
         let .Some(run) = batch_snapshot(store, key)? else { send("Cannot verify run.")?; return true }
         let .Some(brief) = run.plan.objective else { return true }
         let .Some(schedule) = run.plan.schedule else { return true }
+        // One evidence snapshot drives the summary, history and D shortcuts.
+        let changes = outcome_rows(store, key) ?? { send("Implementation outcomes unavailable. Inspect J.")?; [] }
         let transfer = transfer_run(run.plan)
+        let delivered = false
+        let consumer_delivered = false
+        for change in changes {
+            if change.result.state != "delivered" { continue }
+            delivered = true
+            if transfer && change.origin.input.parent == run.rows[1].id { consumer_delivered = true }
+        }
         if transfer {
             send("Consumer task: ${review_quote(brief.question)}\nAcceptance: ${review_quote(brief.criterion)}")?
-            if run.rows[1].status == "passed" || run.rows[1].status == "failed" {
+            if !consumer_delivered && (run.rows[1].status == "passed" || run.rows[1].status == "failed") {
                 send("Judge whether the consumer used the reference and met the acceptance criteria.")?
             }
+        } else if delivered {
+            send("Original question: ${review_quote(brief.question)}\nCriterion: ${review_quote(brief.criterion)}")?
         } else { show_brief(brief)? }
         let rows = ""
         let details = ""
         let pending = ""
         let warnings = ""
         let required: u64 = 0
+        let passed: u64 = 0
         let failures: u64 = 0
         let spent: u64 = 0
         let uncertain = false
@@ -247,7 +259,7 @@ fn objective_panel(store: str, key: str) -> bool
         for i in 0..run.rows.len() {
             let row = run.rows[i]
             let needed = brief.required.contains(row.id)
-            let role = if needed { "required" } else { "optional" }
+            let role = if !needed { "optional" } else if delivered { "required input" } else { "required" }
             let status = row.status
             let expires = run.plan.items[i].expires
             if status != "not_started" && status != "blocked" { spent += 1 }
@@ -265,6 +277,7 @@ fn objective_panel(store: str, key: str) -> bool
                     if !review.disposition.is_empty() { rows.push(" | ${review.disposition}") }
                     if needed {
                         required += 1
+                        if status == "passed" { passed += 1 }
                         if status == "failed" { failures += 1 }
                         if review.attention == "needs_review" { pending.push(" $label") }
                     }
@@ -298,10 +311,18 @@ fn objective_panel(store: str, key: str) -> bool
         if uncertain { send("Resolve uncertain delivery before considering more work.")? }
         if failures > 0 { send("Mismatch in $failures required draft(s). Inspect failed measurements.")? }
         if required < brief.required.len() { send("Incomplete: $required/${brief.required.len()} required drafts have current evidence.")? }
-        else if failures == 0 { send("All required drafts meet the shared text checks. Meaning and adoption remain your decision.")? }
-        if !pending.is_empty() { send("Required reviews awaiting you:$pending. Open by number; keeping is not a merge or a new grant.")? }
+        let complete = passed == brief.required.len() && required == passed && passed > 0
         let hint = followup_hint(store, key, run, revisions) ?? "Unable to verify follow-up"
-        send("Local follow-up: $hint")?
+        if changes.is_empty() {
+            if complete { send("All required drafts meet the shared text checks. Meaning and adoption remain your decision.")? }
+            if !pending.is_empty() { send("Required reviews awaiting you:$pending. Open by number; keeping is not a merge or a new grant.")? }
+            send("Local follow-up: $hint")?
+        } else {
+            send(outcome_attention(changes, complete, pending, hint))?
+            show_implementation_returns(changes)?
+        }
+        let history = outcome_history(store, key, changes) ?? "Implementation history unavailable. Inspect J."
+        if !history.is_empty() { send(history)? }
         send(rows)?
         if transfer && run.rows[1].status == "held_before_submission" {
             send("Reference not sent to the consumer. Reservation spent; no retry.")?
@@ -331,7 +352,6 @@ fn objective_panel(store: str, key: str) -> bool
         }
         let lead = objective_note(dir, "lead") ?? "unreadable lead"
         if !lead.is_empty() { send("Separate lead (not a verdict or grant): $lead")? }
-        let changes = implementation_returns(store, key) ?? { send("Implementation reviews unavailable. Inspect J.")?; [] }
         let options = "Review number | [I] Prepare follow-up locally  [M] Implement one recommendation"
         if transfer { options.push("  [C] Compare drafts") }
         if lead.is_empty() { options.push("  [L] Record lead") }
@@ -361,7 +381,7 @@ fn objective_panel(store: str, key: str) -> bool
                 send("Choose a displayed implementation review.")?
                 continue
             }
-            if !open_implementation_return(store, changes[index])? { return false }
+            if !open_implementation_return(store, changes[index].entry)? { return false }
         } else if choice == "i" || choice == "I" {
             let keep = objective_followup(store, key, run, revisions) ?? {
                 send("Unable to verify inputs or save follow-up. Inspect saved jobs before retrying.")?

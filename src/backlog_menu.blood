@@ -47,7 +47,9 @@ fn menu_backlogs(store: str) -> bool
     }
     names.sort()
     send("Backlogs: ${std.json.encode(names)}")?
-    let .Some(name) = menu_input("Open or create by name (without @, blank returns)")? else { return false }
+    send("[@] Return to objective outcomes across backlogs (enter @)")?
+    let .Some(name) = menu_input("Open or create by name, @ for outcomes (blank returns)")? else { return false }
+    if name == "@" { return objective_history(store, "")? }
     if name.is_empty() { return true }
     if !identifier(name) { send("Invalid backlog name.")?; return true }
     let path = "$base/$name.json"

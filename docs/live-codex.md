@@ -386,6 +386,18 @@ apply. This mode does not split jobs into separate controllers.
 
 ### Return to an objective
 
+To reopen an existing run, choose **M**, enter **@** at the backlog
+prompt and select the run number. If you already have a backlog open,
+choose **H**. Neither route launches a worker.
+
+**D1**, **D2**, … open the individual changes shown. “Delivered locally”
+means the kept change passed its recorded checks, the last Git observation
+found the exact merged target, and the local file still matches the draft.
+This does not refresh Git, settle earlier attempts or accept every input.
+A pending review may block **I** (reuse all required drafts) without
+blocking a delivered change. Inspect uncertain attempts in **J** from
+the workspace; a matching scope is not permission to retry.
+
 In **M**, open a saved backlog and choose **O** instead of W. Enter
 `fixed` or a live attempt limit, then the decision question, the criterion
 that needs your judgment and the required job IDs separated by spaces.

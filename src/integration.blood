@@ -94,7 +94,7 @@ fn integration_next(r: Integration) -> str {
     if r.state == "merged" {
         if r.tip.is_empty() { return "Merge recorded. Refresh tracking to check the destination file." }
         let at = "${r.destination} at ${r.tip[0..12]}"
-        if r.target_state == "exact" { return "Merged. The file matched the draft on $at. No action needed." }
+        if r.target_state == "exact" { return "Merged. The file matched the draft on $at. No action needed for that observation alone. It is not a live checkout check." }
         if r.target_state == "changed" { return "Merged. The file differs on $at. Later edits have not been verified." }
         if r.target_state == "original" { return "Merged, but the original file is back on $at. Inspect for a revert." }
         return "Merged, but the expected file is unavailable on $at. Inspect the destination."

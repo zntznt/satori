@@ -1,0 +1,82 @@
+namespace satori
+
+struct OutcomeRow {
+    entry: Registration,
+    origin: ImplementationOrigin,
+    result: DeliveryOutcome,
+}
+
+fn outcome_rows(store: str, key: str) -> Vec<OutcomeRow>
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let rows: Vec<OutcomeRow> = []
+    let .Ok(entries) = workspace_registry(store)? else { return [] }
+    for e in entries {
+        if e.job != "$store.jobs/${e.id}/job" { continue }
+        if !(plain_file("$store.jobs/${e.id}/implementation.json") ?? false) { continue }
+        let .Some(d) = (saved_job(store, e.id) ?? .None) else { continue }
+        let .Some(origin) = (implementation_origin(d, false) ?? .None) else { continue }
+        if origin.run != key { continue }
+        let result = delivery_outcome(store, e, origin) ?? delivery_state("unknown", "Cannot read delivery evidence.")
+        rows.push(OutcomeRow { entry: e.clone(), origin: origin.clone(), result: result.clone() })
+    }
+    move rows
+}
+
+// A matching assignment is context, never a reason to clear a reservation.
+fn matching_delivery(store: str, d: Delivery, origin: ImplementationOrigin, rows: Vec<OutcomeRow>) -> str
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let a = d.assignment
+    for i in 0..rows.len() {
+        let row = rows[i]
+        if row.result.state != "delivered" || std.json.encode(row.origin.input) != std.json.encode(origin.input) { continue }
+        let .Some(other) = saved_job(store, row.entry.id)? else { continue }
+        let b = other.assignment
+        if d.root == other.root && a.base == b.base && a.file == b.file && a.objective == b.objective &&
+            a.constraints == b.constraints && a.acceptance == b.acceptance && a.check == b.check {
+            return " | same scope delivered by D${i+1}; separate attempt"
+        }
+    }
+    ""
+}
+
+fn outcome_history(store: str, key: str, rows: Vec<OutcomeRow>) -> str
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let base = "$store.jobs"
+    if !owner_dir(base)? { return "" }
+    let names: Vec<str> = []
+    for e in std.sys.Fs.list(base)? {
+        if e.kind is .Dir && identifier(e.name) { names.push(e.name.clone()) }
+    }
+    names.sort()
+    let text = ""
+    for id in names {
+        let dir = "$base/$id"
+        if !(owner_dir(dir) ?? false) || !std.sys.Fs.exists("$dir/implementation.json")? { continue }
+        let .Some(d) = (saved_job(store, id) ?? .None) else {
+            text.push("\n$id | workspace job unreadable; relationship unknown. Inspect J.")
+            continue
+        }
+        let .Some(origin) = (implementation_origin(d, false) ?? .None) else {
+            text.push("\n$id | workspace origin unreadable; relationship unknown. Inspect J.")
+            continue
+        }
+        if origin.run != key { continue }
+        if std.sys.Fs.exists("$store/$id.json")? {
+            let linked = false
+            for row in rows { if row.entry.id == id { linked = true } }
+            if !linked { text.push("\n$id | review link unavailable; inspect J") }
+            continue
+        }
+        let status = saved_status(d.job) ?? "inspect"
+        if status == "saved" && d.deadline <= now_s() { status = "expired before launch" }
+        if std.sys.Fs.exists("${d.job}/live-turn.json")? {
+            let usage = coding_usage(d.job, status, true) ?? "unknown"
+            if usage == "reported" { status.push(" | usage reported; not a billing receipt") }
+            else { status.push(" | usage unresolved") }
+            status.push("; inspect J; do not retry")
+        }
+        text.push("\n$id | $status${matching_delivery(store, d, origin, rows)?}")
+    }
+    if text.is_empty() { return "" }
+    "Other implementation attempts:$text"
+}

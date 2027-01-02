@@ -134,13 +134,17 @@ the edit landed. Do not replay earlier attempts. No time savings were
 measured: the recommendation travelled without retyping, but failed
 attempts, fresh grants and manual navigation still demanded attention.
 
+## Returning after delivery
+
+M → @ → run number opens the same handoff as backlog → H. The visibility
+run shows D1 as delivered locally, with the sampled Git tip and separate
+local file check. The investigation still blocks I (reuse of all inputs),
+not delivery. The expired job and failed subtotal2 remain separate;
+usage for subtotal2 is unresolved. Do not replay either attempt.
+
 ## Next action
 
-Reopen the visibility run and distinguish the delivered change from
-outstanding decisions. D1 still says “Review implementation” for the
-merged change. The investigation remains unreviewed, which blocks I
-(reuse of all required inputs), not the delivered edit. The failed
-`subtotal2` attempt remains inspectable. Show what each item affects
-without implicitly accepting a draft, clearing uncertainty or permitting
-a retry. Preserve the distinction between last-checked and current Git
-state.
+Reduce the manual handoffs between a selected recommendation and a
+verified detached change. Identify which repeated navigation can be
+removed under existing grants. Keep disclosure, execution and adoption
+separate. No new live run or broader authority is implied.

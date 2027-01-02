@@ -22,7 +22,7 @@ class Implementation(unittest.TestCase):
         root = self.root = p.tmp / "checkout"
         root.mkdir()
         shutil.copytree(p.tmp / "scripts", root / "scripts")
-        for script in ("prepare-terminal", "auto-verify"):
+        for script in ("prepare-terminal", "auto-verify", "track-terminal"):
             shutil.copy(ROOT / "scripts" / script, root / "scripts")
         mock = root / "scripts/verify-terminal"
         mock.write_text('#!/bin/sh\ntest "$1" = profile || exit 2\ntest ! -e "$HOME/missing" || exit 2\necho ' + "b"*64 + '\n')
@@ -101,6 +101,9 @@ class Implementation(unittest.TestCase):
         self.assertFalse((self.job / "job/coding-consent.json").exists())
 
     def test_detached_git_and_restart_with_fixture_results(self):
+        self.prepare_change()
+
+    def prepare_change(self):
         # Exercise real staging + Git, not execution. Explicit synthetic
         # adapter results in this throwaway workspace only.
         self.save()
@@ -136,6 +139,48 @@ class Implementation(unittest.TestCase):
         self.assertIn(record["destination"], again)
         self.assertNotIn("[P] Preview detached", again)
         self.assertIn("Do not replay", again)
+
+        return Path(record["destination"])
+
+    def test_return_after_local_delivery(self):
+        dest = self.prepare_change()
+        self.assertIn("Saved sibling.", self.p.drive(self.open + self.create.replace("patch", "sibling")))
+        self.git("config", "user.name", "Fixture")
+        self.git("config", "user.email", "test@example.invalid")
+        def script(*args, answer=""):
+            return sp.check_output(args, cwd=self.root, env=self.p.env, input=answer,
+                                   text=True, timeout=15)
+        args = (self.p.store, "patch", dest, "fix: update wording")
+        preview = json.loads(script("scripts/prepare-terminal", "commit-preview", *args))
+        script("scripts/prepare-terminal", "commit", *args, preview["permit"], answer="commit patch\n")
+        self.git("merge", "--ff-only", preview["branch"])
+        track = ("scripts/track-terminal", self.p.store, "patch", dest, self.git("branch", "--show-current"))
+        script(*track)
+        wire = self.p.wire.read_bytes()
+        out = self.p.drive("m\n@\n1\nd1\nq\n")
+        for label in ("Delivered locally: D1", "[D1] View delivered change patch",
+                      "Optional for delivered changes", "not live Git", self.git("rev-parse", "HEAD")[:12]):
+            self.assertIn(label, out, out[-2300:])
+        self.assertNotIn("Required reviews awaiting you", out)
+        self.assertEqual(wire, self.p.wire.read_bytes())
+        self.assertIn("sibling | saved | same scope delivered by D1; separate attempt", out)
+        self.assertNotIn("Implementation history unavailable", out)
+        evidence = Path(f"{self.p.store}.verification")
+        hidden = evidence.rename(evidence.with_suffix(".hidden"))
+        self.assertNotIn("Delivered locally:", self.p.drive(self.open + "q\n"))
+        hidden.rename(evidence)
+        observation = next(Path(f"{self.p.store}.integration").glob("*.json"))
+        sample = json.loads(observation.read_bytes())
+        observation.write_text(json.dumps({k: v for k, v in sample.items() if k not in ("target_state", "tip")}))
+        self.assertNotIn("Delivered locally:", self.p.drive(self.open + "q\n"))
+        observation.write_text(json.dumps(sample))
+        self.target.write_text("changed")
+        self.assertNotIn("Delivered locally:", self.p.drive(self.open + "q\n"))
+        self.git("commit", "-qam", "test: change target")
+        script(*track)
+        out = self.p.drive(self.open + "q\n")
+        self.assertIn("Inspect evidence: D1", out)
+        self.assertNotIn("Delivered locally:", out)
 
     def test_requires_explicit_keep_and_confirmation(self):
         self.assertIn("No eligible kept", self.p.drive(self.open + "m\n2\nq\n"))

@@ -2,23 +2,19 @@ namespace satori
 
 // A run can have several independent implementations. Bind each shortcut
 // to the displayed registration, never a fresh ordinal or a matching title.
-fn implementation_returns(store: str, key: str) -> Vec<Registration>
-    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
-    let rows: Vec<Registration> = []
-    let .Ok(entries) = workspace_registry(store)? else {
-        send("Cannot list implementation reviews. Inspect the workspace.")?
-        return []
+fn show_implementation_returns(changes: Vec<OutcomeRow>)
+    needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for i in 0..changes.len() {
+        let change = changes[i]
+        let state = change.result.state
+        let action = if state == "delivered" { "View delivered change" }
+            else if state == "review" { "Review implementation" }
+            else if state == "verified" { "View verified draft" }
+            else if state == "prepared" { "Inspect prepared change" }
+            else if state == "committed" { "Inspect local commit" }
+            else { "Inspect implementation evidence" }
+        send("[D${i+1}] $action ${change.entry.id} from ${change.origin.input.parent} | $state\n  ${change.result.detail}")?
     }
-    for e in entries {
-        if e.job != "$store.jobs/${e.id}/job" { continue }
-        let .Some(d) = (saved_job(store, e.id) ?? .None) else { continue }
-        if !implementation_order(d.assignment) { continue }
-        let .Some(origin) = (implementation_origin(d, false) ?? .None) else { continue }
-        if origin.run != key { continue }
-        rows.push(e.clone())
-        send("[D${rows.len()}] Review implementation ${e.id} from ${origin.input.parent} | ${d.assignment.file}")?
-    }
-    move rows
 }
 
 fn open_implementation_return(store: str, shown: Registration) -> bool

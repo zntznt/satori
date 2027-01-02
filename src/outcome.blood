@@ -1,0 +1,89 @@
+namespace satori
+
+// A read-only summary, never authority for the next transition. A keep is
+// a preference; neither a worker claim nor a passing check is acceptance.
+struct DeliveryOutcome {
+    state: str,
+    detail: str,
+}
+
+fn delivery_state(state: str, detail: str) -> DeliveryOutcome {
+    DeliveryOutcome { state: state.clone(), detail: detail.clone() }
+}
+
+fn delivery_outcome(store: str, entry: Registration, origin: ImplementationOrigin) -> DeliveryOutcome
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let unknown = delivery_state("unknown", "Cannot confirm this implementation and review.")
+    let .Some(d) = (saved_job(store, entry.id) ?? .None) else { return unknown.clone() }
+    let .Some(bound) = (implementation_origin(d, false) ?? .None) else { return unknown.clone() }
+    if entry.job != d.job || std.json.encode(bound) != std.json.encode(origin) { return unknown.clone() }
+    if !(implementation_parent(store, origin.run, origin.input) ?? false) {
+        return delivery_state("inspect", "Kept recommendation changed or unavailable. Inspect the original run.")
+    }
+    let .Some(page) = (menu_snapshot(store, entry.id) ?? .None) else { return unknown.clone() }
+    let .Some(active) = page.entry else { return unknown.clone() }
+    let .Some(item) = page.selected else { return unknown.clone() }
+    let .Some(info) = item.inspected else { return unknown.clone() }
+    if active.job != entry.job || active.revision != entry.revision ||
+        info.revision != entry.revision || info.view.launch != "contained_codex" { return unknown.clone() }
+    if item.state.retired || item.state.deferred || item.state.disposition == "request_changes" {
+        return delivery_state("inspect", "Review retired, deferred or returned for changes. Inspect owner history.")
+    }
+    let kept = item.state.disposition == "keep_draft"
+
+    // After integration the checkout is no longer the original test input.
+    // Use bound historical comparisons, not a plan rebuilt from today's tree.
+    let .Some(records) = (review_comparisons(store, entry.revision, info.view.review.proposal) ?? .None) else {
+        return delivery_state("inspect", "Comparison evidence is unreadable or inconsistent.")
+    }
+    let now = now_s()
+    let plan = ""
+    let latest: i64 = 0
+    for r in records {
+        if r.adapter != "terminal-linux-v3" || r.target != d.assignment.file ||
+            (!plan.is_empty() && plan != r.plan) || r.recorded_unix <= 0 || r.recorded_unix > now {
+            return delivery_state("inspect", "Cannot identify a single verified terminal plan. Inspect comparisons.")
+        }
+        let a = r.after
+        if a.build != "passed" || a.terminal != "passed" || a.manual != "passed" ||
+            a.hosted != "passed" || !suites_passed(r) {
+            return delivery_state("inspect", "Candidate checks failed. Inspect comparison evidence.")
+        }
+        plan = r.plan.clone()
+        if r.recorded_unix > latest { latest = r.recorded_unix }
+    }
+    if item.row.integration is .Some(git) {
+        if git.state == "blocked" || (git.state == "merged" && git.target_state != "exact") {
+            return delivery_state("inspect", integration_next(git))
+        }
+        if !kept || plan.is_empty() || git.observed_unix < latest || git.observed_unix > now {
+            return delivery_state("inspect", "Tracking lacks a confirmed keep and prior passing comparison. Inspect evidence.")
+        }
+        let checked = "last checked (Unix): ${git.observed_unix}; not live Git"
+        if git.state == "merged" {
+            if live_revision(d) != info.view.review.candidate {
+                return delivery_state("inspect", "Merge recorded, but local file differs or is unavailable. Refresh tracking.")
+            }
+            return delivery_state("delivered", "Kept; runtime checks passed. Merged ${git.commit[0..12]} | ${git.destination} exact @ ${git.tip[0..12]} | $checked. Local file matches the draft, not its original base.")
+        }
+        if item.row.health != "current" {
+            return delivery_state("inspect", "Source changed or unavailable before merge. Refresh tracking.")
+        }
+        if item.row.readiness is .Some(m) {
+            if m.result != "ready" { return delivery_state("inspect", merge_next(m, git)) }
+        }
+        if git.state == "prepared" || git.state == "committed" {
+            return delivery_state(git.state, "${integration_next(git)} ($checked)")
+        }
+        return unknown.clone()
+    }
+    if item.row.health != "current" || (std.sys.Fs.exists("$store.jobs/${entry.id}/preparation.json") ?? true) {
+        return delivery_state("inspect", "Source changed or preparation unconfirmed. Inspect tracking; do not replay.")
+    }
+    if plan.is_empty() {
+        if kept { return delivery_state("review", "Kept. No runtime comparison recorded.") }
+        return delivery_state("review", "Review the draft. No runtime comparison recorded.")
+    }
+    if !kept { return delivery_state("verified", "Runtime checks passed. Owner review still needed.") }
+    delivery_state("verified", "Runtime checks passed. Kept; no integration recorded.")
+}
