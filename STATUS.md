@@ -162,6 +162,12 @@ now precedes the scoped comparison, then the review opens. A mismatch
 stays reviewable. No worker fixes, preparation or adoption are automatic.
 The earlier visibility pilot was review-first and has no remaining grant.
 
+## Fleet admission
+
+The capacity probe now requires Fleet's `admit codex --json` v1 interface.
+Install the producer first. Local capacity, reviewed cutoffs, reservations
+and retry policy remain separate. This does not move jobs to Fleet.
+
 ## Next action
 
 Use the opt-in path on a new, genuinely useful change that fits a narrow

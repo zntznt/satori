@@ -1238,10 +1238,21 @@ scripts/check-coding "$job"
 
 The first command reads only local records. The second is an optional
 Codeboy Linux diagnostic using a trusted PATH, Fleet and jq. It runs
-`fleet admit codex` (not `fleet agent`) and samples RAM, free space on
+`fleet admit codex --json` (not `fleet agent`) and samples RAM, free space on
 the job filesystem and cgroup memory/I/O pressure. It uses the same resource profile as the guarded rehearsal. These snapshots do not reserve capacity or prove the provider
 will bill a turn to a subscription. Missing or failed checks add holds.
 Exit 3 means blocked, 2 denotes an invalid request or I/O error.
+
+Install [Fleet admission v1](https://github.com/zntznt/fleet/blob/main/ADMISSION.md)
+before updating the probe. Each capacity gate reads a single observation;
+it never parses the human quota report or reuses a previous pass. Fleet
+must allow every effective provider. Satori then compares Codex usage
+in basis points with the reviewed profile; equality stops work. Unknown
+versions, missing or stale observations, and nonzero exits cannot pass.
+The plain connection-only check still uses Fleet's exit status.
+
+Exercise both CLIs without a model or active queue:
+`python3 tests/fleet_contract.py /path/to/fleet` (pass the executable).
 
 For testing, both commands accept an optional final local observations
 file (before `--json` for the CLI). See `Admission.snapshot` in

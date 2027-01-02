@@ -126,16 +126,7 @@ int main(void) {
         self.approve()
         (self.tmp / "responses").write_text(connection.frames(connection.replies("@")))
         fleet = self.tmp / "fleet"
-        fleet.write_text("""#!/bin/sh
-case "$*" in
-  "admit codex") exit 0 ;;
-  quota)
-    if [ -e "$HOME/second" ]; then USED=93; fi
-    if [ -n "$CHANGE" ]; then touch "$HOME/second"; fi
-    echo "codex focused only | weekly 20% used, resets later, 5h $USED% used, resets later" ;;
-  *) exit 2 ;;
-esac
-""")
+        fleet.write_text(admission.FLEET_STUB)
         fleet.chmod(0o700)
         self.env = dict(HOME=str(self.tmp), PATH=f"{self.tmp}:/usr/bin:/bin", USED=str(usage))
 

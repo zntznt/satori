@@ -5,32 +5,30 @@ export LC_ALL=C
 read -r cutoff memory storage pressure < <(jq -er '
     [.stop_at_percent,.min_available_mib,.min_free_mib,.max_pressure_percent]
     | select(all(.[]; type=="number" and .>0 and floor==.)) | @tsv' <<<"$2")
+# One invocation per gate. A hold, failed command or incompatible response
+# cannot fall back to human quota text or borrow an earlier observation.
 guard=unknown
-if timeout -k 1 5 fleet admit codex >/dev/null; then guard=pass
-elif [[ $? == 75 ]]; then guard=hold
-fi
-
-# Capture each sample once. Integer floor in basis points or MiB preserves
-# comparisons to whole-percent cutoffs and whole-MiB minimums.
 used=-1
-if [[ $guard == pass ]]; then
-    used=$(timeout -k 1 5 fleet quota | awk '
-      /^codex / {
-        if (++rows != 1 || $0 !~ /^codex (normal|conserve|focused only) [|] /) exit 1
-        sub(/^[^|]*[|] /,"")
-        n=split($0,w,/, /)
-        if (!n || n%2) exit 1
-        for (i=1; i<=n; i+=2) {
-          if (w[i] !~ /^[^ ]+ [0-9]+([.][0-9]+)?% used$/ || w[i+1] !~ /^resets /) exit 1
-          split(w[i],parts," ")
-          if (parts[2]+0 > 100) exit 1
-          split(parts[2],p,/[.%]/)
-          bp=p[1]*100+substr(p[2]"00",1,2)
-          if (bp>worst) worst=bp
-        }
-      }
-      END { if (rows!=1) exit 1; print worst+0 }
-    ') || used=-1
+if sample=$(timeout -k 1 5 fleet admit codex --json 2>/dev/null); then
+    if reading=$(jq -ser '
+        def integer: type == "number" and floor == .;
+        now as $now |
+        select(length == 1) | .[0] |
+        select(.version == "fleet-admission-v1" and .requested == "codex" and .decision == "pass") |
+        select(.observed_at | integer and . <= $now and . > ($now - 5)) |
+        select(.providers | type == "object" and (keys == ["codex"] or keys == ["claude","codex"])) |
+        select(all(.providers[];
+            .fresh == true and .reason == "ok" and
+            (.window | type == "string" and length > 0 and length <= 64) and
+            (.reset_at | integer and . > $now) and
+            (.used_bp | integer and . >= 0 and . <= 10000))) |
+        .providers.codex.used_bp | floor
+    ' <<<"$sample" 2>/dev/null) && [[ $reading =~ ^(0|[1-9][0-9]{0,4})$ ]]; then
+        guard=pass
+        used=$reading
+    fi
+elif [[ $? == 75 ]]; then
+    guard=hold
 fi
 available=$(free -m | awk '
     /^Mem:/ {if (++rows!=1 || $NF !~ /^[0-9]+$/) exit 1; printf "%.0f\n",$NF}

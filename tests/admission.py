@@ -12,6 +12,18 @@ import dispatch
 
 CLI = dispatch.CLI
 
+# Synthetic single-snapshot CLI shared by the Linux probes.
+FLEET_SAMPLE = """#!/bin/sh
+[ "$*" = "admit codex --json" ] || exit 2
+echo sample >> "$HOME/fleet-calls"
+if [ -e "$HOME/second" ]; then USED=93; fi
+if [ -n "$CHANGE" ]; then touch "$HOME/second"; fi
+jq -cn --argjson pct "${USED:-24.73}" '
+    {version:"fleet-admission-v1", requested:"codex", observed_at:(now|floor),
+     decision:"pass",providers:{codex:{fresh:true,reason:"ok",window:"weekly",
+     used_bp:($pct*100|round),reset_at:((now|floor)+600)}}}'"""
+FLEET_STUB = FLEET_SAMPLE + '\nexit "${ADMIT:-${QUOTA_RC:-0}}"\n'
+
 
 class Admission(unittest.TestCase):
     call = dispatch.Dispatch.call
@@ -255,10 +267,10 @@ class Admission(unittest.TestCase):
 
     def test_local_guard(self):
         fleet = self.tmp / "fleet"
-        fleet.write_text('#!/bin/sh\n[ "$*" = "admit codex" ] || exit 2\nexit "$FLEET_RESULT"\n')
+        fleet.write_text(FLEET_STUB)
         fleet.chmod(0o700)
         for rc, label in [(0, "pass"), (75, "hold"), (2, "unknown")]:
-            env = dict(os.environ, PATH=str(self.tmp)+":"+os.environ["PATH"], FLEET_RESULT=str(rc))
+            env = dict(os.environ, PATH=str(self.tmp)+":"+os.environ["PATH"], ADMIT=str(rc), HOME=str(self.tmp))
             p = sp.run([CLI.parent / "scripts/check-coding", self.job],
                        capture_output=True, timeout=8, env=env)
             self.assertEqual(p.returncode, 3, p.stderr[:500])

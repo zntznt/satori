@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 import unittest
 
+from admission import FLEET_SAMPLE, FLEET_STUB
+
 ROOT = Path(__file__).resolve().parents[1]
 CONSENT = "a" * 64
 PROFILE = (ROOT / "examples/work/resources.json").read_text()
@@ -19,11 +21,7 @@ class CapacityDetail(unittest.TestCase):
         self.scripts.mkdir()
         self.note = self.root / "capacity-detail.json"
         self.env = dict(HOME=str(self.root), PATH=f"{self.scripts}:/usr/bin:/bin")
-        self.tool("fleet", """
-if [ "$1" = admit ]; then exit "${ADMIT:-0}"; fi
-echo "codex normal | weekly 10% used, resets private-data, 5h ${USED:-24.73}% used, resets later"
-exit "${QUOTA_RC:-0}"
-""")
+        self.tool("fleet", FLEET_STUB)
         self.tool("free", 'echo "Mem: 10240 ${AVAILABLE:-5120}"')
         self.tool("df", 'echo header; echo "job 0 0 ${FREE_KIB:-2097152}"')
         for name in ("memory", "io"):
@@ -89,6 +87,26 @@ exit "${QUOTA_RC:-0}"
         report = json.loads(self.note.read_text())
         self.assertEqual(report["quota"], "unknown")
         self.assertEqual(report["used_bp"], -1)
+
+    def test_one_read_per_gate(self):
+        self.probe_once("--observe", USED="74.99", status=0)
+        self.probe_once("--observe", USED="75")
+        self.assertEqual((self.root / "fleet-calls").read_text().splitlines(), ["sample"]*2)
+
+    def test_contradictory_or_stale_observations_hold(self):
+        for change in ('.version="future"', '.decision="hold"', '.requested="claude"',
+                       '.providers={}', '.observed_at-=30', '.observed_at+=20',
+                       '.providers.codex.reset_at=1', '.providers.codex.fresh=false',
+                       '.providers.codex.used_bp="12"', '.providers.codex.used_bp=3.1',
+                       '.providers.codex.used_bp=-1', '.providers.codex.used_bp=10001',
+                       '.providers.claude={reason:"quota"}', '.,.'):
+            with self.subTest(change=change):
+                self.tool("fleet", FLEET_SAMPLE + " | jq -c '" + change + "'")
+                report=self.probe_once("--observe")
+                self.assertEqual(report["fleet"], "unknown")
+                self.assertEqual(report["used_bp"], -1)
+        self.tool("fleet", "echo 'codex normal | weekly 1% used, resets later'")
+        self.assertEqual(self.probe_once("--observe")["fleet"], "unknown")
 
     def test_supervisor_preclaim_hold(self):
         supervisor = self.scripts / "check-codex"
