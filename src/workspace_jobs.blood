@@ -165,11 +165,29 @@ fn menu_saved_job(store: str, id: str) -> bool
         if !(implementation_current(d) ?? false) { send("Recheck the kept input, clean checkout and verification recipe. Dispatch blocked.")?; return true }
         send("Implementation | one real source file and one kept recommendation. No permission inherited.")?
     }
-    let can_select = !implementation_order(a) && check_source(a.file)
+    dispatch_choices(store, d, false)?
+}
+
+// Both routes show the same opt-in scopes. D remains inference alone.
+fn dispatch_choices(store: str, d: Delivery, just_saved: bool) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    let a = d.assignment
+    if implementation_order(a) {
+        send("Optional P/V: authorize one matching comparison before seeing the draft. Keep this session open. No preparation or merge.")?
+    }
+    let can_select = check_source(a.file)
     if can_select { send("[P] Dispatch with a saved exact-edit policy (Codeboy)")? }
-    let can_check = !implementation_order(a) && a.file == "src/terminal.blood"
+    let can_check = a.file == "src/terminal.blood"
     if can_check { send("[V] Dispatch with one conditional message check (Codeboy)")? }
-    let .Some(choice) = menu_input("[D] Review Codex dispatch  [B] Back")? else { return false }
+    let prompt = if just_saved { "[D] Preview Codex dispatch | [J] Open saved job | Enter to return" }
+        else { "[D] Review Codex dispatch  [B] Back" }
+    let .Some(choice) = menu_input(prompt)? else { return false }
+    if just_saved && (choice == "j" || choice == "J") { return menu_saved_job(store, a.id)? }
+    if implementation_order(a) && (coding_reserved(d.job)? || std.sys.Fs.exists("${d.job}/coding-consent.json")? ||
+        live_health(d) != "current" || now_s() + 80 >= d.deadline || std.sys.Fs.exists("${d.job}/cancelled.json")?) {
+        send("Job no longer ready. Inspect J before acting; no dispatch.")?
+        return true
+    }
     if can_select && (choice == "p" || choice == "P") { return menu_dispatch(store, d, "exact-edit-v1")? }
     if can_check && (choice == "v" || choice == "V") { return menu_dispatch(store, d, "terminal-message-v1")? }
     if choice == "d" || choice == "D" { return menu_dispatch(store, d, "")? }

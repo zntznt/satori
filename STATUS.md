@@ -141,8 +141,8 @@ attempts, fresh grants and manual navigation still demanded attention.
 M → @ → run number opens the same handoff as backlog → H. A# opens
 the displayed unregistered attempt after rechecking its identity and state.
 D# opens the registered change. Interactive registration no longer sends
-the owner back to the workspace. Verification and preparation still need
-separate confirmations; unattended controllers do not enter review menus.
+the owner back to the workspace. Execution and preparation still need
+separate grants; unattended controllers do not enter review menus.
 
 The offline path used a fake worker and synthetic verification results,
 with real queue claims, review decisions and detached Git preparation.
@@ -153,9 +153,18 @@ rather than claim an exact match today. The investigation still blocks I,
 not the historical merge. The expired job and failed subtotal2 remain
 separate; usage for subtotal2 is unresolved. Do not replay either attempt.
 
+## Opt-in comparison before review
+
+D still sends only. At save or on an unsent implementation, P selects a
+local exact-edit policy and V selects one plain message line. Grant the
+check and send separately; keep the foreground session open. Registration
+now precedes the scoped comparison, then the review opens. A mismatch
+stays reviewable. No worker fixes, preparation or adoption are automatic.
+The earlier visibility pilot was review-first and has no remaining grant.
+
 ## Next action
 
-Evaluate a bounded opt-in verification grant against the existing
-conditional check mechanism. Decide whether the owner may authorize
-execution before seeing the proposed diff and what evidence would stop
-it. No such grant, new inference or adoption is implied by this release.
+Use the opt-in path on a new, genuinely useful change that fits a narrow
+policy. Compare the actual owner interruptions and result with review-first
+dispatch. If the change requires open-ended code, use D and inspect the
+diff before T instead. No new live run is authorized by this handoff.

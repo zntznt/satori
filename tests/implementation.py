@@ -11,6 +11,58 @@ from assignment import ROOT
 
 
 class Implementation(unittest.TestCase):
+    def exact_scope(self, replacement):
+        self.install_fixture_adapter()
+        folder = self.p.saved / ".policies"
+        folder.mkdir(mode=0o700)
+        policy = dict(version="exact-edit-v1", file="src/terminal.blood",
+                      before="old wording", choices=[replacement], minutes=10)
+        (folder / "local-only.json").write_text(json.dumps(policy))
+
+    def test_conditional_implementation_from_save(self):
+        self.exact_scope("new wording")
+        create = self.create.split("yes\n")[0] + "yes\n"
+        out = self.p.drive(self.open + self.keep + create +
+                           "p\nlocal-only\nallow patch\nsend patch\nq\n")
+        self.assertIn("Verification patch | candidate_passed", out, out[-2400:])
+        self.assertLess(out.index("Claimed patch"), out.index("Opening implementation review"))
+        self.assertNotIn("Type verify patch", out)
+        self.assertNotIn("local-only", self.p.wire.read_text())
+        self.assertEqual(self.p.call("history", self.p.store, "patch"), [])
+        self.assertFalse((self.job / "preparation.json").exists())
+        wire = self.p.wire.read_bytes()
+        again = self.p.drive(self.open + "d1\nq\n")
+        self.assertIn("Runtime checks passed. Compare V", again)
+        self.assertNotIn("Claimed patch", again)
+        self.assertNotIn("[T] Preview", again)
+        self.assertEqual(wire, self.p.wire.read_bytes())
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_conditional_mismatch_only_opens_review(self):
+        self.exact_scope("another wording")
+        self.save()
+        start = self.open + "a1\np\nlocal-only\n"
+        self.assertIn("Nothing sent", self.p.drive(start + "no\nq\n"))
+        self.assertIn("Cancelled. No approval.", self.p.drive(start + "allow patch\nno\nq\n"))
+        self.assertFalse(self.p.wire.exists())
+        out = self.p.drive(start + "allow patch\nsend patch\nq\n")
+        self.assertIn("Draft outside the approved replacements", out)
+        self.assertIn("Opening implementation review", out)
+        self.assertNotIn("Claimed patch", out)
+        self.assertFalse((self.job / "return-check.json").exists())
+
+    def test_conditional_message_from_saved_attempt(self):
+        self.target.write_text('namespace satori\nsend("old wording")?\n')
+        self.install_fixture_adapter()
+        self.save()
+        (self.p.tmp / "fail").touch()
+        out = self.p.drive(self.open + "a1\nv\n2\n10\nallow patch\nsend patch\nq\n")
+        self.assertIn("Matched the one-use message permission", out, out[-2000:])
+        self.assertIn("Verification patch | candidate_failed", out)
+        self.assertIn("Candidate checks failed", out)
+        self.assertNotIn("[P] Preview detached", out)
+        self.assertNotIn("[T] Preview", out)
+
     def install_fixture_adapter(self):
         # Real preview, queue, claim, comparison and Git. Only the worker
         # and the isolated build/test results are simulated in this checkout.
@@ -25,7 +77,7 @@ if [[ $1 == profile ]]; then echo "$tools"; exit; fi
 recipe=examples/verification/terminal.json
 pin=$(./satori work verification-plan "$2" "$3" "$recipe" --json | jq -er .digest)
 if [[ $1 == resolve ]]; then
-    jq -n --arg plan "$pin" '{plan:$plan,grant_digest:("a"*64)}'
+    jq -n --arg plan "$pin" '{plan:$plan,grant_digest:("a"*64),tools:("b"*64)}'
     exit
 fi
 [[ $1 == queued ]]

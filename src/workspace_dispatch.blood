@@ -34,8 +34,8 @@ fn menu_dispatch(store: str, d: Delivery, policy: str) -> bool
 
 fn dispatch_turn(store: str, d: Delivery, policy: str, reviewer: Option<Registration>) -> bool
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
-    if implementation_order(d.assignment) && (!policy.is_empty() || !(implementation_current(d) ?? false)) {
-        send("Need the original clean checkout, current recommendation and standard dispatch. Nothing sent.")?
+    if implementation_order(d.assignment) && (reviewer is .Some(_) || !(implementation_current(d) ?? false)) {
+        send("Need the original clean checkout, current recommendation and direct dispatch. Nothing sent.")?
         return true
     }
     let .Some(plan) = preview_turn(store, d, now_s() + 600)? else { return true }
@@ -63,18 +63,31 @@ fn dispatch_turn(store: str, d: Delivery, policy: str, reviewer: Option<Registra
     if implementation_order(d.assignment) && !(implementation_profile(d) ?? false) {
         send("Terminal verification profile unavailable. Nothing sent.")?; return true
     }
+    if scope is .Some(rule) {
+        if now_s() >= rule.expires {
+            send("Verification permission expired. Nothing sent.")?
+            return true
+        }
+    }
     let .Some(consent) = submit_turn(plan, d)? else { return true }
     if reviewer is .Some(_) {
         send("Reviewer turn finished. Inspect the advisory result on this review.")?
         return true
     }
-    let keep = menu_job_result(store, d, true)?
-    if scope is .Some(rule) {
-        if !(check_return(store, d, rule, consent, source) ?? false) {
-            send("Automatic comparison held. Inspect the returned draft and evidence; no automatic retry.")?
-        }
+    let .Some(rule) = scope else { return menu_job_result(store, d, true)? }
+    // Do not wait for owner input between successful registration and the
+    // one preauthorized comparison. No persisted grant is resumed here.
+    let result = register_job_return(store, d, true)?
+    let .Some(entry) = result.review else { return result.keep }
+    if !(check_return(store, d, rule, consent, source) ?? false) {
+        send("Automatic comparison held. Inspect the returned draft and evidence; no automatic retry.")?
     }
-    keep
+    if implementation_order(d.assignment) {
+        send("Opening implementation review. No change has been applied.")?
+        return open_implementation_return(store, entry)?
+    }
+    send("Select $id in All to review. No change has been applied.")?
+    result.keep
 }
 
 // A detached batch reconstructs previews from pinned local inputs. The

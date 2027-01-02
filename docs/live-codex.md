@@ -188,8 +188,10 @@ recipe and verification tools. Keep the private workspace outside it.
    and selected reference. Only a separate confirmation can submit one
    contained subscription turn. A custom route must allow both editing
    and reference input. Changed Git HEAD, dirty checkout, changed keep
-   or unverified origin can block the action. No fallback or auto-run.
-4. If registration succeeds, the implementation review opens directly.
+   or unverified origin can block the action. **D** never grants execution.
+   For an opt-in comparison before review, use **P** or **V** instead
+   (see below). No fallback or automatic retry.
+4. After registration and any conditional check, the review opens directly.
    Use **V** to compare the frozen recommendation
    against the proposed change. A worker’s claim is not verification.
    **T** previews an isolated comparison; check the diff and grant before
@@ -203,6 +205,21 @@ recipe and verification tools. Keep the private workspace outside it.
    reopen the review, inspect the recorded directory and Git worktrees;
    a request alone is not a success. Never replay an uncertain attempt.
    Preparation does not commit, merge, deploy or execute that working copy.
+
+**Optional comparison before review (Codeboy).** Immediately after saving,
+or from an unsent attempt, choose **P** for a [saved list of exact
+edits](#exact-edit-policies) to this target or **V** for [one plain message
+line](#checked-dispatch). These are dispatch keys, not the P and V actions
+inside a draft review. The recommendation alone is never an execution
+policy. Use **D** if you need to inspect the proposed code first.
+
+Read the disclosure and scope. Type `allow ID` for one isolated comparison
+and `send ID` to submit one turn. Leave this foreground session open.
+A matching, current proposal can be checked without waiting for another
+answer. No other code change qualifies, even if the worker says it meets
+the brief. Expiry, a changed keep or checkout, or a mismatching draft stops
+automatic comparison. Inspect the evidence; a missing result is not a pass.
+There is no automatic correction, keep, preparation or adoption.
 
 **After interruption:** reopen the run via **M → @**. Choose the displayed
 **A1**, **A2**, … for an unregistered attempt or **D1**, **D2**, … for a
