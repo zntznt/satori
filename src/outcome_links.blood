@@ -39,10 +39,46 @@ fn matching_delivery(store: str, d: Delivery, origin: ImplementationOrigin, rows
     ""
 }
 
-fn outcome_history(store: str, key: str, rows: Vec<OutcomeRow>) -> str
+// A shortcut is local to this rendering. The delivery includes the assignment
+// version, which pins the entire implementation origin by digest.
+struct AttemptLink {
+    id: str,
+    delivery: str,
+    status: str,
+}
+
+struct AttemptHistory {
+    text: str,
+    links: Vec<AttemptLink>,
+}
+
+fn attempt_status(d: Delivery) -> str
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let status = saved_status(d.job)?
+    if status == "saved" && coding_reserved(d.job)? { return "inspect" }
+    if status == "saved" && d.deadline <= now_s() { return "expired before launch" }
+    status.clone()
+}
+
+fn open_attempt(store: str, key: str, shown: AttemptLink) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let id = shown.id
+    let .Some(d) = saved_job(store, id)? else { send("Saved job missing or changed. Refresh.")?; return true }
+    let .Some(origin) = implementation_origin(d, false)? else { send("Implementation link changed. Refresh.")?; return true }
+    if origin.run != key || hash(std.bytes.of_str(std.json.encode(d))) != shown.delivery ||
+        std.sys.Fs.exists("$store/$id.json")? || attempt_status(d)? != shown.status {
+        send("Attempt changed. Refresh before acting.")?
+        return true
+    }
+    // The saved job menu inspects reservations before considering dispatch.
+    menu_saved_job(store, id)?
+}
+
+fn outcome_history(store: str, key: str, rows: Vec<OutcomeRow>) -> AttemptHistory
     needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let base = "$store.jobs"
-    if !owner_dir(base)? { return "" }
+    if !owner_dir(base)? { return AttemptHistory { text: "", links: [] } }
+    let links: Vec<AttemptLink> = []
     let names: Vec<str> = []
     for e in std.sys.Fs.list(base)? {
         if e.kind is .Dir && identifier(e.name) { names.push(e.name.clone()) }
@@ -67,16 +103,16 @@ fn outcome_history(store: str, key: str, rows: Vec<OutcomeRow>) -> str
             if !linked { text.push("\n$id | review link unavailable; inspect J") }
             continue
         }
-        let status = saved_status(d.job) ?? "inspect"
-        if status == "saved" && d.deadline <= now_s() { status = "expired before launch" }
+        let status = attempt_status(d) ?? "inspect"
+        links.push(AttemptLink { id: id.clone(), delivery: hash(std.bytes.of_str(std.json.encode(d))), status: status.clone() })
         if std.sys.Fs.exists("${d.job}/live-turn.json")? {
             let usage = coding_usage(d.job, status, true) ?? "unknown"
             if usage == "reported" { status.push(" | usage reported; not a billing receipt") }
             else { status.push(" | usage unresolved") }
             status.push("; inspect J; do not retry")
         }
-        text.push("\n$id | $status${matching_delivery(store, d, origin, rows)?}")
+        text.push("\n[A${links.len()}] $id | $status${matching_delivery(store, d, origin, rows)?}")
     }
-    if text.is_empty() { return "" }
-    "Other implementation attempts:$text"
+    if text.is_empty() { return AttemptHistory { text: "", links: [] } }
+    AttemptHistory { text: "Other implementation attempts:$text", links: move links }
 }

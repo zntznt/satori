@@ -11,6 +11,68 @@ from assignment import ROOT
 
 
 class Implementation(unittest.TestCase):
+    def install_fixture_adapter(self):
+        # Real preview, queue, claim, comparison and Git. Only the worker
+        # and the isolated build/test results are simulated in this checkout.
+        heavy = self.p.tmp / ".local/bin/heavy"
+        heavy.write_text('#!/bin/sh\nexec "$@"\n')
+        heavy.chmod(0o700)
+        mock = self.root / "scripts/verify-terminal"
+        mock.write_text(r"""#!/bin/bash
+set -eu
+tools=$(printf 'b%.0s' {1..64})
+if [[ $1 == profile ]]; then echo "$tools"; exit; fi
+recipe=examples/verification/terminal.json
+pin=$(./satori work verification-plan "$2" "$3" "$recipe" --json | jq -er .digest)
+if [[ $1 == resolve ]]; then
+    jq -n --arg plan "$pin" '{plan:$plan,grant_digest:("a"*64)}'
+    exit
+fi
+[[ $1 == queued ]]
+./satori work verification-stage "$2" "$3" "$recipe" "$pin" "$4" --json
+printf '%s\n' "$6" "$tools" "$pin" > "$4/claim"
+for side in before after; do
+    printf fixture > "$4/$side.log"
+    result=passed
+    if [[ $side == after && -f $HOME/fail ]]; then result=failed; fi
+    jq -n --arg test "$result" --arg log "$(sha256sum < "$4/$side.log" | cut -d' ' -f1)" \
+        '{build:"passed",terminal:$test,manual:"passed",hosted:"passed",log_sha256:$log}' > "$4/$side.result"
+done
+./satori work verification-record "$2" "$3" "$recipe" "$pin" "$4" "$6" "$tools" --json
+""")
+        self.git("commit", "-qam", "test: install offline verification fixture")
+
+    def test_continuous_return(self):
+        self.install_fixture_adapter()
+        create = self.create.split("yes\n")[0] + "yes\n"
+        out = self.p.drive(self.open + self.keep + create +
+                           "d\nsend patch\nv\nt\nverify patch\n1\nLooks good\nyes\np\nprepare patch\nq\n")
+        for label in ("Opening implementation review", "new wording", "Claimed patch",
+                      "Runtime checks passed. Compare V", "Draft kept. P previews",
+                      "Inspect the diff there", "prepared |"):
+            self.assertIn(label, out, out[-2000:])
+        self.assertNotIn("Select patch in All", out)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertIn("old wording", self.target.read_text())
+        directory = Path(json.loads((self.job / "preparation.json").read_bytes())["destination"])
+        self.assertIn("new wording", (directory / "tree/src/terminal.blood").read_text())
+
+    def test_restart_saved_attempt_and_failed_checks(self):
+        self.install_fixture_adapter()
+        (self.p.tmp / "fail").touch()
+        self.save()
+        out = self.p.drive(self.open + "a1\nd\ncancel\nq\n")
+        self.assertIn("[A1] patch | saved", out)
+        self.assertIn("Cancelled. No approval.", out)
+        self.assertFalse(self.p.wire.exists())
+        out = self.p.drive(self.open + "a1\nd\nsend patch\nt\nverify patch\n1\nKeep for review\nyes\nq\n")
+        self.assertIn("Candidate checks failed", out, out[-1900:])
+        self.assertNotIn("[P] Preview detached", out)
+        again = self.p.drive(self.open + "d1\nq\n")
+        self.assertNotIn("[A1] patch", again)
+        self.assertNotIn("[T] Preview", again)
+        self.assertNotIn("[P] Preview detached", again)
+
     def setUp(self):
         t = self.t = conditional_transfer.ConditionalTransfer()
         self.addCleanup(t.doCleanups)
@@ -92,6 +154,19 @@ class Implementation(unittest.TestCase):
         out = self.p.drive(self.open + "d1\nv\nq\n")
         self.assertIn("new wording", out)
         self.assertNotIn("[T] Preview", out)
+
+    def test_resume_completed_attempt_without_resubmission(self):
+        self.save()
+        self.assertIn("Registered patch.", self.p.drive(self.submit))
+        wire = self.p.wire.read_bytes()
+        # Recreate interruption between worker completion and registration.
+        registration = self.p.store / "patch.json"
+        registration.rename(self.p.tmp / "withheld")
+        out = self.p.drive(self.open + "a1\nyes\nv\nq\n")
+        self.assertIn("Opening implementation review", out)
+        self.assertIn("new wording", out)
+        self.assertNotIn("Type send patch", out)
+        self.assertEqual(wire, self.p.wire.read_bytes())
 
     def test_profile_refusal_before_consent(self):
         self.save()

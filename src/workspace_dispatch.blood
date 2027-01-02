@@ -68,7 +68,7 @@ fn dispatch_turn(store: str, d: Delivery, policy: str, reviewer: Option<Registra
         send("Reviewer turn finished. Inspect the advisory result on this review.")?
         return true
     }
-    let keep = job_result(store, d, true)?
+    let keep = menu_job_result(store, d, true)?
     if scope is .Some(rule) {
         if !(check_return(store, d, rule, consent, source) ?? false) {
             send("Automatic comparison held. Inspect the returned draft and evidence; no automatic retry.")?

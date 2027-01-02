@@ -17,12 +17,26 @@ fn show_implementation_returns(changes: Vec<OutcomeRow>)
     }
 }
 
+// Navigation only. Reconstruct the decision on every return, including
+// refresh after an adapter exits. Never advance on a child's exit status.
+fn implementation_guidance(result: DeliveryOutcome, kept: bool, verify: bool, prepare: bool) -> str {
+    if verify { return "Inspect V, then T to preview isolated verification. Judge acceptance separately." }
+    if prepare { return "Runtime checks passed. Draft kept. P previews a separate worktree; preparation needs confirmation." }
+    if result.state == "verified" && !kept {
+        return "Runtime checks passed. Compare V and E against acceptance, then keep, request changes or defer."
+    }
+    if result.state == "review" || result.state == "verified" {
+        return "Inspect the evidence and current inputs. No further automatic action."
+    }
+    "${result.state} | ${result.detail}"
+}
+
 fn open_implementation_return(store: str, shown: Registration) -> bool
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
     loop {
-        let .Some(page) = menu_snapshot(store, shown.id)? else { return true }
-        let .Some(entry) = page.entry else { return true }
-        let .Some(item) = page.selected else { return true }
+        let .Some(page) = menu_snapshot(store, shown.id)? else { send("Review unavailable. Refresh the run.")?; return true }
+        let .Some(entry) = page.entry else { send("Registration unavailable. Refresh the run.")?; return true }
+        let .Some(item) = page.selected else { send("Implementation unavailable. Inspect J.")?; return true }
         if entry.job != shown.job || entry.revision != shown.revision { send("Review changed. Refresh.")?; return true }
         let action = menu_detail(store, item, entry)?
         if action == "quit" { return false }

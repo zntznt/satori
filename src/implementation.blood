@@ -101,8 +101,16 @@ fn menu_implementation(store: str, key: str, run: BatchSnapshot, revisions: Vec<
     if result.is_empty() { send("Preparation incomplete. Inspect $id; nothing sent.")?; return true }
     let .Some(d) = saved_job(store, id)? else { return true }
     if !(implementation_current(d) ?? false) { send("Saved $id but verification inputs or origin are unavailable. Dispatch blocked.")?; return true }
-    send("Saved $id. Nothing sent. Use J for a separate Codex preview.")?
-    let .Some(next) = menu_input("[J] Open saved job | Enter to return")? else { return false }
+    send("Saved $id. Nothing sent.")?
+    let .Some(next) = menu_input("[D] Preview Codex dispatch | [J] Open saved job | Enter to return")? else { return false }
+    if next == "d" || next == "D" {
+        if coding_reserved(d.job)? || std.sys.Fs.exists("${d.job}/coding-consent.json")? ||
+            live_health(d) != "current" || now_s() + 80 >= d.deadline || std.sys.Fs.exists("${d.job}/cancelled.json")? {
+            send("Job no longer ready. Inspect J before acting; no dispatch.")?
+            return true
+        }
+        return menu_dispatch(store, d, "")?
+    }
     if next == "j" || next == "J" { return menu_saved_job(store, id)? }
     true
 }
@@ -153,6 +161,11 @@ fn claim_preparation(store: str, entry: Registration, dir: str, token: str) -> b
     let .Some(item) = page.selected else { return false }
     if current.revision != entry.revision || current.job != entry.job || item.row.integration is .Some(_) ||
         item.state.disposition != "keep_draft" || item.state.retired || item.state.deferred { return false }
+    let .Some(d) = saved_job(store, entry.id)? else { return false }
+    let .Some(origin) = implementation_origin(d, true)? else { return false }
+    if delivery_outcome(store, entry, origin)?.state != "verified" { return false }
+    let .Some(updates) = brief_verification(store, item, queue_samples(store)?)? else { return false }
+    for update in updates { if update.status != "candidate_passed" { return false } }
     save_event(base, "preparation", std.json.encode(PreparationIntent {
         review: entry.revision.clone(), destination: dir.clone(), token: token.clone() }))?
     true

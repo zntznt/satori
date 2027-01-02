@@ -349,6 +349,7 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     let saved = saved_job(store, entry.id) ?? .None
     let uses_input = false
     let implementation = false
+    let outcome = delivery_state("unknown", "Implementation evidence unavailable.")
     let origin_current = false
     let recommendation = ""
     if saved is .Some(job) {
@@ -358,9 +359,10 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
             if (implementation_origin(job, false) ?? .None) is .Some(origin) {
                 send("Implementation of ${origin.input.parent} | run ${origin.run} | target HEAD ${origin.head}\nRecommendation ${origin.input.digest} | V shows the frozen text and diff.")?
                 recommendation = comparison_lines("Recommendation", origin.input.text)
+                outcome = delivery_outcome(store, entry, origin) ?? outcome.clone()
                 origin_current = implementation_current(job) ?? false
             }
-            if !origin_current { send("Recommendation or target not confirmed current. Inspect the source run before proceeding.")? }
+            if !origin_current && row.integration is .None { send("Recommendation or target not confirmed current. Inspect the source run before proceeding.")? }
         }
     }
     let finding = if implementation { no_finding("") }
@@ -379,13 +381,16 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
     let can_loop = ask && view.launch == "contained_codex" && entry.job == "$store.jobs/${entry.id}/job" &&
         identifier("${entry.id}-rev") && !std.sys.Fs.exists("$store.opinions/${entry.revision}/loop.json")?
     if view.launch == "deepseek_api" { send(view.usage)? }
+    let queue_clear = false
     let verify_now = false
     if view.launch == "contained_codex" {
         send(view.usage)?
         let samples = queue_samples(store) ?? .None
         let updates = brief_verification(store, item, samples) ?? .None
         if updates is .Some(list) {
+            queue_clear = true
             for update in list {
+                if update.status != "candidate_passed" { queue_clear = false }
                 send("Verification ${update.plan[0..12]} | ${update.status}: ${update.detail}")?
             }
             verify_now = list.is_empty() && row.health == "current" && view.review.file == "src/terminal.blood" &&
@@ -394,13 +399,12 @@ fn menu_detail(store: str, item: WorkspaceItem, entry: Registration) -> str
         } else { send("Verification queue unavailable. Inspect local records.")? }
     }
     let attempted = implementation && (preparation_attempt(store, entry) ?? true)
-    let prepare = implementation && !attempted && !info.checks.is_empty() && origin_current && row.health == "current" &&
+    let prepare = implementation && !attempted && queue_clear && outcome.state == "verified" && origin_current && row.health == "current" &&
         item.state.disposition == "keep_draft" && !item.state.retired && !item.state.deferred &&
         row.integration is .None && !view.change.truncated
     if implementation {
-        verify_now = verify_now && origin_current && info.checks.is_empty()
-        if verify_now { send("No recorded comparison. Inspect V before authorizing T. Judge acceptance separately.")? }
-        else if prepare { send("Inspect check results against acceptance. P rechecks eligibility before preparation.")? }
+        verify_now = verify_now && !attempted && outcome.state == "review" && origin_current && info.checks.is_empty()
+        send(implementation_guidance(outcome, item.state.disposition == "keep_draft", verify_now, prepare))?
     }
     if row.followup is .Some(_) { send(followup_line(row.followup))? }
     if row.progress is .Some(_) || row.execution is .Some(_) { send(progress_line(row))? }

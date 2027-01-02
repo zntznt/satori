@@ -6,7 +6,9 @@ to useful progress, evidence and the smallest decision still needing a person.
 **Release:** [Recommendation to change](docs/decision-to-change-plan.md).
 [Operator instructions](docs/live-codex.md#implement-one-recommendation).
 H → M prepares a real terminal edit from one selected kept recommendation.
-D1 reopens a registered implementation; T previews verification, P previews
+D after save previews disclosure; successful interactive registration opens
+the review. A1 resumes a saved attempt; D1 reopens a registered change.
+T previews verification, P previews
 detached preparation. The destination is recorded before Git writes.
 The visibility pilot reached local adoption in `1dc66b1`. The installed
 release shows a stopped subtotal even when the affected job falls outside
@@ -129,22 +131,31 @@ depends on the controller's current status wording.
 
 The owner authorized verification, detached preparation and adoption
 separately. The prepared file matched the verified candidate. Local Git
-tracking reports merged/exact. The source snapshot is now stale because
+tracking sampled merged/exact at 5590fb6. The source snapshot is stale because
 the edit landed. Do not replay earlier attempts. No time savings were
 measured: the recommendation travelled without retyping, but failed
 attempts, fresh grants and manual navigation still demanded attention.
 
-## Returning after delivery
+## Continuous implementation return
 
-M → @ → run number opens the same handoff as backlog → H. The visibility
-run shows D1 as delivered locally, with the sampled Git tip and separate
-local file check. The investigation still blocks I (reuse of all inputs),
-not delivery. The expired job and failed subtotal2 remain separate;
-usage for subtotal2 is unresolved. Do not replay either attempt.
+M → @ → run number opens the same handoff as backlog → H. A# opens
+the displayed unregistered attempt after rechecking its identity and state.
+D# opens the registered change. Interactive registration no longer sends
+the owner back to the workspace. Verification and preparation still need
+separate confirmations; unattended controllers do not enter review menus.
+
+The offline path used a fake worker and synthetic verification results,
+with real queue claims, review decisions and detached Git preparation.
+This is not a fresh live run. The release edits the review logic in
+src/terminal.blood, not the stopped counter. The visibility pilot remains
+historically merged in 1dc66b1; D1 should flag the later file difference
+rather than claim an exact match today. The investigation still blocks I,
+not the historical merge. The expired job and failed subtotal2 remain
+separate; usage for subtotal2 is unresolved. Do not replay either attempt.
 
 ## Next action
 
-Reduce the manual handoffs between a selected recommendation and a
-verified detached change. Identify which repeated navigation can be
-removed under existing grants. Keep disclosure, execution and adoption
-separate. No new live run or broader authority is implied.
+Evaluate a bounded opt-in verification grant against the existing
+conditional check mechanism. Decide whether the owner may authorize
+execution before seeing the proposed diff and what evidence would stop
+it. No such grant, new inference or adoption is implied by this release.

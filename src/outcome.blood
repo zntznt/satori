@@ -62,7 +62,7 @@ fn delivery_outcome(store: str, entry: Registration, origin: ImplementationOrigi
         let checked = "last checked (Unix): ${git.observed_unix}; not live Git"
         if git.state == "merged" {
             if live_revision(d) != info.view.review.candidate {
-                return delivery_state("inspect", "Merge recorded, but local file differs or is unavailable. Refresh tracking.")
+                return delivery_state("inspect", "Merged ${git.commit[0..12]} | ${git.destination} exact @ ${git.tip[0..12]} | $checked. Local file now differs or is unavailable. Inspect later changes; do not replay.")
             }
             return delivery_state("delivered", "Kept; runtime checks passed. Merged ${git.commit[0..12]} | ${git.destination} exact @ ${git.tip[0..12]} | $checked. Local file matches the draft, not its original base.")
         }

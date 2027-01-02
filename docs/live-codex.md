@@ -175,7 +175,7 @@ is the installed Satori checkout’s **src/terminal.blood**. Use a trusted,
 clean, committed Git checkout with the installed release, default terminal
 recipe and verification tools. Keep the private workspace outside it.
 
-1. **M → backlog name → H → run number**. Inspect the recommendation
+1. **M → @ → run number** (or **H** inside a backlog). Inspect the recommendation
    by number. It must be required, current, passing, explicitly kept and
    at most 16,384 bytes. Do not keep it just to enable this command.
    **B** returns to the run. The whole-objective **I** can still be blocked
@@ -184,13 +184,13 @@ recipe and verification tools. Keep the private workspace outside it.
    target and Git revision. Enter a new ID, an optional narrower scope
    and a lifetime. Confirm to save locally. Neither this nor keeping
    the recommendation sends work.
-3. **J → implementation ID → D** previews the complete source, assignment
+3. Choose **D** immediately after saving to preview the complete source, assignment
    and selected reference. Only a separate confirmation can submit one
    contained subscription turn. A custom route must allow both editing
    and reference input. Changed Git HEAD, dirty checkout, changed keep
    or unverified origin can block the action. No fallback or auto-run.
-4. Reopen the run and select the displayed **D1** (or other numbered
-   implementation). Use **V** to compare the frozen recommendation
+4. If registration succeeds, the implementation review opens directly.
+   Use **V** to compare the frozen recommendation
    against the proposed change. A worker’s claim is not verification.
    **T** previews an isolated comparison; check the diff and grant before
    authorizing any execution. Test the actual desired behavior separately
@@ -203,6 +203,18 @@ recipe and verification tools. Keep the private workspace outside it.
    reopen the review, inspect the recorded directory and Git worktrees;
    a request alone is not a success. Never replay an uncertain attempt.
    Preparation does not commit, merge, deploy or execute that working copy.
+
+**After interruption:** reopen the run via **M → @**. Choose the displayed
+**A1**, **A2**, … for an unregistered attempt or **D1**, **D2**, … for a
+registered change. The numbers belong to this screen, not permanent IDs.
+An eligible saved attempt offers dispatch preview. A completed but
+unregistered draft asks before registration. A failed reservation opens
+its diagnostics, not a retry. **J** remains available for manual inspection.
+
+The review refreshes after verification. Check the recorded result before
+deciding. Missing, uncertain or failed checks do not unlock preparation.
+The ID in confirmation phrases such as `send patch` is intentional; no ID is
+needed to navigate between these steps.
 
 ### Pass a whole objective to the next worker
 

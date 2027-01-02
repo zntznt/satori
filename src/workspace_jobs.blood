@@ -130,7 +130,7 @@ fn menu_saved_job(store: str, id: str) -> bool
     let a = d.assignment
     send("$id | ${review_quote(d.root)} | ${a.file}\nObjective: ${review_quote(a.objective)}\nConstraints: ${review_quote(a.constraints)}\nAcceptance: ${review_quote(a.acceptance)}")?
     if coding_reserved(d.job)? || std.sys.Fs.exists("${d.job}/coding-consent.json")? {
-        if !job_result(store, d, false)? { return false }
+        if !menu_job_result(store, d, false)? { return false }
         if (saved_status(d.job) ?? "") == "closed_without_answer" {
             return menu_recovery(store, d)?
         }
@@ -176,35 +176,61 @@ fn menu_saved_job(store: str, id: str) -> bool
     true
 }
 
+// Only the interactive caller follows a registered implementation into
+// review. Batch controllers and review loops never read a new menu choice.
+struct JobReturn {
+    keep: bool,
+    review: Option<Registration>,
+}
+
 fn job_result(store: str, d: Delivery, fresh: bool) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let result = register_job_return(store, d, fresh)?
+    if result.review is .Some(entry) { send("Select ${entry.id} in All to review. No change has been applied.")? }
+    result.keep
+}
+
+fn menu_job_result(store: str, d: Delivery, fresh: bool) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    if !implementation_order(d.assignment) { return job_result(store, d, fresh)? }
+    let result = register_job_return(store, d, fresh)?
+    let .Some(entry) = result.review else { return result.keep }
+    send("Opening implementation review. No change has been applied.")?
+    open_implementation_return(store, entry)?
+}
+
+fn register_job_return(store: str, d: Delivery, fresh: bool) -> JobReturn
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
     let .Some(item) = (inspect_manual(store, d.job, 4096) ?? .None) else {
         if confirmed_hold(d.job) ?? false {
             send("Held before submission. Inference did not start.")?
             show_launch_hold(d.job)?
             send("Job: ${review_quote(d.job)}")?
-            return true
+            return JobReturn { keep: true, review: .None }
         }
         show_launch_hold(d.job)?
         let activity = live_activity(d.job) ?? ""
         if activity.is_empty() { send("No validated completion. Inspect this reservation; do not retry.")? }
         else { send(activity)? }
         send("Job: ${review_quote(d.job)}")?
-        return true
+        return JobReturn { keep: true, review: .None }
     }
     send(item.view.usage)?
     let stats = stream_stats_text(d.job) ?? ""
     if !stats.is_empty() { send(stats)? }
     let id = d.assignment.id
     if !fresh && !std.sys.Fs.exists("$store/$id.json")? {
-        let .Some(answer) = menu_input("Type yes to register this completed draft, otherwise return")? else { return false }
-        if answer != "yes" { return true }
+        let .Some(answer) = menu_input("Type yes to register this completed draft, otherwise return")? else { return JobReturn { keep: false, review: .None } }
+        if answer != "yes" { return JobReturn { keep: true, review: .None } }
     }
     let args: Vec<str> = ["workspace", "register", store.clone(), id.clone(), d.job.clone()]
     let result = workspace(args, args.len(), false)?
-    if result == 0 { send("Select $id in All to review. No change has been applied.")? }
-    else { send("Draft retained at ${review_quote(d.job)}. Use + with a free name.")? }
-    true
+    if result != 0 {
+        send("Draft retained at ${review_quote(d.job)}. Use + with a free name.")?
+        return JobReturn { keep: true, review: .None }
+    }
+    let entry = Registration { id: id.clone(), job: d.job.clone(), revision: item.revision.clone() }
+    JobReturn { keep: true, review: .Some(move entry) }
 }
 
 // Separate shortcuts from review numbering. No checkpoint creation, dispatch,

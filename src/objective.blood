@@ -321,8 +321,8 @@ fn objective_panel(store: str, key: str) -> bool
             send(outcome_attention(changes, complete, pending, hint))?
             show_implementation_returns(changes)?
         }
-        let history = outcome_history(store, key, changes) ?? "Implementation history unavailable. Inspect J."
-        if !history.is_empty() { send(history)? }
+        let history = outcome_history(store, key, changes) ?? AttemptHistory { text: "Implementation history unavailable. Inspect J.", links: [] }
+        if !history.text.is_empty() { send(history.text)? }
         send(rows)?
         if transfer && run.rows[1].status == "held_before_submission" {
             send("Reference not sent to the consumer. Reservation spent; no retry.")?
@@ -353,6 +353,8 @@ fn objective_panel(store: str, key: str) -> bool
         let lead = objective_note(dir, "lead") ?? "unreadable lead"
         if !lead.is_empty() { send("Separate lead (not a verdict or grant): $lead")? }
         let options = "Review number | [I] Prepare follow-up locally  [M] Implement one recommendation"
+        if !changes.is_empty() { options.push("  [D#] Open implementation") }
+        if !history.links.is_empty() { options.push("  [A#] Open saved attempt") }
         if transfer { options.push("  [C] Compare drafts") }
         if lead.is_empty() { options.push("  [L] Record lead") }
         if background && !stopped && !finished { options.push("  [S] Stop background") }
@@ -373,6 +375,16 @@ fn objective_panel(store: str, key: str) -> bool
         if choice == "m" || choice == "M" {
             let keep = menu_implementation(store, key, run, revisions) ?? {
                 send("Implementation action unconfirmed. Inspect J before any further action.")?
+                true
+            }
+            if !keep { return false }
+        } else if choice.starts_with("a") || choice.starts_with("A") {
+            let .Some(index) = menu_index(choice[1..choice.len()].clone(), history.links.len()) else {
+                send("Choose a displayed implementation attempt.")?
+                continue
+            }
+            let keep = open_attempt(store, key, history.links[index]) ?? {
+                send("Attempt unavailable or action unconfirmed. Inspect J; do not retry.")?
                 true
             }
             if !keep { return false }

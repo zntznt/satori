@@ -20,14 +20,14 @@ fn outcome_attention(rows: Vec<OutcomeRow>, complete: bool, pending: str, hint: 
         }
     }
 
-    let text = "Implementation delivery | $count of ${rows.len()} delivered at last check"
+    let text = "Implementation delivery | $count of ${rows.len()} delivered with matching local files"
     if !delivered.is_empty() {
         text.push("\nDelivered locally:$delivered. No further delivery decision for these changes.")
     } else {
-        text.push("\nNo confirmed delivery among the linked changes.")
+        text.push("\nNo delivery confirmed against the current local files.")
     }
     if !decisions.is_empty() { text.push("\nActionable:$decisions. Review each change separately.") }
-    if !uncertain.is_empty() { text.push("\nInspect evidence:$uncertain. Delivery uncertain; do not retry.") }
+    if !uncertain.is_empty() { text.push("\nInspect evidence:$uncertain. Current match uncertain; do not retry.") }
     if !complete { text.push("\nRequired draft checks incomplete or failed. Inspect the run evidence.") }
     if !pending.is_empty() {
         if !delivered.is_empty() {
